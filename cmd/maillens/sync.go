@@ -183,8 +183,13 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "maillens: migrate:", err)
 		return 1
 	}
+	ln, err := web.Listen(cfg.Web.Listen)
+	if err != nil {
+		fmt.Fprintln(stderr, "maillens: web server:", err)
+		return 1
+	}
 	fmt.Fprintf(stdout, "search page: http://%s/   (Ctrl+C stops it)\n", cfg.Web.Listen)
-	if err := web.Serve(ctx, cfg.Web.Listen, web.New(db, log, cfg.Web.PageSize).Handler(), log); err != nil {
+	if err := web.Serve(ctx, ln, web.New(db, log, cfg.Web.PageSize).Handler(), log); err != nil {
 		fmt.Fprintln(stderr, "maillens: web server:", err)
 		return 1
 	}
@@ -223,9 +228,14 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	ln, err := web.Listen(cfg.Web.Listen)
+	if err != nil {
+		fmt.Fprintln(stderr, "maillens: web server:", err)
+		return 1
+	}
 	webDone := make(chan error, 1)
 	go func() {
-		webDone <- web.Serve(ctx, cfg.Web.Listen, web.New(db, log, cfg.Web.PageSize).Handler(), log)
+		webDone <- web.Serve(ctx, ln, web.New(db, log, cfg.Web.PageSize).Handler(), log)
 	}()
 	fmt.Fprintf(stdout, "search page: http://%s/   syncing every %d minute(s)   (Ctrl+C stops)\n", cfg.Web.Listen, cfg.Sync.IntervalMinutes)
 

@@ -7,11 +7,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"time"
 
 	"maillens/internal/model"
@@ -83,7 +85,16 @@ func (e *Engine) batchSize() int {
 	return 50
 }
 
-// Run synchronises every store. It carries on with the next store when one fails, and returns the first error.
+// storeRank orders the stores of a run: the primary mailbox, which has the recent mail, before the data files.
+func storeRank(st source.Store) int {
+	if st.Kind == "mailbox" {
+		return 0
+	}
+	return 1
+}
+
+// Run synchronises every store, the primary mailbox first so that recent mail is searchable early. It carries on with
+// the next store when one fails, and returns the first error.
 func (e *Engine) Run(ctx context.Context) (Result, error) {
 	started := time.Now()
 	var total Result
@@ -91,14 +102,16 @@ func (e *Engine) Run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return total, fmt.Errorf("list the stores: %w", err)
 	}
+	slices.SortStableFunc(stores, func(a, b source.Store) int { return storeRank(a) - storeRank(b) })
 	var firstErr error
 	synced := 0
+	left := e.Opt.Limit // with a limit: how many messages the rest of the run may still read
 	for _, st := range stores {
 		if e.Opt.StoreFilter != "" && !containsFold(st.Key+" "+st.DisplayName, e.Opt.StoreFilter) {
 			continue
 		}
 		synced++
-		r, err := e.syncStore(ctx, st)
+		r, err := e.syncStore(ctx, st, &left)
 		total.add(r)
 		if err != nil {
 			e.log().Error("a store was not fully synchronised", "store", st.Key, "error", err)
@@ -142,7 +155,7 @@ func (e *Engine) record(ctx context.Context, started time.Time, r Result, runErr
 	}
 }
 
-func (e *Engine) syncStore(ctx context.Context, st source.Store) (Result, error) {
+func (e *Engine) syncStore(ctx context.Context, st source.Store, left *int) (Result, error) {
 	var res Result
 	log := e.log().With("store", st.Key)
 
@@ -204,7 +217,7 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store) (Result, error)
 	res.Updated = len(p.update)
 
 	// 4. read the text of what is new, newest first
-	if err := e.fetchAll(ctx, st, p.fetch, known, &res, log); err != nil {
+	if err := e.fetchAll(ctx, st, p.fetch, known, left, &res, log); err != nil {
 		return res, err
 	}
 
@@ -216,10 +229,13 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store) (Result, error)
 	return res, nil
 }
 
-func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Meta, known map[string]model.Known, res *Result, log *slog.Logger) error {
-	if e.Opt.Limit > 0 && len(items) > e.Opt.Limit {
-		log.Info("limit reached: only the newest messages are read in this run", "limit", e.Opt.Limit, "waiting", len(items)-e.Opt.Limit)
-		items = items[:e.Opt.Limit]
+func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Meta, known map[string]model.Known, left *int, res *Result, log *slog.Logger) error {
+	if e.Opt.Limit > 0 {
+		if len(items) > *left {
+			log.Info("limit reached: only the newest messages are read in this run", "limit", e.Opt.Limit, "waiting", len(items)-*left)
+			items = items[:*left]
+		}
+		*left -= len(items)
 	}
 	if len(items) == 0 {
 		return nil
@@ -258,6 +274,10 @@ func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Me
 		case err == nil:
 			msg.Content = c
 			msg.Body, msg.BodyTruncated = truncateRunes(c.Body, e.Opt.BodyMaxChars)
+			// the scan cuts long values, the item has them whole
+			msg.Subject = cmp.Or(c.FullSubject, m.Subject)
+			msg.ToNames = cmp.Or(c.FullToNames, m.ToNames)
+			msg.CcNames = cmp.Or(c.FullCcNames, m.CcNames)
 		case errors.Is(err, source.ErrGone):
 			res.Skipped++
 			continue

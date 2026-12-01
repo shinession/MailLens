@@ -259,6 +259,24 @@ func TestFirstRunStoresEverythingNewestFirstAndTheSecondRunReadsNothing(t *testi
 	}
 }
 
+func TestTheValuesOfTheItemReplaceTheOnesTheScanCut(t *testing.T) {
+	w := newWorld()
+	w.folder(`me\Inbox`)
+	w.add(`me\Inbox`, "e1", "<1>", 100, day(1), "one")
+	w.add(`me\Inbox`, "e2", "<2>", 200, day(2), "two")
+	w.edit(`me\Inbox`, "e1", func(m *model.Meta) { m.ToNames, m.CcNames = "Ann; Bo", "Cy; Di" })
+	w.edit(`me\Inbox`, "e2", func(m *model.Meta) { m.ToNames = "Ann" })
+	w.src.content["e1"] = model.Content{Body: "one", FullSubject: "the whole subject", FullToNames: "Ann; Bob", FullCcNames: "Cy; Dina"}
+	w.mustRun(t, opts())
+
+	if m := w.row("e1").m; m.Subject != "the whole subject" || m.ToNames != "Ann; Bob" || m.CcNames != "Cy; Dina" {
+		t.Errorf("the item has the whole values: %q %q %q", m.Subject, m.ToNames, m.CcNames)
+	}
+	if m := w.row("e2").m; m.Subject != "subject e2" || m.ToNames != "Ann" {
+		t.Errorf("without a value from the item the scan's stands: %q %q", m.Subject, m.ToNames)
+	}
+}
+
 func TestReadingAMailDoesNotMakeItBeReadAgain(t *testing.T) {
 	w := standard()
 	w.mustRun(t, opts())
@@ -436,6 +454,24 @@ func TestALimitMakesARunPartialAndTheNextRunContinues(t *testing.T) {
 	r = w.mustRun(t, opts())
 	if r.Added != 1 || strings.Join(w.src.fetched, ",") != "e1" || len(w.db.rows) != 3 {
 		t.Errorf("the next run carries on where the last stopped: %+v fetched=%v", r, w.src.fetched)
+	}
+}
+
+func TestALimitCountsForTheWholeRunAndTheMailboxComesFirst(t *testing.T) {
+	w := newWorld()
+	pst := source.Store{Key: `pst:d:\mail\old.pst`, Kind: "pst", DisplayName: "Old"}
+	w.src.stores = append([]source.Store{pst}, w.src.stores...) // Outlook may list a data file before the mailbox
+	w.folder(`me\Inbox`)
+	w.folderIn(pst.Key, `Old\Inbox`)
+	w.add(`Old\Inbox`, "p1", "<p1>", 10, day(9), "from the data file")
+	w.add(`Old\Inbox`, "p2", "<p2>", 20, day(8), "also from the data file")
+	w.add(`me\Inbox`, "e1", "<1>", 100, day(1), "one")
+	w.add(`me\Inbox`, "e2", "<2>", 200, day(2), "two")
+	o := opts()
+	o.Limit = 3
+	r := w.mustRun(t, o)
+	if r.Added != 3 || strings.Join(w.src.fetched, ",") != "e2,e1,p1" {
+		t.Errorf("the mailbox first and three messages in all: %+v fetched=%v", r, w.src.fetched)
 	}
 }
 

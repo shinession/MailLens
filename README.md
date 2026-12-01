@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer.
 
-Current version: **0.1.0** (see `VERSION`).
+Current version: **0.1.1** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -12,7 +12,8 @@ Current version: **0.1.0** (see `VERSION`).
   - unit tests of the configuration, of the conversion of Outlook rows, of the sync logic (with a fake Outlook and a fake database: new, changed, moved, deleted and unreadable mail, interrupted runs, incomplete scans, the deletion safeguards) and of the web interface;
   - 10 integration tests against a real PostgreSQL 16.4 (a throw-away server): schema, ranking, filters, snippets, paging, moves, deletions, locks, odd text;
   - an end-to-end run of `bin\maillens.exe` against that server (40 checks): commands, error messages, the search page and its interface, and `maillens run` staying up while Outlook cannot be reached.
-- **Not verified: the COM adapter against a live Outlook** (`internal/source/outlook`, the part that reads the mail). It was written from the documentation of the Outlook object model and the sources of `go-ole`, and the session that built it ran as administrator, which Outlook's COM interface refuses. So run `maillens check` first, then `maillens sync -limit 200`, in a normal terminal, and read the log: expect to correct details there. The speed on a 50 GB mailbox has not been measured.
+- **Verified against a live Outlook (2026-12-01):** Outlook 16.0 with a Chinese user interface, a cached primary mailbox (2,252 messages) and a 45 GB `.pst` file on a network share (46,520 messages): `check`, a full `sync` (20 minutes, no unreadable item, memory of maillens and Outlook flat), `search`, `status` and the search page. In random samples the stored dates, subject, sender, recipients and text equalled what Outlook shows. This run found the bugs that 0.1.1 fixes: two column names that Outlook rejects, system folders with localised names, recipients cut at 255 characters, `-limit` counted per store, and a port in use reported late.
+- **Not verified:** attaching to an Outlook that the user started (Outlook was closed during the test and maillens started it, with `outlook.start_if_needed`); moves and deletions made in a real Outlook (tested with a fake Outlook only); "Open in Outlook"; `run` over a long time.
 
 ## Requirements
 
@@ -45,7 +46,7 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`).
 |---|---|
 | `check [-v]` | tests the configuration, PostgreSQL and the connection to Outlook (reads a few rows and one message to time it) |
 | `migrate` | creates or updates the tables (`sync`, `serve` and `run` do it too) |
-| `sync` | copies mail from Outlook into PostgreSQL; flags: `-limit N`, `-store text`, `-folder text`, `-retry-failed`, `-dry-run`, `-allow-mass-delete` |
+| `sync` | copies mail from Outlook into PostgreSQL, the mailbox first and then the `.pst` files; flags: `-limit N` (read at most N messages in the whole run, newest first), `-store text`, `-folder text`, `-retry-failed`, `-dry-run`, `-allow-mass-delete` |
 | `serve` | serves the search page (needs no Outlook) |
 | `run` | `serve` plus a sync every `sync.interval_minutes`, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again |
 | `search <query>` | searches from the command line; flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` |
@@ -61,7 +62,7 @@ Words are combined with AND; `"an exact phrase"`, `a OR b` and `-excluded` work.
 ## What is indexed
 
 - The primary Exchange mailbox and the `.pst` files attached to your Outlook. Shared mailboxes, the online archive, public folders and IMAP caches are not indexed. A `.pst` that is not attached to Outlook cannot be read: attach it in Outlook (File > Open & Export > Open Outlook Data File).
-- All mail folders except Deleted Items, Junk E-mail, Drafts, Outbox, system folders (Sync Issues, RSS Feeds, Conversation History and the like) and the folders in `outlook.exclude_folders`. Calendar, contacts and tasks are not mail and are skipped.
+- All mail folders except Deleted Items, Junk E-mail, Drafts, Outbox, system folders (Sync Issues, RSS Feeds, Conversation History and the like), hidden folders and the folders in `outlook.exclude_folders`. Calendar, contacts and tasks are not mail and are skipped.
 - Per message: folder, sender, recipients (as shown by Outlook), dates, size, importance, attachment **names**, and the body as plain text (cut at `sync.body_max_chars`). Attachment contents are not copied or indexed.
 
 ## Keeping the index equal to the mailbox
@@ -106,6 +107,7 @@ A key that is left out keeps its default; an unknown key is an error.
 |---|---|
 | `cannot connect to Outlook (HRESULT 0x800401E3)` | Outlook is not running, or runs at another privilege level. Start Outlook, and start maillens from a normal (non-administrator) terminal, the way you start Outlook. |
 | `check` hangs at "reading a message" | Outlook shows a security prompt (programmatic access). Answer it, or see File > Options > Trust Center > Trust Center Settings > Programmatic Access. |
+| `web server: listen tcp ... bind: ...` | Another program uses the port (the Baidu Pinyin input method listens on 8765, for example). Set `web.listen` to a free port such as `127.0.0.1:8766`. |
 | `the password is wrong or missing` | Set `postgres.password` or `MAILLENS_PG_PASSWORD`. |
 | `the database does not exist` | Create it (Setup, step 1). |
 | `another sync is already running` | `maillens run` or another `maillens sync` is working on the same database. |
@@ -115,7 +117,7 @@ A key that is left out keeps its default; an unknown key is an error.
 
 ## Limits
 
-Classic Outlook only; the primary mailbox and attached `.pst` files only; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; "Open in Outlook" is a best-effort link. Full list: `docs/design.md`.
+Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; "Open in Outlook" is a best-effort link. Full list: `docs/design.md`.
 
 ## Development
 
@@ -136,7 +138,7 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。
 
-当前版本：**0.1.0**（见 `VERSION`）。
+当前版本：**0.1.1**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -144,7 +146,8 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
   - 配置、Outlook 行转换、同步逻辑（用假 Outlook 和假数据库：新邮件、有变化的、被移动的、被删除的和读不了的邮件，被中断的运行，不完整的扫描，删除保护）以及 Web 接口的单元测试；
   - 对真实 PostgreSQL 16.4（一次性的临时服务器）的 10 个集成测试：表结构、排序、过滤、摘要、分页、移动、删除、锁、特殊文本；
   - 对该服务器端到端运行 `bin\maillens.exe`（40 项检查）：各命令、错误提示、搜索页及其接口，以及 Outlook 连不上时 `maillens run` 仍保持运行。
-- **未验证：COM 适配层对真实 Outlook 的读取**（`internal/source/outlook`，也就是读取邮件的那一部分）。它是根据 Outlook 对象模型的文档和 `go-ole` 的源码写的，而构建它的会话是以管理员身份运行的，Outlook 的 COM 接口会拒绝这种情况。所以请在普通终端里先运行 `maillens check`，再运行 `maillens sync -limit 200`，并查看日志：预计要在这里修正一些细节。在 50 GB 邮箱上的速度还没有测量过。
+- **已对真实 Outlook 验证（2026-12-01）：** 中文界面的 Outlook 16.0，缓存模式的主邮箱（2,252 封）和网络共享上 45 GB 的 `.pst` 文件（46,520 封）：`check`、完整 `sync`（20 分钟，没有读不了的邮件，maillens 和 Outlook 的内存平稳）、`search`、`status` 和搜索页。随机抽样中，保存的日期、主题、发件人、收件人和正文与 Outlook 显示的一致。这次运行发现了 0.1.1 修复的问题：两个被 Outlook 拒绝的列名、名字本地化的系统文件夹、收件人在 255 个字符处被截断、`-limit` 按存储各算一次，以及端口占用报告得太晚。
+- **未验证：** 连接用户自己启动的 Outlook（测试时 Outlook 是关闭的，由 maillens 通过 `outlook.start_if_needed` 启动）；在真实 Outlook 里做的移动和删除（只用假 Outlook 测过）；"在 Outlook 中打开"；`run` 长时间运行。
 
 ## 要求
 
@@ -177,7 +180,7 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 |---|---|
 | `check [-v]` | 测试配置、PostgreSQL 以及与 Outlook 的连接（读取几行和一封邮件来计时） |
 | `migrate` | 创建或更新表（`sync`、`serve`、`run` 也会执行） |
-| `sync` | 把邮件从 Outlook 复制到 PostgreSQL；参数：`-limit N`、`-store 文字`、`-folder 文字`、`-retry-failed`、`-dry-run`、`-allow-mass-delete` |
+| `sync` | 把邮件从 Outlook 复制到 PostgreSQL，先邮箱，再 `.pst` 文件；参数：`-limit N`（整次运行最多读 N 封，最新的在前）、`-store 文字`、`-folder 文字`、`-retry-failed`、`-dry-run`、`-allow-mass-delete` |
 | `serve` | 提供搜索页（不需要 Outlook） |
 | `run` | `serve` 加上每隔 `sync.interval_minutes` 同步一次，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试 |
 | `search <查询>` | 在命令行搜索；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page` |
@@ -193,7 +196,7 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 ## 索引哪些内容
 
 - 主 Exchange 邮箱，以及挂载到 Outlook 的 `.pst` 文件。共享邮箱、联机存档、公共文件夹和 IMAP 缓存不索引。没有挂载到 Outlook 的 `.pst` 读不了：请在 Outlook 里挂载（文件 > 打开和导出 > 打开 Outlook 数据文件）。
-- 所有邮件文件夹，除了已删除邮件、垃圾邮件、草稿、发件箱、系统文件夹（同步问题、RSS 源、对话历史之类）以及 `outlook.exclude_folders` 里的文件夹。日历、联系人和任务不是邮件，会被跳过。
+- 所有邮件文件夹，除了已删除邮件、垃圾邮件、草稿、发件箱、系统文件夹（同步问题、RSS 源、对话历史之类）、隐藏文件夹以及 `outlook.exclude_folders` 里的文件夹。日历、联系人和任务不是邮件，会被跳过。
 - 每封邮件：文件夹、发件人、收件人（按 Outlook 显示的）、日期、大小、重要性、附件**名称**，以及纯文本正文（超过 `sync.body_max_chars` 的部分会被截断）。附件内容不会复制，也不索引。
 
 ## 让索引与邮箱保持一致
@@ -238,6 +241,7 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 |---|---|
 | `cannot connect to Outlook (HRESULT 0x800401E3)` | Outlook 没在运行，或运行在另一个权限级别。先启动 Outlook，再从普通（非管理员）终端启动 maillens，方式与启动 Outlook 一样。 |
 | `check` 卡在 "reading a message" | Outlook 弹出了安全提示（编程访问）。请回答它，或查看 文件 > 选项 > 信任中心 > 信任中心设置 > 编程访问。 |
+| `web server: listen tcp ... bind: ...` | 端口被别的程序占用（例如百度拼音输入法监听 8765）。把 `web.listen` 改成空闲端口，如 `127.0.0.1:8766`。 |
 | `the password is wrong or missing` | 设置 `postgres.password` 或 `MAILLENS_PG_PASSWORD`。 |
 | `the database does not exist` | 创建它（安装与使用，第 1 步）。 |
 | `another sync is already running` | `maillens run` 或另一个 `maillens sync` 正在处理同一个数据库。 |
@@ -247,7 +251,7 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 
 ## 限制
 
-只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；"在 Outlook 中打开"是尽力而为的链接。完整列表见 `docs/design.md`。
+只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；"在 Outlook 中打开"是尽力而为的链接。完整列表见 `docs/design.md`。
 
 ## 开发
 

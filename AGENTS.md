@@ -61,11 +61,18 @@ Describe the actual implementation, not an assumed one. Do not document a featur
 
 A task is not complete because code was written. Before finishing: tests pass, the build works (`.\scripts\build.ps1`), temporary files are gone, the documentation matches the code, the version is bumped where needed (`VERSION` and `internal/version/version.go`), and open problems are reported. Commit messages are one line: `vX.Y.Z -- summary`.
 
+### 9.1 Commits and publishing
+
+This repository is public.
+
+- A commit message, pull request description, issue, comment or document must not contain a link to an AI session, for example the line `Claude-Session: https://claude.ai/code/session_...`, or a bare `https://claude.ai/code/session_...` line, which some tools add to commit messages and pull request descriptions automatically. Such a link exposes the identifier of a private session, and that session holds the paths, host names and settings of the developer's machine. Leave the line out; if a tool has inserted it, remove it before committing.
+- This rule concerns the link only; other lines such as `Co-Authored-By:` are not affected by it.
+
 ## 10. Known Pitfalls
 
 ### 10.1 Outlook COM only works at the same privilege level as Outlook
 
-`GetActiveObject("Outlook.Application")` fails with `0x800401E3` (MK_E_UNAVAILABLE), and creating the object with `0x80080005` (CO_E_SERVER_EXEC_FAILURE), when the caller is elevated and Outlook is not (or the other way round), and also when Outlook is simply not running. A caller that dropped admin rights through a restricted token still has the High integrity level, so it fails the same way.
+`GetActiveObject("Outlook.Application")` fails with `0x800401E3` (MK_E_UNAVAILABLE), and creating the object with `0x80080005` (CO_E_SERVER_EXEC_FAILURE), when the caller is elevated and Outlook is not (or the other way round), and also when Outlook is simply not running. A caller that dropped admin rights through a restricted token still has the High integrity level, so it fails the same way. `GetActiveObject` also fails with `0x800401E3` for an Outlook that a program started and that has no window, even at the same level.
 
 Rule: run maillens from a normal, non-administrator terminal, started the way Outlook is started. `internal/source/outlook` explains this in the error. Do not try to get around the privilege separation; ask the user to start the program at the right level.
 
@@ -87,11 +94,15 @@ The `english` text search configuration drops stop words, so a query made only o
 
 ### 10.6 Outlook's bulk table
 
-`Folder.GetTable` returns metadata fast but cuts long values such as the body, so bodies are read one item at a time. Its date values are in UTC (`MailItem` properties are local time). Rows are read by column position (`Row.Item(i)`, 1 based) in the order of `tableColumns`; changing a column means changing the constant `col*` list too. An item moved to another folder gets a new entry id, which is why the sync matches moves by Message-ID and size instead of reading the item again.
+`Folder.GetTable` returns metadata fast but cuts long values: the body, and every string at 255 characters. Long recipient lists are common (in the first real mailbox more than a third of the To lists were longer), so the body, the subject and the recipients are read from the item. A column name that Outlook does not know fails the whole scan, and some names that look right are unknown (`urn:schemas:httpmail:datelastmodified`, `urn:schemas:httpmail:senderemail`): try a new column against a real Outlook. Its date values are in UTC (`MailItem` properties are local time). Rows are read by column position (`Row.Item(i)`, 1 based) in the order of `tableColumns`; changing a column means changing the constant `col*` list too. An item moved to another folder gets a new entry id, which is why the sync matches moves by Message-ID and size instead of reading the item again.
 
 ### 10.7 PostgreSQL's parser drops what is between angle brackets
 
 `to_tsvector` reads `<ABC123>` as an HTML tag and drops it, and drops the text between `<script>` and `</script>` as well. Mail often puts part numbers, lot numbers and error codes between brackets (`Lot <ABC123> failed`, `<<<ERROR>>>`), so they were not searchable. The search column and the snippet therefore run the text through `translate(text, '<>', '  ')`; the stored body keeps its brackets. Covered by `TestIdentifiersInAngleBracketsAreSearchable`. Addresses (`<jane@example.com>`) and web addresses survive either way.
+
+### 10.8 System folders have localised names
+
+A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a list of English names excludes nothing. Folders that are never indexed are found by their default folder constant (`neverIndexedDefaultFolders`) and by the hidden attribute (`PR_ATTR_HIDDEN`). `alwaysExcludedNames` only backs that up, for the folders that have neither.
 
 ---
 
@@ -150,11 +161,18 @@ The `english` text search configuration drops stop words, so a query made only o
 
 写完代码不等于完成。结束前：测试通过，构建可用（`.\scripts\build.ps1`），临时文件已清理，文档与代码一致，需要时已升版本号（`VERSION` 和 `internal/version/version.go`），并报告未解决的问题。提交信息是一行：`vX.Y.Z -- 摘要`。
 
+### 9.1 提交与发布
+
+本仓库是公开的。
+
+- 提交信息、拉取请求描述、issue、注释或文档中，不得包含指向 AI 会话的链接，例如 `Claude-Session: https://claude.ai/code/session_...` 这一行，或单独一行的 `https://claude.ai/code/session_...`（某些工具会自动把它加进提交信息和拉取请求描述）。这样的链接会暴露一个私有会话的标识，而该会话里有开发者机器的路径、主机名和设置。请不要写这样的行；如果工具已经插入，提交前要删掉。
+- 这条规则只针对链接；`Co-Authored-By:` 等其他署名行不受影响。
+
 ## 10. 已知问题与经验
 
 ### 10.1 Outlook 的 COM 只有在与 Outlook 相同的权限级别时才能用
 
-调用方是提权的而 Outlook 不是（或相反），以及 Outlook 根本没在运行时，`GetActiveObject("Outlook.Application")` 会失败并返回 `0x800401E3`（MK_E_UNAVAILABLE），创建对象则返回 `0x80080005`（CO_E_SERVER_EXEC_FAILURE）。通过受限令牌去掉管理员权限的进程，完整性级别仍是 High，同样会失败。
+调用方是提权的而 Outlook 不是（或相反），以及 Outlook 根本没在运行时，`GetActiveObject("Outlook.Application")` 会失败并返回 `0x800401E3`（MK_E_UNAVAILABLE），创建对象则返回 `0x80080005`（CO_E_SERVER_EXEC_FAILURE）。通过受限令牌去掉管理员权限的进程，完整性级别仍是 High，同样会失败。对于由程序启动、没有窗口的 Outlook，即使权限级别相同，`GetActiveObject` 也会返回 `0x800401E3`。
 
 规则：从普通的、非管理员的终端运行 maillens，启动方式与启动 Outlook 的方式相同。`internal/source/outlook` 会在错误信息里说明这一点。不要试图绕过权限隔离；请用户以正确的级别启动程序。
 
@@ -176,8 +194,12 @@ The `english` text search configuration drops stop words, so a query made only o
 
 ### 10.6 Outlook 的批量表
 
-`Folder.GetTable` 读元数据很快，但会截断正文这类长值，所以正文只能逐封读取。它的日期值是 UTC（`MailItem` 的属性是本地时间）。行按列位置读取（`Row.Item(i)`，从 1 开始），顺序与 `tableColumns` 一致；改一列就要同时改 `col*` 常量。邮件移到另一个文件夹后会得到新的 entry id，所以同步按 Message-ID 和大小识别"移动"，而不是重新读取。
+`Folder.GetTable` 读元数据很快，但会截断长值：正文，以及所有超过 255 个字符的字符串。很长的收件人列表很常见（第一个真实邮箱里超过三分之一的 To 列表更长），所以正文、主题和收件人都从邮件对象读取。Outlook 不认识的列名会让整个扫描失败，而有些看起来正确的名字并不被认识（`urn:schemas:httpmail:datelastmodified`、`urn:schemas:httpmail:senderemail`）：新增列要在真实的 Outlook 上试过。它的日期值是 UTC（`MailItem` 的属性是本地时间）。行按列位置读取（`Row.Item(i)`，从 1 开始），顺序与 `tableColumns` 一致；改一列就要同时改 `col*` 常量。邮件移到另一个文件夹后会得到新的 entry id，所以同步按 Message-ID 和大小识别"移动"，而不是重新读取。
 
 ### 10.7 PostgreSQL 的解析器会丢掉尖括号之间的内容
 
 `to_tsvector` 会把 `<ABC123>` 当成 HTML 标签丢掉，`<script>` 和 `</script>` 之间的文字也会丢掉。邮件里常把型号、批号和错误代码放在尖括号里（`Lot <ABC123> failed`、`<<<ERROR>>>`），所以它们原先搜不到。因此搜索列和摘要都会先对文本执行 `translate(text, '<>', '  ')`；保存的正文仍保留尖括号。由 `TestIdentifiersInAngleBracketsAreSearchable` 覆盖。邮箱地址（`<jane@example.com>`）和网址不受影响。
+
+### 10.8 系统文件夹的名字是本地化的
+
+中文版 Outlook 把 Sync Issues 叫"同步问题"，把 RSS Feeds 叫"RSS 订阅"，所以一份英文名单什么也排除不了。永不索引的文件夹靠默认文件夹常量（`neverIndexedDefaultFolders`）和隐藏属性（`PR_ATTR_HIDDEN`）识别。`alwaysExcludedNames` 只是补充，用于两者都没有的文件夹。

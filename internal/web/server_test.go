@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -277,5 +278,19 @@ func TestSnippetHTML(t *testing.T) {
 		if got := SnippetHTML(in); got != want {
 			t.Errorf("SnippetHTML(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestAPortThatIsTakenIsReportedAtOnce(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	if ln, err := Listen(taken.Addr().String()); err == nil {
+		ln.Close()
+		t.Error("a port in use must be reported")
+	} else if !strings.Contains(err.Error(), "web.listen") {
+		t.Errorf("the message must say which setting to change: %v", err)
 	}
 }

@@ -260,8 +260,8 @@ func (s *Source) describe(st *obj) (*storeRef, bool) {
 
 // ---- folders ----
 
-// Folders lists the mail folders of a store, leaving out Deleted Items, Junk E-mail, Drafts, Outbox, system folders
-// and the folders of the exclude_folders setting.
+// Folders lists the mail folders of a store, leaving out Deleted Items, Junk E-mail, Drafts, Outbox, system and
+// hidden folders and the folders of the exclude_folders setting.
 func (s *Source) Folders(ctx context.Context, st source.Store) ([]source.Folder, error) {
 	var out []source.Folder
 	var partial error
@@ -295,7 +295,7 @@ func (s *Source) Folders(ctx context.Context, st source.Store) ([]source.Folder,
 // store that lacks one of them, which is fine.
 func (s *Source) specialFolders(store *obj) map[string]bool {
 	skip := map[string]bool{}
-	for _, t := range []int{3 /* Deleted Items */, 4 /* Outbox */, 16 /* Drafts */, 23 /* Junk E-mail */} {
+	for _, t := range neverIndexedDefaultFolders {
 		f, err := store.callChild("GetDefaultFolder", t)
 		if err != nil {
 			continue
@@ -364,7 +364,7 @@ func (w *walker) visit(f *obj) error {
 		return nil
 	}
 	rel := RelFolderPath(full)
-	if ExcludedByConfig(rel, w.s.opt.ExcludeFolders) {
+	if ExcludedByConfig(rel, w.s.opt.ExcludeFolders) || hidden(f) {
 		return nil
 	}
 	typ, terr := f.integer("DefaultItemType")
@@ -385,6 +385,24 @@ func (w *walker) visit(f *obj) error {
 		w.note(fmt.Errorf("subfolders of %q: %w", rel, err))
 	}
 	return nil
+}
+
+// propHidden is PR_ATTR_HIDDEN: Outlook sets it on the folders it keeps for itself and does not show.
+const propHidden = "http://schemas.microsoft.com/mapi/proptag/0x10F4000B"
+
+// hidden reports whether Outlook hides a folder. A folder without the property is visible.
+func hidden(folder *obj) bool {
+	pa, err := folder.child("PropertyAccessor")
+	if err != nil {
+		return false
+	}
+	defer pa.release()
+	v, err := pa.call("GetProperty", propHidden)
+	if err != nil {
+		return false // Outlook answers with an error for a property that is not there
+	}
+	defer func() { _ = v.Clear() }()
+	return asBool(v.Value())
 }
 
 // ---- items ----
@@ -465,8 +483,9 @@ func (s *Source) ListMeta(ctx context.Context, f source.Folder, fn func(model.Me
 	})
 }
 
-// Fetch reads the body and the attachment names of one item. Reading a body can ask Outlook's security prompt for
-// permission when no up to date antivirus program is registered; "maillens check" tests for that.
+// Fetch reads the body, the attachment names and the values the scan cuts (subject and recipients) of one item.
+// Reading a body can ask Outlook's security prompt for permission when no up to date antivirus program is registered;
+// "maillens check" tests for that.
 func (s *Source) Fetch(ctx context.Context, storeKey, entryID string, hasAttachments bool) (model.Content, error) {
 	var c model.Content
 	err := s.do(ctx, func() error {
@@ -487,6 +506,10 @@ func (s *Source) Fetch(ctx context.Context, storeKey, entryID string, hasAttachm
 			return err
 		}
 		c.Body = body
+		// A failure here is not worth losing the body: the values of the scan are kept instead.
+		c.FullSubject, _ = item.str("Subject")
+		c.FullToNames, _ = item.str("To")
+		c.FullCcNames, _ = item.str("CC")
 		if hasAttachments {
 			names, aerr := attachmentNames(item)
 			if aerr != nil {

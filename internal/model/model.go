@@ -4,6 +4,7 @@ package model
 import "time"
 
 // Meta is what the bulk scan of a folder returns for one item: everything except the body and the attachment names.
+// The scan cuts long values at 255 characters (see Content).
 type Meta struct {
 	EntryID           string
 	FolderPath        string // "<store name>\Inbox\Reports": the Outlook folder path without the leading "\\"
@@ -24,6 +25,12 @@ type Meta struct {
 type Content struct {
 	Body            string
 	AttachmentNames string // file names joined with "; "
+
+	// The scan cuts these at 255 characters, which long recipient lists easily pass, so they are read from the item as
+	// well. Empty when the item has none or could not tell; the value of the scan then stands.
+	FullSubject string
+	FullToNames string
+	FullCcNames string
 }
 
 // Message is one row of the index.

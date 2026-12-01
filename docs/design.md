@@ -1,6 +1,6 @@
 # English
 
-**Updated:** 2026-11-23 (maillens version 0.1.0). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/store/pg`, `internal/web` and `cmd/maillens`.
+**Updated:** 2026-12-01 (maillens version 0.1.1). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/store/pg`, `internal/web` and `cmd/maillens`.
 
 ## 1. Goal
 
@@ -46,14 +46,14 @@ Outlook's object model is single threaded, so `outlook.Source` runs every COM ca
 
 - **Connection.** `GetActiveObject("Outlook.Application")` connects to the running Outlook; with `outlook.start_if_needed` it creates one when none runs. Both fail unless the program runs at the same privilege level as Outlook; the error says so.
 - **Stores.** `Session.Stores`, kept when `ExchangeStoreType` is 0 (primary mailbox) or 3 with a `.pst` file path. Shared mailboxes, the online archive, public folders and IMAP caches are left out.
-- **Folders.** The folder tree of each store, mail folders only (`DefaultItemType` = mail), without Deleted Items, Junk E-mail, Drafts, Outbox, the system folders listed in `convert.go` and the folders of `outlook.exclude_folders`. A folder that cannot be read makes the list *incomplete* (`source.ErrPartial`), which disables deletions.
-- **Bulk scan.** `Folder.GetTable` with the columns of `tableColumns` returns subject, sender, times, size, Message-ID, flags and so on for every item without opening it. Only items of message class `IPM.Note*` are kept. Times come in UTC.
-- **Body.** The table cuts long values, so the body (and the attachment names, only when the table said there are attachments) is read item by item with `GetItemFromID`. Numbered signature pictures (`image001.png`) are not listed as attachments.
+- **Folders.** The folder tree of each store, mail folders only (`DefaultItemType` = mail). Left out, with everything below them: Deleted Items, Junk E-mail, Drafts, Outbox, Sync Issues and its subfolders, and RSS Feeds, all found by their default folder constant and therefore in any language; hidden folders (`PR_ATTR_HIDDEN`); the names listed in `convert.go`; and the folders of `outlook.exclude_folders`. A folder that cannot be read makes the list *incomplete* (`source.ErrPartial`), which disables deletions.
+- **Bulk scan.** `Folder.GetTable` with the columns of `tableColumns` returns subject, sender, times, size, Message-ID, flags and so on for every item without opening it. Only items of message class `IPM.Note*` are kept. Times come in UTC. One column name that Outlook does not know fails the scan of every folder.
+- **Reading an item.** The table cuts long values (the body, and any string at 255 characters), so the body, the subject and the recipients (and the attachment names, only when the table said there are attachments) are read item by item with `GetItemFromID`. Numbered signature pictures (`image001.png`) are not listed as attachments.
 - **Release.** Every COM object is released; a long run would otherwise leak.
 
 ## 5. The sync
 
-One run takes the lock (a PostgreSQL advisory lock, so two programs cannot sync at once), connects to Outlook and, per store:
+One run takes the lock (a PostgreSQL advisory lock, so two programs cannot sync at once), connects to Outlook and, per store, the primary mailbox first and then the `.pst` files, so that recent mail is searchable early:
 
 1. lists the folders and scans them in bulk (`current`, keyed by entry id);
 2. loads what the database holds for the store (`known`, keyed by entry id);
@@ -74,7 +74,7 @@ Properties:
 
 - **Resumable without a checkpoint.** Every batch is committed; after an interruption the next run compares again and carries on with what is missing.
 - **An unreadable item** is stored with what the scan knew (subject, sender, dates) and an error text, and is not read again by accident. An item that vanished between scan and read is skipped.
-- **Partial runs** (`-limit`, `-folder`, `-store`) only look at what they were asked to; `-folder` also restricts the stored side, so folders outside the filter are never deleted.
+- **Partial runs** (`-limit`, `-folder`, `-store`) only look at what they were asked to; `-folder` also restricts the stored side, so folders outside the filter are never deleted. `-limit` counts over the whole run, not per store; every selected folder is still scanned.
 - Bodies longer than `sync.body_max_chars` are cut at a character boundary and flagged.
 - `-dry-run` scans and compares but changes nothing and records no run.
 
@@ -102,7 +102,7 @@ Filters: sender (part of name or address, case insensitive), received from/until
 
 ## 8. The web page
 
-`internal/web` serves `/` and `/static/*` and a read-only JSON interface: `/api/search`, `/api/message/{id}`, `/api/status`, `/api/folders` (status and folders are cached for 30 s and 5 min). The page has no inline script or style (the Content-Security-Policy forbids them) and builds everything with `textContent`, except the snippet, which the server has escaped.
+`internal/web` serves `/` and `/static/*` and a read-only JSON interface: `/api/search`, `/api/message/{id}`, `/api/status`, `/api/folders` (status and folders are cached for 30 s and 5 min). The port is opened before the address is announced and, in `run`, before the first sync, so that a port in use is reported at once. The page has no inline script or style (the Content-Security-Policy forbids them) and builds everything with `textContent`, except the snippet, which the server has escaped.
 
 "Open in Outlook" is a link `outlook:<entry id>` that Windows hands to Outlook. It is best effort: it needs the item to be in the default store and to still have that entry id (a moved item gets a new one until the next sync).
 
@@ -115,15 +115,28 @@ Filters: sender (part of name or address, case insensitive), received from/until
 - Connection errors are scrubbed of the password. The password may live in the environment variable `MAILLENS_PG_PASSWORD` instead of the file.
 - The database holds the text of all mail in clear: protect the database and its backups like the mailbox itself (disk encryption, access rights). If your backup scripts cover the folder of the database, decide whether the index belongs in them.
 
-## 10. Performance (expected, not yet measured on a real mailbox)
+## 10. Performance (measured 2026-12-01)
 
-COM answers one call at a time, so the first full sync of a large mailbox is dominated by reading bodies one by one and will take hours; it is resumable and newest first, so recent mail is searchable early. The bulk scan is much faster than opening items. Later runs scan, compare and read only what changed. Searches use the GIN index; sorting by relevance is bounded by `search.max_candidates`. These are expectations from the design: measure on the real mailbox with `maillens sync -limit 200` (the log prints the rate) before the full run.
+One laptop, Outlook 16.0, a local PostgreSQL 16.4: a cached mailbox of 2,252 messages and a 45 GB `.pst` file on a network share with 46,520.
+
+| What | Measured |
+|---|---|
+| full sync of everything | 20 minutes |
+| a later run with next to nothing new | 5 minutes |
+| bulk scan | 6 to 10 ms per item, in the cache and on the share alike |
+| reading items | about 100 per second from the cache, 55 to 90 per second from the share |
+| memory while syncing | maillens about 100 MB, Outlook 220 to 240 MB, both flat |
+| database for 48,772 messages | 269 MB |
+| search | newest first and phrases 10 to 35 ms, relevance up to 400 ms |
+
+COM answers one call at a time. The scan is what every run costs, however little changed: with a large `.pst` file it is minutes, during which Outlook is busy answering. `run` waits `sync.interval_minutes` after a sync has ended before it starts the next. Searches use the GIN index; sorting by relevance is bounded by `search.max_candidates`.
 
 ## 11. Limits
 
 - Classic Outlook only ("new Outlook" has no COM). Outlook has to be running (or `start_if_needed`).
 - The primary mailbox and attached `.pst` files only. A `.pst` that is not attached to the profile cannot be read; attach it in Outlook (File > Open & Export > Open Outlook Data File).
-- English text search. Other languages are stored and shown but not stemmed, and CJK text is not segmented into words.
+- In cached Exchange mode Outlook only offers the mail it has downloaded. Mail older than what the profile keeps offline, or moved to the online archive, is not indexed.
+- English text search. Other languages are stored and shown but not stemmed, and CJK text is not segmented into words: a Chinese or Japanese word inside a sentence is usually not found.
 - Attachment contents are not indexed (names only). Meeting requests and other non-mail items are not indexed.
 - HTML mail is indexed as the plain text Outlook produces for it.
 - The first run, and a run after Outlook's cache changed a lot, can take hours.
@@ -132,7 +145,7 @@ COM answers one call at a time, so the first full sync of a large mailbox is dom
 
 # 中文
 
-**更新日期：** 2026-11-23（maillens 版本 0.1.0）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/store/pg`、`internal/web` 和 `cmd/maillens` 的当前代码。
+**更新日期：** 2026-12-01（maillens 版本 0.1.1）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/store/pg`、`internal/web` 和 `cmd/maillens` 的当前代码。
 
 ## 1. 目标
 
@@ -178,14 +191,14 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 
 - **连接。** `GetActiveObject("Outlook.Application")` 连接正在运行的 Outlook；设置 `outlook.start_if_needed` 后，在没有运行时会创建一个。两者都要求程序与 Outlook 运行在相同的权限级别，否则会失败；错误信息会说明这一点。
 - **存储。** `Session.Stores`，只保留 `ExchangeStoreType` 为 0（主邮箱）或为 3 且有 `.pst` 文件路径的。共享邮箱、联机存档、公共文件夹和 IMAP 缓存不在其中。
-- **文件夹。** 每个存储的文件夹树，只取邮件文件夹（`DefaultItemType` 为邮件），不含已删除邮件、垃圾邮件、草稿、发件箱、`convert.go` 里列出的系统文件夹，以及 `outlook.exclude_folders` 里的文件夹。有文件夹读取失败时，列表被视为*不完整*（`source.ErrPartial`），这会禁用删除。
-- **批量扫描。** 使用 `tableColumns` 里的列调用 `Folder.GetTable`，无需打开项目就能得到每封邮件的主题、发件人、时间、大小、Message-ID、标志等。只保留邮件类别为 `IPM.Note*` 的项目。时间是 UTC。
-- **正文。** 表会截断长值，所以正文（以及附件名，仅当表显示有附件时）用 `GetItemFromID` 逐封读取。带编号的签名图片（`image001.png`）不算附件。
+- **文件夹。** 每个存储的文件夹树，只取邮件文件夹（`DefaultItemType` 为邮件）。以下文件夹连同其下内容一起排除：已删除邮件、垃圾邮件、草稿、发件箱、同步问题及其子文件夹、RSS 订阅，它们都按默认文件夹常量识别，因此与界面语言无关；隐藏文件夹（`PR_ATTR_HIDDEN`）；`convert.go` 里列出的名字；以及 `outlook.exclude_folders` 里的文件夹。有文件夹读取失败时，列表被视为*不完整*（`source.ErrPartial`），这会禁用删除。
+- **批量扫描。** 使用 `tableColumns` 里的列调用 `Folder.GetTable`，无需打开项目就能得到每封邮件的主题、发件人、时间、大小、Message-ID、标志等。只保留邮件类别为 `IPM.Note*` 的项目。时间是 UTC。只要有一个 Outlook 不认识的列名，所有文件夹的扫描都会失败。
+- **读取邮件。** 表会截断长值（正文，以及超过 255 个字符的任何字符串），所以正文、主题、收件人（以及附件名，仅当表显示有附件时）用 `GetItemFromID` 逐封读取。带编号的签名图片（`image001.png`）不算附件。
 - **释放。** 每个 COM 对象都会释放；否则长时间运行会泄漏。
 
 ## 5. 同步
 
-一次运行先取得锁（PostgreSQL 的 advisory lock，所以两个程序不能同时同步），连接 Outlook，然后对每个存储：
+一次运行先取得锁（PostgreSQL 的 advisory lock，所以两个程序不能同时同步），连接 Outlook，然后对每个存储（先主邮箱，再 `.pst` 文件，让最近的邮件尽早能搜到）：
 
 1. 列出文件夹并批量扫描（`current`，以 entry id 为键）；
 2. 读取数据库中该存储已有的内容（`known`，以 entry id 为键）；
@@ -206,7 +219,7 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 
 - **无需检查点即可续传。** 每一批都已提交；中断之后，下一次运行重新比较，继续处理缺少的部分。
 - **读不了的邮件**会连同扫描得到的信息（主题、发件人、日期）和一段错误文字一起保存，不会被意外地再读一遍。在扫描和读取之间消失的邮件会被跳过。
-- **局部运行**（`-limit`、`-folder`、`-store`）只看被要求的范围；`-folder` 同时限制已存储的一侧，所以过滤范围之外的文件夹绝不会被删除。
+- **局部运行**（`-limit`、`-folder`、`-store`）只看被要求的范围；`-folder` 同时限制已存储的一侧，所以过滤范围之外的文件夹绝不会被删除。`-limit` 按整次运行计数，不是每个存储各算一次；选中的文件夹仍会全部扫描。
 - 超过 `sync.body_max_chars` 的正文会在字符边界处截断并做标记。
 - `-dry-run` 只扫描和比较，不改动任何东西，也不记录运行。
 
@@ -234,7 +247,7 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 
 ## 8. 网页
 
-`internal/web` 提供 `/`、`/static/*` 和只读的 JSON 接口：`/api/search`、`/api/message/{id}`、`/api/status`、`/api/folders`（状态和文件夹分别缓存 30 秒和 5 分钟）。页面没有内联脚本和样式（Content-Security-Policy 禁止），除服务器已转义的摘要之外，所有内容都用 `textContent` 构建。
+`internal/web` 提供 `/`、`/static/*` 和只读的 JSON 接口：`/api/search`、`/api/message/{id}`、`/api/status`、`/api/folders`（状态和文件夹分别缓存 30 秒和 5 分钟）。先打开端口再公布地址，`run` 模式下还要先于第一次同步，这样端口被占用时会立即报告。页面没有内联脚本和样式（Content-Security-Policy 禁止），除服务器已转义的摘要之外，所有内容都用 `textContent` 构建。
 
 "在 Outlook 中打开"是一个 `outlook:<entry id>` 链接，由 Windows 交给 Outlook。这是尽力而为：邮件需要在默认存储中，并且还要有这个 entry id（被移动过的邮件在下次同步之前有的是新 id）。
 
@@ -247,15 +260,28 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 - 连接错误会去掉密码。密码可以放在环境变量 `MAILLENS_PG_PASSWORD` 里，而不是文件里。
 - 数据库里是全部邮件的明文：要像保护邮箱一样保护数据库及其备份（磁盘加密、访问权限）。如果你的备份脚本覆盖了数据库所在的文件夹，请决定索引是否应该被备份。
 
-## 10. 性能（预期，尚未在真实邮箱上测量）
+## 10. 性能（2026-12-01 实测）
 
-COM 一次只回答一个调用，所以大邮箱的第一次完整同步主要耗在逐封读取正文上，会花几个小时；它可以续传，并且最新的在前，所以最近的邮件很早就能搜到。批量扫描比逐个打开项目快得多。之后的运行只扫描、比较并读取有变化的部分。搜索使用 GIN 索引；按相关度排序受 `search.max_candidates` 限制。这些是设计上的预期：完整运行之前，先用 `maillens sync -limit 200` 在真实邮箱上测量（日志会打印速率）。
+一台笔记本电脑，Outlook 16.0，本机 PostgreSQL 16.4：缓存模式邮箱 2,252 封，网络共享上 45 GB 的 `.pst` 文件 46,520 封。
+
+| 项目 | 实测 |
+|---|---|
+| 全部内容的完整同步 | 20 分钟 |
+| 几乎没有新内容时的后续运行 | 5 分钟 |
+| 批量扫描 | 每项 6 到 10 毫秒，缓存和网络共享差不多 |
+| 读取邮件 | 缓存中约每秒 100 封，网络共享每秒 55 到 90 封 |
+| 同步时的内存 | maillens 约 100 MB，Outlook 220 到 240 MB，两者都平稳 |
+| 48,772 封邮件的数据库 | 269 MB |
+| 搜索 | 按最新排序和短语 10 到 35 毫秒，按相关度最多 400 毫秒 |
+
+COM 一次只回答一个调用。无论变化多小，每次运行都要付出扫描的代价：有大的 `.pst` 文件时是几分钟，期间 Outlook 一直忙于应答。`run` 在一次同步结束后等 `sync.interval_minutes` 才开始下一次。搜索使用 GIN 索引；按相关度排序受 `search.max_candidates` 限制。
 
 ## 11. 限制
 
 - 只支持经典版 Outlook（"新版 Outlook"没有 COM）。Outlook 必须在运行（或设置 `start_if_needed`）。
 - 只支持主邮箱和已挂载的 `.pst` 文件。没有挂载到配置文件的 `.pst` 读不了；请在 Outlook 里挂载（文件 > 打开和导出 > 打开 Outlook 数据文件）。
-- 英文全文检索。其他语言会保存和显示，但不做词干化，中日文也不会切分成词。
+- 在缓存 Exchange 模式下，Outlook 只提供已下载的邮件。早于脱机保留范围的邮件，或已移到联机存档的邮件，不会被索引。
+- 英文全文检索。其他语言会保存和显示，但不做词干化，中日文也不会切分成词：句子里的中文或日文词语通常搜不到。
 - 不索引附件内容（只有文件名）。会议请求和其他非邮件项目不索引。
 - HTML 邮件按 Outlook 为它生成的纯文本建索引。
 - 第一次运行，以及 Outlook 缓存大量变化之后的运行，可能要花几个小时。

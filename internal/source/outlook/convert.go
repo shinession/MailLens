@@ -15,16 +15,18 @@ import (
 )
 
 // tableColumns are the columns of the bulk table (Folder.GetTable) in the order of the values of a row. The names are
-// DASL property names; PR_* values are MAPI property tags.
+// DASL property names; PR_* values are MAPI property tags. Outlook refuses a whole scan for one name it does not
+// know, and some names that look right are unknown ("urn:schemas:httpmail:datelastmodified" and
+// "urn:schemas:httpmail:senderemail" are), so a new column has to be tried against a real Outlook.
 var tableColumns = []string{
 	"EntryID",
 	"urn:schemas:httpmail:subject",
 	"urn:schemas:httpmail:datereceived",
-	"urn:schemas:httpmail:datelastmodified",
+	"http://schemas.microsoft.com/mapi/proptag/0x30080040", // PR_LAST_MODIFICATION_TIME
 	"http://schemas.microsoft.com/mapi/proptag/0x0E080003", // PR_MESSAGE_SIZE
 	"urn:schemas:httpmail:sendername",
 	"http://schemas.microsoft.com/mapi/proptag/0x5D01001F", // PR_SENDER_SMTP_ADDRESS, the address even for Exchange senders
-	"urn:schemas:httpmail:senderemail",
+	"http://schemas.microsoft.com/mapi/proptag/0x0C1F001F", // PR_SENDER_EMAIL_ADDRESS
 	"http://schemas.microsoft.com/mapi/proptag/0x1035001F", // PR_INTERNET_MESSAGE_ID
 	"urn:schemas:httpmail:hasattachment",
 	"urn:schemas:httpmail:importance",
@@ -200,13 +202,32 @@ func RelFolderPath(p string) string {
 	return strings.TrimPrefix(p, `\\`)
 }
 
+// neverIndexedDefaultFolders are the OlDefaultFolders of a store that are never indexed. Asking Outlook for them
+// finds them whatever the language of its user interface calls them.
+var neverIndexedDefaultFolders = []int{
+	3,  // Deleted Items
+	4,  // Outbox
+	16, // Drafts
+	19, // Conflicts
+	20, // Sync Issues
+	21, // Local Failures
+	22, // Server Failures
+	23, // Junk E-mail
+	25, // RSS Feeds
+}
+
 // alwaysExcludedNames are folders that hold no mail worth searching: system folders, sync logs, search folders and
-// the Teams chat copies.
+// the Teams chat copies. Names only match the language they are written in, so this list backs up
+// neverIndexedDefaultFolders and the skipping of hidden folders. Conversation History has no default folder constant
+// and is not hidden, which is why its localised name is here; junk folders that a .pst brought from another program
+// are not the default one of their store.
 var alwaysExcludedNames = map[string]bool{
 	"sync issues": true, "conflicts": true, "local failures": true, "server failures": true,
 	"rss feeds": true, "conversation history": true, "search folders": true, "yammer root": true,
 	"quick step settings": true, "suggested contacts": true, "recipient cache": true, "files": true,
 	"externalcontacts": true, "personmetadata": true, "team chat": true, "social activity notifications": true,
+	"junk e-mail": true, "junk email": true,
+	"对话历史记录": true, // Conversation History
 }
 
 // ExcludedByName reports whether a folder name is one of the always excluded system folders.

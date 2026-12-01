@@ -141,7 +141,7 @@ func TestRelFolderPath(t *testing.T) {
 }
 
 func TestExcludedFolders(t *testing.T) {
-	for _, n := range []string{"Sync Issues", "RSS Feeds", "conversation history", "Search Folders", " Team Chat "} {
+	for _, n := range []string{"Sync Issues", "RSS Feeds", "conversation history", "Search Folders", " Team Chat ", "Junk E-mail", "对话历史记录"} {
 		if !ExcludedByName(n) {
 			t.Errorf("%q must be excluded", n)
 		}

@@ -9,6 +9,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io/fs"
 	"log/slog"
@@ -373,16 +374,26 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, what string, err e
 	writeError(w, http.StatusInternalServerError, what+" failed; see the log of maillens")
 }
 
-// Serve runs the server until ctx ends.
-func Serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) error {
+// Listen opens the address of the page. It is a step of its own so that a port that cannot be used is reported at
+// once: before the address is announced, and before "run" starts a sync that may take hours.
+func Listen(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("%w (does another program use the port? change web.listen in the config)", err)
+	}
+	return ln, nil
+}
+
+// Serve runs the server on ln until ctx ends.
+func Serve(ctx context.Context, ln net.Listener, h http.Handler, log *slog.Logger) error {
 	srv := &http.Server{
-		Addr: addr, Handler: h,
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("the search page is open", "url", "http://"+addr+"/")
-		errc <- srv.ListenAndServe()
+		log.Info("the search page is open", "url", "http://"+ln.Addr().String()+"/")
+		errc <- srv.Serve(ln)
 	}()
 	select {
 	case err := <-errc:
