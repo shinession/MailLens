@@ -16,6 +16,8 @@ import (
 )
 
 type fakeReader struct {
+	atts        []model.AttachmentRef
+	attsErr     error
 	lastSearch  model.SearchParams
 	searchRes   model.SearchResult
 	searchErr   error
@@ -32,6 +34,9 @@ func (f *fakeReader) Search(_ context.Context, p model.SearchParams) (model.Sear
 	return f.searchRes, f.searchErr
 }
 func (f *fakeReader) Message(context.Context, int64) (model.Message, error) { return f.msg, f.msgErr }
+func (f *fakeReader) MessageAttachments(context.Context, int64) ([]model.AttachmentRef, error) {
+	return f.atts, f.attsErr
+}
 func (f *fakeReader) Status(context.Context) (model.Status, error) {
 	f.statusCalls++
 	return f.status, nil

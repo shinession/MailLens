@@ -26,9 +26,11 @@ Usage: maillens <command> [flags]
 Commands:
   check      test the configuration, PostgreSQL and the connection to Outlook
   migrate    create or update the tables in PostgreSQL
-  sync       copy mail from Outlook into PostgreSQL (the first run reads everything)
-  serve      open the search page (http://127.0.0.1:8765/ unless configured otherwise)
-  run        serve the page and sync every few minutes, until stopped with Ctrl+C
+  sync       copy mail from Outlook into PostgreSQL once (the first run reads everything)
+  serve      open the search page (http://127.0.0.1:8765/ unless configured otherwise) and keep the index up
+             to date from Outlook in the background until Ctrl+C (serve -no-sync only searches)
+  run        the old name of serve
+  gc         remove the attachment files that no message refers to any more
   search     search from the command line
   status     show what the index holds and how the last sync went
   version    print the version
@@ -62,6 +64,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdServe(rest, stdout, stderr)
 	case "run":
 		return cmdRun(rest, stdout, stderr)
+	case "gc":
+		return cmdGC(rest, stdout, stderr)
 	case "search":
 		return cmdSearch(rest, stdout, stderr)
 	case "status":

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
+	"maillens/internal/attach"
 	"maillens/internal/config"
 	"maillens/internal/engine"
 	"maillens/internal/logx"
+	"maillens/internal/model"
 	"maillens/internal/source/outlook"
 	"maillens/internal/store"
 	"maillens/internal/store/pg"
@@ -25,27 +28,77 @@ func engineOptions(cfg *config.Config) engine.Options {
 		Pause:             time.Duration(cfg.Sync.PauseMS) * time.Millisecond,
 		BodyMaxChars:      cfg.Sync.BodyMaxChars,
 		BatchSize:         cfg.Sync.BatchSize,
+		Incremental:       cfg.Sync.Incremental,
+		WatermarkOverlap:  time.Duration(cfg.Sync.WatermarkOverlapMinutes) * time.Minute,
+		FullScanEvery:     time.Duration(cfg.Sync.FullScanHours) * time.Hour,
+		CheckCounts:       cfg.Sync.CheckFolderCounts,
 	}
 }
 
-// syncOnce runs one synchronisation: it takes the lock, connects to Outlook, and lets the engine do the work.
-func syncOnce(ctx context.Context, db *pg.DB, cfg *config.Config, log *slog.Logger, opt engine.Options) (engine.Result, error) {
+// openAttachments returns what the engine needs to save attachments, or nil when attachments.dir is not set or cannot
+// be used (the text of the mail is synchronised either way).
+func openAttachments(cfg *config.Config, log *slog.Logger) *engine.Attachments {
+	a := cfg.Attachments
+	if a.Dir == "" {
+		return nil
+	}
+	dir, err := attach.Open(a.Dir)
+	if err != nil {
+		log.Error("the attachment folder cannot be used: attachments are not saved in this run", "error", err)
+		return nil
+	}
+	return &engine.Attachments{
+		Files: dir, SkipTypes: a.SkipSet(), MaxBytes: int64(a.MaxSizeMB) << 20, MinFree: int64(a.MinFreeMB) << 20,
+	}
+}
+
+// outlookHolder keeps the connection to an Outlook that this program started: it has no window, belongs to nobody else,
+// and starting it takes much longer than a scan. An Outlook that a person started is only held while a run needs it.
+type outlookHolder struct{ src *outlook.Source }
+
+func (h *outlookHolder) close() {
+	if h != nil && h.src != nil {
+		_ = h.src.Close()
+		h.src = nil
+	}
+}
+
+// syncOnce runs one synchronisation: it takes the lock, connects to Outlook, and lets the engine do the work. hold may
+// be nil; the background sync passes one.
+func syncOnce(ctx context.Context, db *pg.DB, cfg *config.Config, log *slog.Logger, opt engine.Options, hold *outlookHolder) (res engine.Result, err error) {
 	release, err := db.Lock(ctx)
 	if err != nil {
 		return engine.Result{}, err
 	}
 	defer release()
 
-	src, err := outlook.Open(outlook.Options{
-		Stores: cfg.Outlook.Stores, ExcludeFolders: cfg.Outlook.ExcludeFolders, StartIfNeeded: cfg.Outlook.StartIfNeeded,
-	}, log)
-	if err != nil {
-		return engine.Result{}, err
+	src := (*outlook.Source)(nil)
+	if hold != nil {
+		src = hold.src
 	}
-	defer src.Close()
-	log.Info("connected to Outlook", "version", src.Version())
+	if src == nil {
+		src, err = outlook.Open(outlook.Options{
+			Stores: cfg.Outlook.Stores, ExcludeFolders: cfg.Outlook.ExcludeFolders, StartIfNeeded: cfg.Outlook.StartIfNeeded,
+		}, log)
+		if err != nil {
+			return engine.Result{}, err
+		}
+		log.Info("connected to Outlook", "version", src.Version(), "without_window", src.StartedByUs())
+		if hold != nil && src.StartedByUs() {
+			hold.src = src
+		}
+	}
+	held := hold != nil && hold.src == src
+	defer func() {
+		switch {
+		case !held:
+			_ = src.Close()
+		case err != nil:
+			hold.close() // a failed run: connect again next time
+		}
+	}()
 
-	e := &engine.Engine{Src: src, DB: db, Log: log, Opt: opt}
+	e := &engine.Engine{Src: src, DB: db, Log: log, Opt: opt, Attach: openAttachments(cfg, log)}
 	return e.Run(ctx)
 }
 
@@ -64,11 +117,49 @@ func printResult(w io.Writer, r engine.Result, dry bool) {
 		fmt.Fprintf(w, ", vanished %d", r.Skipped)
 	}
 	fmt.Fprintln(w)
+	if r.FullFolders+r.ChangeFolders > 0 {
+		fmt.Fprintf(w, "folders: %d scanned completely, %d for changes only\n", r.FullFolders, r.ChangeFolders)
+	}
+	if a := r.Attachments; a.Messages+a.Failed+a.Gone > 0 {
+		fmt.Fprintf(w, "attachments: %d message(s), %s new file(s) (%s), %s already stored, %d skipped, %d failed\n",
+			a.Messages, commas(int64(a.Saved)), humanBytes(a.Bytes), commas(int64(a.Known)), a.Skipped, a.Failed)
+	}
 	if r.ScanErrors > 0 {
 		fmt.Fprintf(w, "WARNING: %d folder(s) could not be scanned; nothing was deleted from the affected store (see the log)\n", r.ScanErrors)
 	}
 	if r.DeletionsBlocked > 0 {
 		fmt.Fprintf(w, "WARNING: %d message(s) that are gone from Outlook were not removed from the index (see the log)\n", r.DeletionsBlocked)
+	}
+}
+
+// suggestSchema proposes the name of a schema for a mailbox: mb_ and the name of the mailbox as letters and digits.
+func suggestSchema(mailboxKey string) string {
+	name := strings.ToLower(strings.TrimPrefix(mailboxKey, "mailbox:"))
+	var b strings.Builder
+	b.WriteString("mb_")
+	underscore := true // the prefix ends with one already
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			underscore = false
+		} else if !underscore {
+			b.WriteByte('_')
+			underscore = true
+		}
+	}
+	s := strings.TrimRight(b.String(), "_")
+	if len(s) > 63 {
+		s = s[:63]
+	}
+	return s
+}
+
+// explainMismatch says what to do when the schema belongs to another mailbox.
+func explainMismatch(w io.Writer, err error) {
+	var mm *store.MailboxMismatch
+	if errors.As(err, &mm) {
+		fmt.Fprintf(w, "Every mailbox needs its own schema, or the mail of two mailboxes would be mixed on the search page and each sync would delete the mail of the other.\n"+
+			"Set postgres.schema in the config file to another name for this mailbox, for example %q.\n", suggestSchema(mm.Got))
 	}
 }
 
@@ -104,10 +195,11 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 	fs, cfgPath := newFlags("sync", stderr)
 	storeFilter := fs.String("store", "", "only stores whose name or key contains this text")
 	folderFilter := fs.String("folder", "", "only folders whose path contains this text")
-	limit := fs.Int("limit", 0, "read at most this many messages in this run (0 for all); for a first test try -limit 200")
-	retry := fs.Bool("retry-failed", false, "read again the messages that could not be read last time")
+	limit := fs.Int("limit", 0, "read at most this many messages, and save the attachments of as many, in this run (0 for all); for a first test try -limit 200")
+	retry := fs.Bool("retry-failed", false, "read again the messages and attachments that could not be read last time")
 	allowMass := fs.Bool("allow-mass-delete", false, "remove many messages from the index even though the safeguard refuses (a missing store looks like this)")
 	dry := fs.Bool("dry-run", false, "scan and compare, change nothing")
+	full := fs.Bool("full", false, "scan every folder completely instead of only for what changed since the last run")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -138,12 +230,16 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 
 	opt := engineOptions(cfg)
 	opt.StoreFilter, opt.FolderFilter, opt.Limit = *storeFilter, *folderFilter, *limit
-	opt.RetryFailed, opt.AllowMassDelete, opt.DryRun = *retry, *allowMass, *dry
+	opt.RetryFailed, opt.AllowMassDelete, opt.DryRun, opt.Full = *retry, *allowMass, *dry, *full
 
-	res, err := syncOnce(ctx, db, cfg, log, opt)
+	res, err := syncOnce(ctx, db, cfg, log, opt, nil)
 	switch {
 	case errors.Is(err, store.ErrLocked):
-		fmt.Fprintln(stderr, "maillens:", err, "(another 'maillens sync' or 'maillens run' is working on the same database)")
+		fmt.Fprintln(stderr, "maillens:", err, "(another 'maillens sync' or 'maillens serve' is working on the same database)")
+		return 1
+	case errors.Is(err, store.ErrMailboxMismatch):
+		fmt.Fprintln(stderr, "maillens:", err)
+		explainMismatch(stderr, err)
 		return 1
 	case err != nil:
 		printResult(stdout, res, *dry)
@@ -154,52 +250,11 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// cmdServe opens the search page and, unless told not to, keeps the index up to date from Outlook in a thread of its
+// own. When Outlook is not running the page still works and the sync tries again a little later.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
 	fs, cfgPath := newFlags("serve", stderr)
-	if code, ok := parseFlags(fs, args); !ok {
-		return code
-	}
-	cfg, err := loadConfig(*cfgPath)
-	if err != nil {
-		fmt.Fprintln(stderr, "maillens:", err)
-		return 1
-	}
-	log, closer, err := logx.New(cfg.Log.Dir, cfg.Log.Level)
-	if err != nil {
-		fmt.Fprintln(stderr, "maillens: log folder:", err)
-		return 1
-	}
-	defer closer.Close()
-	ctx, stop := interruptContext()
-	defer stop()
-
-	db, err := pg.Open(ctx, cfg.Postgres, cfg.Search.MaxCandidates, log)
-	if err != nil {
-		fmt.Fprintln(stderr, "maillens: PostgreSQL:", explainPG(err, cfg.Postgres))
-		return 1
-	}
-	defer db.Close()
-	if err := db.Migrate(ctx); err != nil {
-		fmt.Fprintln(stderr, "maillens: migrate:", err)
-		return 1
-	}
-	ln, err := web.Listen(cfg.Web.Listen)
-	if err != nil {
-		fmt.Fprintln(stderr, "maillens: web server:", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "search page: http://%s/   (Ctrl+C stops it)\n", cfg.Web.Listen)
-	if err := web.Serve(ctx, ln, web.New(db, log, cfg.Web.PageSize).Handler(), log); err != nil {
-		fmt.Fprintln(stderr, "maillens: web server:", err)
-		return 1
-	}
-	return 0
-}
-
-// cmdRun serves the page and keeps the index up to date. When Outlook is not running the page still works and the
-// sync tries again a little later.
-func cmdRun(args []string, stdout, stderr io.Writer) int {
-	fs, cfgPath := newFlags("run", stderr)
+	noSync := fs.Bool("no-sync", false, "only serve the page: do not keep the index up to date from Outlook (sync.background)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -228,44 +283,52 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	// the port is opened before anything else, so that a port in use is reported at once
 	ln, err := web.Listen(cfg.Web.Listen)
 	if err != nil {
 		fmt.Fprintln(stderr, "maillens: web server:", err)
 		return 1
 	}
+	srv := web.New(db, log, cfg.Web.PageSize)
+	if cfg.Attachments.Dir != "" {
+		if dir, err := attach.Open(cfg.Attachments.Dir); err != nil {
+			log.Warn("the attachment folder cannot be used: attachments cannot be downloaded", "error", err)
+		} else {
+			srv.WithAttachments(dir)
+		}
+	}
+	var bg *background
+	if cfg.Sync.Background && !*noSync {
+		bg = newBackground(cfg, db, log)
+		srv.WithActivity(bg.Activity)
+	} else {
+		srv.WithActivity(func() model.SyncActivity { return model.SyncActivity{} })
+	}
+
 	webDone := make(chan error, 1)
-	go func() {
-		webDone <- web.Serve(ctx, ln, web.New(db, log, cfg.Web.PageSize).Handler(), log)
-	}()
-	fmt.Fprintf(stdout, "search page: http://%s/   syncing every %d minute(s)   (Ctrl+C stops)\n", cfg.Web.Listen, cfg.Sync.IntervalMinutes)
-
-	interval := time.Duration(cfg.Sync.IntervalMinutes) * time.Minute
-	retryAfter := min(interval, 2*time.Minute)
-	for {
-		res, err := syncOnce(ctx, db, cfg, log, engineOptions(cfg))
-		wait := interval
-		switch {
-		case ctx.Err() != nil:
-		case errors.Is(err, store.ErrLocked):
-			log.Info("another sync is running, trying again later")
-		case err != nil:
-			log.Error("sync failed, trying again soon", "error", err, "retry_in", retryAfter.String())
-			wait = retryAfter
-		default:
-			log.Info("sync finished", "added", res.Added, "updated", res.Updated, "moved", res.Moved, "deleted", res.Deleted,
-				"unchanged", res.Unchanged, "failed", res.Failed, "took", res.Duration.Round(time.Second).String())
-		}
-		select {
-		case <-ctx.Done():
-			<-webDone
-			return 0
-		case err := <-webDone:
-			if err != nil {
-				fmt.Fprintln(stderr, "maillens: web server:", err)
-				return 1
-			}
-			return 0
-		case <-time.After(wait):
-		}
+	go func() { webDone <- web.Serve(ctx, ln, srv.Handler(), log) }()
+	if bg != nil {
+		fmt.Fprintf(stdout, "search page: http://%s/   syncing with Outlook every %d minute(s)   (Ctrl+C stops)\n", cfg.Web.Listen, cfg.Sync.IntervalMinutes)
+	} else {
+		fmt.Fprintf(stdout, "search page: http://%s/   not syncing: this process only searches   (Ctrl+C stops)\n", cfg.Web.Listen)
 	}
+	var bgDone chan struct{}
+	if bg != nil {
+		bgDone = make(chan struct{})
+		go func() { defer close(bgDone); bg.loop(ctx) }()
+	}
+
+	code := 0
+	if err := <-webDone; err != nil {
+		fmt.Fprintln(stderr, "maillens: web server:", err)
+		code = 1
+	}
+	stop() // the web server ended: so does the sync
+	if bgDone != nil {
+		<-bgDone
+	}
+	return code
 }
+
+// cmdRun is the old name of "serve", which now does what "run" did.
+func cmdRun(args []string, stdout, stderr io.Writer) int { return cmdServe(args, stdout, stderr) }

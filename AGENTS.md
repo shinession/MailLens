@@ -22,6 +22,7 @@ The index holds the text of all of the user's mail.
 - The web page only listens on a loopback address (`config.checkLoopback`) and only reads. Do not weaken that, and do not add CORS headers.
 - Never write subjects, bodies, addresses or attachment names to logs, error messages or test output. Counts, folder paths and error codes are fine.
 - Tests use invented mail only. Never put real mail into the repository, a test, a document or a commit message.
+- The attachment folder (`attachments.dir`) holds the files of the user's attachments, which are as private as the mail. It is never inside the repository (the example setting is empty), nothing but the loopback page hands the files out and only as a download, and nothing in this program opens, runs or sends them.
 
 ## 3. Configuration and Secrets
 
@@ -32,7 +33,8 @@ Do not hard-code credentials, hosts, ports, paths or addresses. Settings come fr
 - Use parameterised queries. Only the schema name is put into a statement, and only after it matched `^[a-z_][a-z0-9_]{0,62}$` and was quoted (`DB.q`).
 - Schema changes are new entries at the end of `migrations` in `internal/store/pg/migrate.go`; never edit an entry that was released.
 - Do not run destructive statements against a database that is not a scratch database. The integration tests create and drop the schema `maillens_it`; point `MAILLENS_TEST_PG` only at a scratch PostgreSQL.
-- Deleting from the index is guarded (section 6 of `docs/design.md`): keep the safeguards when changing the sync.
+- Deleting from the index is guarded (section 7 of `docs/design.md`): keep the safeguards when changing the sync. The watermarks of a folder are only moved by a run that saw and applied everything (section 5).
+- One schema holds one mailbox (section 8 of `docs/design.md`): keep the check (`BindMailbox`) in front of every sync.
 
 ## 5. Testing and Verification
 
@@ -41,6 +43,7 @@ Verify in proportion to the risk: unit tests, then the PostgreSQL tests against 
 - The sync logic (`internal/engine`) is tested with a fake source and a fake database. Add a test for every rule you change, in particular for anything that can delete.
 - The SQL is tested against a real PostgreSQL (`MAILLENS_TEST_PG`). A statement that was not run against a server is not verified.
 - The COM adapter (`internal/source/outlook`) can only be exercised against a running Outlook at the same privilege level; the pure parts (`convert.go`) are unit tested. Say clearly what was run against a real Outlook and what was not.
+- Code that writes to Outlook (creating, moving, deleting mail) exists only in `internal/source/outlook/*_windows_test.go`, behind `MAILLENS_TEST_OUTLOOK=1`, and works on the scratch store only (10.9). The program itself only reads Outlook.
 - Do not modify or weaken a test to hide a real failure.
 
 ## 6. Dependencies
@@ -59,7 +62,7 @@ Describe the actual implementation, not an assumed one. Do not document a featur
 
 ## 9. Completion
 
-A task is not complete because code was written. Before finishing: tests pass, the build works (`.\scripts\build.ps1`), temporary files are gone, the documentation matches the code, the version is bumped where needed (`VERSION` and `internal/version/version.go`), and open problems are reported. Commit messages are one line: `vX.Y.Z -- summary`.
+A task is not complete because code was written. Before finishing: tests pass, the build works (`.\scripts\build.ps1`), temporary files are gone, the documentation matches the code, the version is bumped where needed (`VERSION` and `internal/version/version.go`), and open problems are reported. Commit messages are one line: `vX.Y.Z -- summary`. A package for another machine is made with `.\scripts\release.ps1` (it never copies `config\maillens.json`).
 
 ### 9.1 Commits and publishing
 
@@ -94,7 +97,7 @@ The `english` text search configuration drops stop words, so a query made only o
 
 ### 10.6 Outlook's bulk table
 
-`Folder.GetTable` returns metadata fast but cuts long values: the body, and every string at 255 characters. Long recipient lists are common (in the first real mailbox more than a third of the To lists were longer), so the body, the subject and the recipients are read from the item. A column name that Outlook does not know fails the whole scan, and some names that look right are unknown (`urn:schemas:httpmail:datelastmodified`, `urn:schemas:httpmail:senderemail`): try a new column against a real Outlook. Its date values are in UTC (`MailItem` properties are local time). Rows are read by column position (`Row.Item(i)`, 1 based) in the order of `tableColumns`; changing a column means changing the constant `col*` list too. An item moved to another folder gets a new entry id, which is why the sync matches moves by Message-ID and size instead of reading the item again.
+`Folder.GetTable` returns metadata fast but cuts long values: the body, and every string at 255 characters. Long recipient lists are common (in the first real mailbox more than a third of the To lists were longer), so the body, the subject and the recipients are read from the item. A column name that Outlook does not know fails the whole scan, and some names that look right are unknown (`urn:schemas:httpmail:datelastmodified`, `urn:schemas:httpmail:senderemail`): try a new column against a real Outlook. Its date values are in UTC (`MailItem` properties are local time). Rows are read by column position (`Row.Item(i)`, 1 based) in the order of `tableColumns`; changing a column means changing the constant `col*` list too. An item moved to another folder gets a new entry id, which is why the sync matches moves by Message-ID and time of delivery instead of reading the item again (not by size: see 10.10).
 
 ### 10.7 PostgreSQL's parser drops what is between angle brackets
 
@@ -103,6 +106,38 @@ The `english` text search configuration drops stop words, so a query made only o
 ### 10.8 System folders have localised names
 
 A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a list of English names excludes nothing. Folders that are never indexed are found by their default folder constant (`neverIndexedDefaultFolders`) and by the hidden attribute (`PR_ATTR_HIDDEN`). `alwaysExcludedNames` only backs that up, for the folders that have neither.
+
+### 10.9 A new mail item is saved in the Drafts folder of the REAL mailbox
+
+Whatever folder or store it was created in, `Items.Add(olMailItem)` followed by `Save()` puts the new mail in the Drafts folder of the default store: in the first version of the tests against a real Outlook seven invented mails landed in the real Drafts folder of the user (found at once, deleted by their Message-ID marker, and reported). Rule: mail for tests is built in memory with `Application.CreateItem` (which stores nothing), written to a `.msg` file with `SaveAs`, opened with `Namespace.OpenSharedItem` and moved into a folder of the scratch store; the result is checked to be in the scratch store (`Parent.StoreID`), and the Message-ID of every invented mail ends in `@maillens.test>`. `realMailboxSweep` looks for that marker in the real Drafts and Deleted Items folders after every test and fails if it finds any. Never run a probe that creates an item "to see where it goes".
+
+### 10.10 A move changes the size, not the modification time
+
+Measured with a real Outlook: moving a mail to another folder gives it a new entry id and **a size a few hundred bytes larger** (372 and 432 bytes in the tests), keeps the Message-ID and the time of delivery, and **does not change the modification time**. Consequences: moves are recognised by Message-ID and time of delivery (the size is the fallback when there is no time of delivery), the stored row takes the new size, and a scan for changes cannot see a moved item, which is why the item count of each folder is compared (section 5 of `docs/design.md`). Changing flags or categories moves the modification time and adds a few hundred bytes as well.
+
+### 10.11 The time filter of the table: UTC, whole seconds, rounded
+
+`Folder.GetTable(@SQL="http://schemas.microsoft.com/mapi/proptag/0x30080040" > 'yyyy-mm-dd hh:mm:ss')` compares in UTC, like the times the table returns, whatever the time zone of the machine (checked on a machine at +08:00). The table reports whole seconds, rounded, while Outlook keeps more, so at the exact second of an item the filter may go either way: a scan for changes starts `timeSlack` before the limit. A filter that is refused must not fail the run: it is `source.ErrNoFilter` and the folder is scanned completely.
+
+### 10.12 go-ole passes a time as text, and Outlook recomputes the hidden flag
+
+`PropertyAccessor.SetProperty` for a time property fails with "Type mismatch" when go-ole passes a `time.Time` (it sends text): hand over `ole.NewVariant(ole.VT_DATE, ...)` by reference. The hidden flag of an attachment (`PR_ATTACHMENT_HIDDEN`) cannot be set by a test: Outlook recomputes it when the item is saved, and it does not survive the trip of a new mail through a `.msg` file. So the rule that leaves out hidden attachments is checked by reading the code only.
+
+### 10.13 An Outlook that maillens started stays after maillens was killed
+
+Outlook without a window that this program started ends with its last client. When maillens is killed, Windows only lets go of its references after some minutes (8 in a test), and `Quit()` is not honoured meanwhile; `GetActiveObject` cannot reach such an Outlook, `CreateObject` can. Never end it with `taskkill`: a network `.pst` that is open can be damaged. `MAILLENS_TEST_OUTLOOK_QUIT=1 go test -run TestOutlookQuitHeadless ./internal/source/outlook` asks it to quit. Ctrl+C and closing the console window end `serve` properly.
+
+### 10.14 A `.pst` that another Outlook has open cannot be opened
+
+On a share the file can be open in another Outlook (another machine): `Session.Stores` then yields an item that fails with "cannot be opened". The store is skipped with a warning and nothing is deleted from it (a store that is not scanned is not judged). This happened during the first real runs of 0.1.2, so the scan for changes and the attachments of the real `.pst` were not measured.
+
+### 10.15 Watermarks belong in the database, and only complete runs move them
+
+A watermark in the configuration file or on the disk would hide every old mail after the database is rebuilt, and a watermark that moved past a message that was not read (a run with `-limit`, an interrupted run, a refused deletion) would hide it from all later runs. `scan_state` is in the schema, and `saveStates` only runs when the run saw everything (no scan error, no limit, no held deletion). Outlook can also show a mail late, with an old modification time (it was downloaded after a time offline): the item count of the folder catches that.
+
+### 10.16 `Attachment.Size` is not the size of the file
+
+For a 26 byte file Outlook reported 7,987. It is good enough for a size limit in megabytes; the size of a saved attachment is the size of the file that was written.
 
 ---
 
@@ -122,6 +157,7 @@ A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a 
 - Web 页只监听回环地址（`config.checkLoopback`），并且只读。不要削弱这一点，也不要加 CORS 头。
 - 不要把主题、正文、地址或附件名写进日志、错误信息或测试输出。数量、文件夹路径和错误码可以写。
 - 测试只用虚构的邮件。不要把真实邮件放进仓库、测试、文档或提交信息。
+- 附件文件夹（`attachments.dir`）里是用户附件的文件，与邮件一样属于隐私。它绝不放在仓库里（示例配置里是空的），只有回环地址的网页能把文件交出去，而且只作为下载；本程序里没有任何东西会打开、运行或发送它们。
 
 ## 3. 配置与机密
 
@@ -132,7 +168,8 @@ A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a 
 - 使用参数化查询。只有 schema 名会被放进语句，并且必须先匹配 `^[a-z_][a-z0-9_]{0,62}$` 并加引号（`DB.q`）。
 - 表结构变更是在 `internal/store/pg/migrate.go` 的 `migrations` 末尾追加新条目；不要修改已发布的条目。
 - 不要对非临时库执行破坏性语句。集成测试会创建并删除 schema `maillens_it`；`MAILLENS_TEST_PG` 只能指向临时的 PostgreSQL。
-- 从索引里删除是有保护的（`docs/design.md` 第 6 节）：修改同步逻辑时要保留这些保护。
+- 从索引里删除是有保护的（`docs/design.md` 第 7 节）：修改同步逻辑时要保留这些保护。文件夹的水位线只有在一次运行看全并应用完之后才会移动（第 5 节）。
+- 一个 schema 只放一个邮箱（`docs/design.md` 第 8 节）：每次同步之前都要保留这项检查（`BindMailbox`）。
 
 ## 5. 测试与验证
 
@@ -141,6 +178,7 @@ A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a 
 - 同步逻辑（`internal/engine`）用假数据源和假数据库测试。修改任何规则都要加测试，尤其是可能删除数据的部分。
 - SQL 要对真实的 PostgreSQL 测试（`MAILLENS_TEST_PG`）。没有在服务器上运行过的语句不算已验证。
 - COM 适配层（`internal/source/outlook`）只能在与 Outlook 相同权限级别、且 Outlook 正在运行时才能实际运行；纯逻辑部分（`convert.go`）有单元测试。要明确说明哪些对真实 Outlook 运行过，哪些没有。
+- 会写入 Outlook 的代码（创建、移动、删除邮件）只存在于 `internal/source/outlook/*_windows_test.go`，需要 `MAILLENS_TEST_OUTLOOK=1`，并且只对临时存储操作（10.9）。程序本身只读取 Outlook。
 - 不要为了掩盖真实失败而修改或削弱测试。
 
 ## 6. 依赖
@@ -159,7 +197,7 @@ A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a 
 
 ## 9. 完成标准
 
-写完代码不等于完成。结束前：测试通过，构建可用（`.\scripts\build.ps1`），临时文件已清理，文档与代码一致，需要时已升版本号（`VERSION` 和 `internal/version/version.go`），并报告未解决的问题。提交信息是一行：`vX.Y.Z -- 摘要`。
+写完代码不等于完成。结束前：测试通过，构建可用（`.\scripts\build.ps1`），临时文件已清理，文档与代码一致，需要时已升版本号（`VERSION` 和 `internal/version/version.go`），并报告未解决的问题。提交信息是一行：`vX.Y.Z -- 摘要`。给另一台机器用的包用 `.\scripts\release.ps1` 制作（它绝不会复制 `config\maillens.json`）。
 
 ### 9.1 提交与发布
 
@@ -194,7 +232,7 @@ A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a 
 
 ### 10.6 Outlook 的批量表
 
-`Folder.GetTable` 读元数据很快，但会截断长值：正文，以及所有超过 255 个字符的字符串。很长的收件人列表很常见（第一个真实邮箱里超过三分之一的 To 列表更长），所以正文、主题和收件人都从邮件对象读取。Outlook 不认识的列名会让整个扫描失败，而有些看起来正确的名字并不被认识（`urn:schemas:httpmail:datelastmodified`、`urn:schemas:httpmail:senderemail`）：新增列要在真实的 Outlook 上试过。它的日期值是 UTC（`MailItem` 的属性是本地时间）。行按列位置读取（`Row.Item(i)`，从 1 开始），顺序与 `tableColumns` 一致；改一列就要同时改 `col*` 常量。邮件移到另一个文件夹后会得到新的 entry id，所以同步按 Message-ID 和大小识别"移动"，而不是重新读取。
+`Folder.GetTable` 读元数据很快，但会截断长值：正文，以及所有超过 255 个字符的字符串。很长的收件人列表很常见（第一个真实邮箱里超过三分之一的 To 列表更长），所以正文、主题和收件人都从邮件对象读取。Outlook 不认识的列名会让整个扫描失败，而有些看起来正确的名字并不被认识（`urn:schemas:httpmail:datelastmodified`、`urn:schemas:httpmail:senderemail`）：新增列要在真实的 Outlook 上试过。它的日期值是 UTC（`MailItem` 的属性是本地时间）。行按列位置读取（`Row.Item(i)`，从 1 开始），顺序与 `tableColumns` 一致；改一列就要同时改 `col*` 常量。邮件移到另一个文件夹后会得到新的 entry id，所以同步按 Message-ID 和送达时间识别"移动"，而不是重新读取（不按大小：见 10.10）。
 
 ### 10.7 PostgreSQL 的解析器会丢掉尖括号之间的内容
 
@@ -203,3 +241,35 @@ A Chinese Outlook calls Sync Issues 同步问题 and RSS Feeds RSS 订阅, so a 
 ### 10.8 系统文件夹的名字是本地化的
 
 中文版 Outlook 把 Sync Issues 叫"同步问题"，把 RSS Feeds 叫"RSS 订阅"，所以一份英文名单什么也排除不了。永不索引的文件夹靠默认文件夹常量（`neverIndexedDefaultFolders`）和隐藏属性（`PR_ATTR_HIDDEN`）识别。`alwaysExcludedNames` 只是补充，用于两者都没有的文件夹。
+
+### 10.9 新建的邮件项会保存到**真实邮箱**的草稿箱
+
+无论它是在哪个文件夹或存储里创建的，`Items.Add(olMailItem)` 加 `Save()` 都会把新邮件放进默认存储的草稿箱：针对真实 Outlook 的测试的第一个版本，把七封虚构邮件放进了用户真实的草稿箱（当场发现，按它们的 Message-ID 标记删除，并已报告）。规则：测试用的邮件在内存里用 `Application.CreateItem` 构造（它不存储任何东西），用 `SaveAs` 写成 `.msg` 文件，用 `Namespace.OpenSharedItem` 打开，再移进临时存储的文件夹；然后检查结果确实在临时存储里（`Parent.StoreID`），每封虚构邮件的 Message-ID 都以 `@maillens.test>` 结尾。`realMailboxSweep` 在每个测试之后到真实的草稿箱和已删除邮件里找这个标记，找到就让测试失败。绝不要为了"看看它去哪儿"而运行会创建项目的探测。
+
+### 10.10 移动会改变大小，不会改变修改时间
+
+用真实 Outlook 测得：把邮件移到另一个文件夹，会得到新的 entry id 和**多几百字节的大小**（测试中是 372 和 432 字节），Message-ID 和送达时间不变，而且**修改时间不变**。后果：移动按 Message-ID 和送达时间识别（没有送达时间时才退回用大小），已存储的行采用新的大小，只看变化的扫描看不到被移动的项目，所以要比较每个文件夹的条目数（`docs/design.md` 第 5 节）。改标记或分类会更新修改时间，也会多几百字节。
+
+### 10.11 表的时间过滤：UTC、整秒、四舍五入
+
+`Folder.GetTable(@SQL="http://schemas.microsoft.com/mapi/proptag/0x30080040" > 'yyyy-mm-dd hh:mm:ss')` 按 UTC 比较，与表返回的时间一样，与本机时区无关（在 +08:00 的机器上验证过）。表报告的是四舍五入的整秒，而 Outlook 保存的更精确，所以恰好在某个项目的那一秒，过滤可能偏向任一边：只看变化的扫描从下限之前 `timeSlack` 开始。被拒绝的过滤条件不能让运行失败：它是 `source.ErrNoFilter`，该文件夹改为完整扫描。
+
+### 10.12 go-ole 把时间当文本传，Outlook 会重新计算隐藏标志
+
+go-ole 传 `time.Time`（它发送的是文本）时，对时间属性调用 `PropertyAccessor.SetProperty` 会报 "Type mismatch"：要按引用传 `ole.NewVariant(ole.VT_DATE, ...)`。附件的隐藏标志（`PR_ATTACHMENT_HIDDEN`）测试里设不了：Outlook 保存项目时会重新计算它，而且它撑不过新邮件经由 `.msg` 文件的往返。所以跳过隐藏附件的规则只是读代码核对的。
+
+### 10.13 maillens 启动的 Outlook，在 maillens 被杀掉之后还会留着
+
+由本程序启动的无窗口 Outlook 随它的最后一个客户端结束。maillens 被杀掉后，Windows 要过几分钟（测试中是 8 分钟）才放开它的引用，期间 `Quit()` 不会生效；`GetActiveObject` 找不到这样的 Outlook，`CreateObject` 能连上。绝不要用 `taskkill` 结束它：打开着的网络 `.pst` 可能被损坏。`MAILLENS_TEST_OUTLOOK_QUIT=1 go test -run TestOutlookQuitHeadless ./internal/source/outlook` 会请它退出。Ctrl+C 和关闭控制台窗口都能让 `serve` 正常结束。
+
+### 10.14 别的 Outlook 打开着的 `.pst` 打不开
+
+共享上的文件可能被另一个 Outlook（另一台机器）打开着：这时 `Session.Stores` 里的这一项会以 "cannot be opened" 失败。这个存储会带警告被跳过，不会从中删除任何东西（没有扫描的存储不会被判断）。0.1.2 的第一次真实运行就遇到了，所以真实 `.pst` 的只看变化扫描和附件没有测量。
+
+### 10.15 水位线属于数据库，只有完整的运行才能移动它
+
+放在配置文件或磁盘上的水位线，会在数据库重建之后让所有旧邮件看不见；越过某封没读到的邮件的水位线（使用 `-limit` 的运行、被中断的运行、被拒绝的删除），会让之后的所有运行都看不到它。`scan_state` 在 schema 里，`saveStates` 只在运行看全了时才执行（没有扫描错误、没有 limit、没有被拦下的删除）。Outlook 还可能迟迟才显示某封邮件，带着很旧的修改时间（离线一段时间后才下载）：文件夹的条目数能发现这种情况。
+
+### 10.16 `Attachment.Size` 不是文件的大小
+
+对一个 26 字节的文件，Outlook 报告 7,987。拿它来做以 MB 为单位的大小限制足够了；保存下来的附件的大小，是写出的文件的大小。

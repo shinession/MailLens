@@ -29,8 +29,9 @@ type DB struct {
 }
 
 var (
-	_ store.Writer = (*DB)(nil)
-	_ store.Reader = (*DB)(nil)
+	_ store.Writer          = (*DB)(nil)
+	_ store.Reader          = (*DB)(nil)
+	_ store.AttachmentIndex = (*DB)(nil)
 )
 
 // Open connects with the settings. The whole target goes into one connection string, which is parsed as it is.

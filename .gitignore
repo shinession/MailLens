@@ -21,3 +21,6 @@ coverage.*
 .idea/
 Thumbs.db
 .DS_Store
+
+# Packages for deployment (scripts/release.ps1)
+/release/

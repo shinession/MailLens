@@ -2,24 +2,28 @@
 
 # MailLens
 
-Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer.
+Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer.
 
-Current version: **0.1.1** (see `VERSION`).
+Current version: **0.1.2** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
 - **Verified (2026-11-23):**
   - unit tests of the configuration, of the conversion of Outlook rows, of the sync logic (with a fake Outlook and a fake database: new, changed, moved, deleted and unreadable mail, interrupted runs, incomplete scans, the deletion safeguards) and of the web interface;
-  - 10 integration tests against a real PostgreSQL 16.4 (a throw-away server): schema, ranking, filters, snippets, paging, moves, deletions, locks, odd text;
-  - an end-to-end run of `bin\maillens.exe` against that server (40 checks): commands, error messages, the search page and its interface, and `maillens run` staying up while Outlook cannot be reached.
-- **Verified against a live Outlook (2026-12-01):** Outlook 16.0 with a Chinese user interface, a cached primary mailbox (2,252 messages) and a 45 GB `.pst` file on a network share (46,520 messages): `check`, a full `sync` (20 minutes, no unreadable item, memory of maillens and Outlook flat), `search`, `status` and the search page. In random samples the stored dates, subject, sender, recipients and text equalled what Outlook shows. This run found the bugs that 0.1.1 fixes: two column names that Outlook rejects, system folders with localised names, recipients cut at 255 characters, `-limit` counted per store, and a port in use reported late.
-- **Not verified:** attaching to an Outlook that the user started (Outlook was closed during the test and maillens started it, with `outlook.start_if_needed`); moves and deletions made in a real Outlook (tested with a fake Outlook only); "Open in Outlook"; `run` over a long time.
+  - integration tests against a real PostgreSQL (a throw-away server): schema, ranking, filters, snippets, paging, moves, deletions, locks, odd text;
+  - an end-to-end run of `bin\maillens.exe` against that server: commands, error messages, the search page and its interface.
+- **Verified against a live Outlook (2026-12-01, version 0.1.1):** Outlook 16.0 with a Chinese user interface, a cached primary mailbox (2,252 messages) and a 45 GB `.pst` file on a network share (46,520 messages): `check`, a full `sync` (20 minutes, no unreadable item), `search`, `status` and the search page.
+- **Verified for 0.1.2 (2026-12-02):**
+  - unit tests of the new parts (the scan for changes and its watermarks and counts, the mailbox of a schema, the attachment files and their clean up, the attachment downloads of the page, the configuration, the example configuration) and the PostgreSQL tests (PostgreSQL 18.7 scratch server), including the upgrade of a schema made by 0.1.1;
+  - **a real Outlook with a scratch `.pst` of invented mail** (`MAILLENS_TEST_OUTLOOK=1`, see Development): the time filter of the scan for changes is exact and in UTC; a change of flags moves the modification time, a move does not; a move gives a new entry id and a size that is a few hundred bytes larger and keeps the Message-ID and the time of delivery (which is why moves are recognised by those); and the whole chain with the engine and PostgreSQL: first run, runs that find nothing, a new mail with a mail attached to it, a category, a move, deletions, saved and shared and skipped attachments, the clean up, and a complete scan at the end that agrees with Outlook;
+  - **the real mailbox** (2,256 messages): the first run of 0.1.2 on the stored index (23 s: 4 new, 2 moved, 14 deleted), runs for changes only (under a second), `serve` with its background sync and a kept connection to Outlook (a cycle with a new mail took 0.4 s), and a sample of the real attachments (the newest 400 messages: 62 with attachments, 63 files, 195 MB, 34 attachments recognised as already stored) that were downloaded through the page and had the MD5 of their name.
+- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index (`attachments.dir` is not set in this machine's configuration yet); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); "Open in Outlook"; `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag).
 
 ## Requirements
 
-- Windows with **classic** Outlook (Microsoft 365 Apps, or Outlook 2016 and newer), running. The "new Outlook" has no COM interface and cannot be read.
+- Windows with **classic** Outlook (Microsoft 365 Apps, or Outlook 2016 and newer). The "new Outlook" has no COM interface and cannot be read.
 - maillens must be started at the **same privilege level as Outlook**: from a normal terminal, not "Run as administrator".
-- PostgreSQL 12 or newer (tested with 16.4), and a database with a user that may create a schema in it.
+- PostgreSQL 12 or newer (tested with 16.4 and 18.7), and a database with a user that may create a schema in it.
 - To build: Go 1.27.
 
 ## Setup
@@ -31,54 +35,81 @@ Current version: **0.1.1** (see `VERSION`).
    CREATE DATABASE maillens OWNER maillens;
    ```
 
-2. Configuration: copy `config\maillens.example.json` to `config\maillens.json` and edit it. Give the password in `postgres.password`, or in the environment variable `MAILLENS_PG_PASSWORD`. The file is ignored by git.
+2. Configuration: copy `config\maillens.example.json` to `config\maillens.json` and edit it. Give the password in `postgres.password`, or in the environment variable `MAILLENS_PG_PASSWORD`. To save the attachments set `attachments.dir` to a folder with room (an index of 50 GB of mail can have 20 to 35 GB of attachments; the same file is kept once). The file is ignored by git. **One schema holds one mailbox**: give every mailbox its own `postgres.schema` (see "One schema, one mailbox").
 3. Build: `.\scripts\build.ps1` (runs `go vet` and `go test`, then builds `bin\maillens.exe`).
 4. In a **normal** terminal, with Outlook running: `bin\maillens.exe check`. With `-v` it lists the stores and folders that would be indexed. It prints counts and timings, never mail text.
 5. First test: `bin\maillens.exe sync -limit 200`, then `bin\maillens.exe search <word>`.
-6. Full sync: `bin\maillens.exe sync`. For a large mailbox this takes hours. It can be stopped with Ctrl+C and continued later (it carries on with what is missing), the newest mail comes first, and `sync.pause_ms` slows it down to keep Outlook responsive.
-7. Daily use: `bin\maillens.exe run` serves the search page and syncs every `sync.interval_minutes`. To start it at log on, create a task in the Task Scheduler with the trigger "At log on", "Run only when user is logged on", and **without** "Run with highest privileges".
+6. Full sync: `bin\maillens.exe sync`. For a large mailbox this takes hours. It can be stopped with Ctrl+C and continued later (it carries on with what is missing), the newest mail comes first, the text of a message is searchable before its attachments are saved, and `sync.pause_ms` slows it down to keep Outlook responsive.
+7. Daily use: `bin\maillens.exe serve` serves the search page **and keeps the index up to date** in a thread of its own, every `sync.interval_minutes`; the page shows what the thread is doing. To start it at log on, create a task in the Task Scheduler with the trigger "At log on", "Run only when user is logged on", and **without** "Run with highest privileges". With `outlook.start_if_needed` maillens starts Outlook itself (without a window) when it is not running, keeps it for as long as `serve` runs, and ends it with `serve`.
 
 Open `http://127.0.0.1:8765/` (or the address in `web.listen`).
+
+## Deploying to another machine
+
+`.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\`, and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file.
+
+On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `check [-v]` | tests the configuration, PostgreSQL and the connection to Outlook (reads a few rows and one message to time it) |
-| `migrate` | creates or updates the tables (`sync`, `serve` and `run` do it too) |
-| `sync` | copies mail from Outlook into PostgreSQL, the mailbox first and then the `.pst` files; flags: `-limit N` (read at most N messages in the whole run, newest first), `-store text`, `-folder text`, `-retry-failed`, `-dry-run`, `-allow-mass-delete` |
-| `serve` | serves the search page (needs no Outlook) |
-| `run` | `serve` plus a sync every `sync.interval_minutes`, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again |
+| `check [-v]` | tests the configuration, PostgreSQL, the attachment folder, the mailbox of the schema and the connection to Outlook (reads a few rows and one message to time it) |
+| `migrate` | creates or updates the tables (`sync`, `serve` and `gc` do it too) |
+| `sync` | copies mail from Outlook into PostgreSQL once, the mailbox first and then the `.pst` files, and saves the attachments; flags: `-limit N` (read at most N messages, and save the attachments of as many, in the whole run, newest first), `-store text`, `-folder text`, `-full` (scan every folder completely), `-retry-failed`, `-dry-run`, `-allow-mass-delete` |
+| `serve` | serves the search page and keeps the index up to date from Outlook in the background, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again; `serve -no-sync` only serves the page (needs no Outlook) |
+| `run` | the old name of `serve` |
+| `gc` | removes the attachment files that no message refers to any more (`serve` does it by itself every `attachments.gc_interval_hours`); flags: `-dry-run`, `-min-age 48h`, `-allow-mass-delete` |
 | `search <query>` | searches from the command line; flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` |
-| `status` | what the index holds and how the last sync went |
+| `status` | what the index holds (messages, mailbox, attachments) and how the last sync went |
 | `version` | prints the version |
 
 Every command takes `-config <file>` (default: `config\maillens.json` next to the program, or one folder above it).
 
 ## Searching
 
-Words are combined with AND; `"an exact phrase"`, `a OR b` and `-excluded` work. The search is English: words are reduced to their stem (attached, attaching, attach), and very common words such as "the" or "after" are ignored, so a query made only of them finds nothing. Part numbers, lot numbers and error codes are ordinary words; text between angle brackets (`<ABC123>`) is searchable too. Sender, subject, recipients, attachment names and the body are searched; the subject weighs most. Filters: sender, received since/until, folder (with everything below it), only mail with attachments. Sort by relevance (ranks the newest `search.max_candidates` matches) or newest first.
+Words are combined with AND; `"an exact phrase"`, `a OR b` and `-excluded` work. The search is English: words are reduced to their stem (attached, attaching, attach), and very common words such as "the" or "after" are ignored, so a query made only of them finds nothing. Part numbers, lot numbers and error codes are ordinary words; text between angle brackets (`<ABC123>`) is searchable too. Sender, subject, recipients, attachment names and the body are searched; the subject weighs most. Filters: sender, received since/until, folder (with everything below it), only mail with attachments. Sort by relevance (ranks the newest `search.max_candidates` matches) or newest first. The text inside attachments is not searched.
 
 ## What is indexed
 
-- The primary Exchange mailbox and the `.pst` files attached to your Outlook. Shared mailboxes, the online archive, public folders and IMAP caches are not indexed. A `.pst` that is not attached to Outlook cannot be read: attach it in Outlook (File > Open & Export > Open Outlook Data File).
+- The primary Exchange mailbox and the `.pst` files attached to your Outlook. Shared mailboxes, the online archive, public folders and IMAP caches are not indexed. A `.pst` that is not attached to Outlook cannot be read: attach it in Outlook (File > Open & Export > Open Outlook Data File). A `.pst` on a share that another Outlook has open cannot be opened by a second one: it is skipped, with a warning, until the other lets go.
 - All mail folders except Deleted Items, Junk E-mail, Drafts, Outbox, system folders (Sync Issues, RSS Feeds, Conversation History and the like), hidden folders and the folders in `outlook.exclude_folders`. Calendar, contacts and tasks are not mail and are skipped.
-- Per message: folder, sender, recipients (as shown by Outlook), dates, size, importance, attachment **names**, and the body as plain text (cut at `sync.body_max_chars`). Attachment contents are not copied or indexed.
+- Per message: folder, sender, recipients (as shown by Outlook), dates, size, importance, attachment **names**, and the body as plain text (cut at `sync.body_max_chars`). The attachments themselves are saved as files when `attachments.dir` is set (next section); their contents are not indexed.
+
+## Attachments
+
+With `attachments.dir` the attachments of every message are saved, after its text, newest first:
+
+- One file per distinct content: the file is named `<md5>.<type>` (the MD5 of the content and the extension, lower case) and sits in a sub folder named after the first two characters of the MD5. Mails that carry the same file share it; the database links each mail to the file and keeps the name the mail gave it. The database holds the name of the file, not a path, so every machine can set its own `attachments.dir`.
+- Not saved, but recorded with their name and why: file types of `attachments.skip_types` (by default programs and scripts: `exe dll com scr pif msi msp bat cmd ps1 vbs vbe js jse wsf wsh hta jar lnk reg cpl`; `[]` saves everything), files larger than `attachments.max_size_mb` (0: no limit), and links. Not listed at all: the numbered signature pictures (`image001.png`) and the pictures that a mail shows inside its text. A mail attached to a mail is saved as a `.msg` file.
+- The search page lists the attachments of a message and lets you download the files (only as a download, never shown by the browser).
+- Messages that were indexed before the attachments were saved (version 0.1.1) get theirs in the first run that has `attachments.dir`; that can take an hour or more. It can be stopped and continued, and in `serve` it happens in slices of `attachments.slice_minutes`, so that new mail is still picked up in between.
+- **Deleting a message does not delete its files.** `maillens gc` removes the files that no message refers to (and that are at least `attachments.gc_min_age_hours` old); `serve` runs it every `attachments.gc_interval_hours`. A file that several mails carry stays until the last of them is gone. `gc` refuses to remove more than 100 files and more than 25 % at once (`-allow-mass-delete`).
+- Saving stops when the disk has less than `attachments.min_free_mb` free.
+- The folder holds files that came in mail: protect it like the mailbox (readable by you only, disk encryption). Nothing here opens an attachment.
+
+## Reading only what changed
+
+A run does not read the whole mailbox again. Every folder has a **watermark**, the newest modification time seen in it, kept in the database; a run asks Outlook only for the items modified after the watermark (less `sync.watermark_overlap_minutes`). A scan for changes cannot see deletions, moves and mail that Outlook downloaded late, so a folder is scanned completely when its item count (`sync.check_folder_counts`) changed in a way that the new mail does not explain, when its last complete scan is older than `sync.full_scan_hours`, and with `sync -full`. A run that finds nothing takes about a second instead of the minutes a large `.pst` costs. `sync.incremental: false` brings back a complete scan in every run. Details and the cases in which the watermarks are not moved: `docs/design.md`, section 5.
+
+## One schema, one mailbox
+
+A schema holds the mail of one mailbox. The first sync binds the schema to the primary mailbox of the Outlook it reads, and a later run with another mailbox stops with an error that proposes a schema name (`mb_<name>`), so that the mail of two people is never mixed on a search page and one sync never deletes the mail of the other. Use another `postgres.schema` for another mailbox; the schemas can share a database. `maillens check` and `maillens status` show the mailbox.
 
 ## Keeping the index equal to the mailbox
 
-A message that is gone from Outlook is removed from the index (`sync.mirror_deletions`, on by default). Because a missing store looks the same as deleted mail, there are safeguards: nothing is deleted from a store whose scan was incomplete, and a run that would remove more than `sync.mass_delete_min` messages and more than `sync.mass_delete_percent` of the store is refused (`maillens sync -allow-mass-delete` applies it anyway). Moving a mail to another folder is recognised and does not read it again; reading or flagging a mail does not either. With `mirror_deletions` off nothing is ever removed and the index becomes an archive. Details: `docs/design.md`.
+A message that is gone from Outlook is removed from the index (`sync.mirror_deletions`, on by default). Because a missing store looks the same as deleted mail, there are safeguards: nothing is deleted from a store whose scan was incomplete, and a run that would remove more than `sync.mass_delete_min` messages and more than `sync.mass_delete_percent` of the store is refused (`maillens sync -allow-mass-delete` applies it anyway). Moving a mail to another folder is recognised (by its Message-ID and time of delivery) and does not read it again; reading or flagging a mail does not either. With `mirror_deletions` off nothing is ever removed and the index becomes an archive. Details: `docs/design.md`.
 
 ## Privacy and security
 
 - Nothing leaves your computer. maillens makes no network connection except to your PostgreSQL.
-- The search page listens on a loopback address only (other values of `web.listen` are refused), answers only requests addressed to a loopback name, only reads, and sets no CORS headers.
-- Logs and error messages contain counts, folder paths and error codes, never subjects, bodies or addresses.
-- **The database holds the text of all your mail in clear.** Protect the database and its backups like the mailbox (disk encryption, access rights). If your backup scripts cover the folder of the database, decide whether the index belongs in them.
+- The search page listens on a loopback address only (other values of `web.listen` are refused), answers only requests addressed to a loopback name, only reads, and sets no CORS headers. An attachment is only sent as a download.
+- Logs and error messages contain counts, folder paths and error codes, never subjects, bodies, addresses or attachment names.
+- **The database holds the text of all your mail in clear, and the attachment folder holds all your attachments in clear.** Protect both like the mailbox (disk encryption, access rights; the attachment folder must not be readable by groups that can read your other folders). If your backup scripts cover these folders, decide whether they belong in them.
 
 ## Configuration (`config\maillens.json`)
 
-A key that is left out keeps its default; an unknown key is an error.
+A key that is left out keeps its default; an unknown key is an error. Relative folders are relative to the folder above `config`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -86,16 +117,28 @@ A key that is left out keeps its default; an unknown key is an error.
 | `postgres.database` / `user` | `maillens` / `maillens` | |
 | `postgres.password` | empty | or the environment variable `MAILLENS_PG_PASSWORD` |
 | `postgres.sslmode` | `disable` | `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` |
-| `postgres.schema` | `maillens` | all tables live in this schema |
-| `outlook.stores` | `["mailbox", "pst"]` | what to index |
+| `postgres.schema` | `maillens` | all tables live in this schema; one schema per mailbox |
+| `outlook.stores` | `["mailbox", "pst"]` | what to index (without `"mailbox"` the schema is not tied to a mailbox) |
 | `outlook.exclude_folders` | `[]` | folder names, or paths below the store (`Inbox\Newsletters`), left out with everything below them |
-| `outlook.start_if_needed` | `false` | start Outlook when it is not running |
-| `sync.interval_minutes` | `10` | between two syncs of `run` |
+| `outlook.start_if_needed` | `false` | start Outlook (without a window) when it is not running |
+| `sync.background` | `true` | `serve` keeps the index up to date in a thread |
+| `sync.interval_minutes` | `10` | between the end of a sync and the start of the next, in `serve` |
 | `sync.pause_ms` | `0` | pause after every message read |
 | `sync.body_max_chars` | `2000000` | longer bodies are cut |
 | `sync.batch_size` | `50` | messages per database write |
 | `sync.mirror_deletions` | `true` | remove from the index what is gone from Outlook |
 | `sync.mass_delete_percent` / `mass_delete_min` | `10` / `1000` | the deletion safeguard |
+| `sync.incremental` | `true` | read only what changed since the watermark of a folder |
+| `sync.watermark_overlap_minutes` | `30` | a scan for changes starts this long before the watermark |
+| `sync.full_scan_hours` | `24` | the longest time a folder goes without a complete scan; `0`: every run |
+| `sync.check_folder_counts` | `true` | scan a folder completely when its item count changed unexplained |
+| `attachments.dir` | empty | the attachment folder; empty: attachments are not saved |
+| `attachments.skip_types` | programs and scripts | file types (without the dot) that are not saved; `[]`: everything is saved |
+| `attachments.max_size_mb` | `0` | larger attachments are not saved; `0`: no limit |
+| `attachments.min_free_mb` | `2048` | saving stops when the disk has less free space |
+| `attachments.slice_minutes` | `10` | one run of `serve` spends at most this long on attachments, then looks for new mail and carries on; `0`: no limit (`maillens sync` has none) |
+| `attachments.gc_interval_hours` | `24` | `serve` removes unreferenced files this often; `0`: only `maillens gc` |
+| `attachments.gc_min_age_hours` | `24` | the clean up leaves younger files alone |
 | `web.listen` | `127.0.0.1:8765` | must be a loopback address |
 | `web.page_size` | `50` | results per page |
 | `search.max_candidates` | `5000` | matches ranked by relevance |
@@ -105,30 +148,38 @@ A key that is left out keeps its default; an unknown key is an error.
 
 | Symptom | Cause and remedy |
 |---|---|
-| `cannot connect to Outlook (HRESULT 0x800401E3)` | Outlook is not running, or runs at another privilege level. Start Outlook, and start maillens from a normal (non-administrator) terminal, the way you start Outlook. |
+| `cannot connect to Outlook (HRESULT 0x800401E3)` | Outlook is not running, or runs at another privilege level. Start Outlook, and start maillens from a normal (non-administrator) terminal, the way you start Outlook; or set `outlook.start_if_needed`. `serve` waits and tries again every two minutes. |
+| `the schema belongs to another mailbox` | Another mailbox was synced into this schema before. Give this mailbox its own `postgres.schema` (the message proposes a name). |
+| `a store could not be opened ... archive.pst cannot be opened` | Another Outlook (another machine?) has the `.pst` open. The store is skipped until it is free; nothing is deleted from it. |
+| `the disk of the attachment folder has ... free` | Free some space or lower `attachments.min_free_mb`; saving continues in the next run. |
 | `check` hangs at "reading a message" | Outlook shows a security prompt (programmatic access). Answer it, or see File > Options > Trust Center > Trust Center Settings > Programmatic Access. |
 | `web server: listen tcp ... bind: ...` | Another program uses the port (the Baidu Pinyin input method listens on 8765, for example). Set `web.listen` to a free port such as `127.0.0.1:8766`. |
 | `the password is wrong or missing` | Set `postgres.password` or `MAILLENS_PG_PASSWORD`. |
 | `the database does not exist` | Create it (Setup, step 1). |
-| `another sync is already running` | `maillens run` or another `maillens sync` is working on the same database. |
+| `another sync is already running` | `maillens serve` or another `maillens sync` is working on the same database. |
 | `refusing to remove this many messages` | A store or folder may be missing from Outlook (a detached `.pst`?). Check with `maillens check -v`; if the removal is intended: `maillens sync -allow-mass-delete`. |
+| an attachment cannot be downloaded: "not in the attachment folder of this machine" | The file was saved by another machine: set `attachments.dir` to its folder (a share), or run `maillens sync` here. |
 | no result for a word | Words such as "the" or "after" are ignored; try another word, or sort by newest first when the page says the ranking was cut. |
 | `N folder(s) could not be scanned` | See the log (`logs\maillens-YYYYMMDD.log`); nothing was deleted from that store in that run. |
+| a headless Outlook stays after `serve` was killed | Windows lets go of it after several minutes (8 in a test). To end it at once: `$env:MAILLENS_TEST_OUTLOOK_QUIT = "1"; go test -run TestOutlookQuitHeadless ./internal/source/outlook`. Never kill Outlook while a `.pst` on a share is open. |
 
 ## Limits
 
-Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; "Open in Outlook" is a best-effort link. Full list: `docs/design.md`.
+Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; "Open in Outlook" is a best-effort link. Full list: `docs/design.md`.
 
 ## Development
 
 ```powershell
 .\scripts\build.ps1                       # go vet, go test, go build
-go test ./...                             # the PostgreSQL tests are skipped without MAILLENS_TEST_PG
+go test ./...                             # the PostgreSQL and Outlook tests are skipped without the variables below
 $env:MAILLENS_TEST_PG = 'postgres://postgres@127.0.0.1:55439/postgres?sslmode=disable'
 go test ./internal/store/pg/              # needs a SCRATCH PostgreSQL: it creates and drops the schema maillens_it
+.\scripts\release.ps1                     # the package for another machine, in release\
 ```
 
-Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (search page), `internal/config`, `internal/logx`, `internal/model`, `internal/version`. Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
+The tests against a **real Outlook** (`internal/source/outlook`, `TestOutlook...`) need `MAILLENS_TEST_OUTLOOK=1`, Outlook closed (the test starts its own, without a window, at its own privilege level), nobody starting Outlook meanwhile, and for `TestOutlookEndToEnd` also `MAILLENS_TEST_PG`. They attach a scratch `maillens-test-*.pst` with invented mail to your profile, work only with it, and remove it at the end; a crashed run's store is removed by the next run. They never write to the real mailbox (read `AGENTS.md`, 10.9, before changing them).
+
+Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/attach` (the attachment folder), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (search page), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build and release). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
 
 ---
 
@@ -136,24 +187,28 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 
 # MailLens
 
-在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。
+在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。
 
-当前版本：**0.1.1**（见 `VERSION`）。
+当前版本：**0.1.2**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
 - **已验证（2026-11-23）：**
   - 配置、Outlook 行转换、同步逻辑（用假 Outlook 和假数据库：新邮件、有变化的、被移动的、被删除的和读不了的邮件，被中断的运行，不完整的扫描，删除保护）以及 Web 接口的单元测试；
-  - 对真实 PostgreSQL 16.4（一次性的临时服务器）的 10 个集成测试：表结构、排序、过滤、摘要、分页、移动、删除、锁、特殊文本；
-  - 对该服务器端到端运行 `bin\maillens.exe`（40 项检查）：各命令、错误提示、搜索页及其接口，以及 Outlook 连不上时 `maillens run` 仍保持运行。
-- **已对真实 Outlook 验证（2026-12-01）：** 中文界面的 Outlook 16.0，缓存模式的主邮箱（2,252 封）和网络共享上 45 GB 的 `.pst` 文件（46,520 封）：`check`、完整 `sync`（20 分钟，没有读不了的邮件，maillens 和 Outlook 的内存平稳）、`search`、`status` 和搜索页。随机抽样中，保存的日期、主题、发件人、收件人和正文与 Outlook 显示的一致。这次运行发现了 0.1.1 修复的问题：两个被 Outlook 拒绝的列名、名字本地化的系统文件夹、收件人在 255 个字符处被截断、`-limit` 按存储各算一次，以及端口占用报告得太晚。
-- **未验证：** 连接用户自己启动的 Outlook（测试时 Outlook 是关闭的，由 maillens 通过 `outlook.start_if_needed` 启动）；在真实 Outlook 里做的移动和删除（只用假 Outlook 测过）；"在 Outlook 中打开"；`run` 长时间运行。
+  - 对真实 PostgreSQL（一次性的临时服务器）的集成测试：表结构、排序、过滤、摘要、分页、移动、删除、锁、特殊文本；
+  - 对该服务器端到端运行 `bin\maillens.exe`：各命令、错误提示、搜索页及其接口。
+- **已对真实 Outlook 验证（2026-12-01，版本 0.1.1）：** 中文界面的 Outlook 16.0，缓存模式的主邮箱（2,252 封）和网络共享上 45 GB 的 `.pst` 文件（46,520 封）：`check`、完整 `sync`（20 分钟，没有读不了的邮件）、`search`、`status` 和搜索页。
+- **0.1.2 已验证（2026-12-02）：**
+  - 新部分的单元测试（只看变化的扫描及其水位线和条目数、schema 所属的邮箱、附件文件及其清理、网页的附件下载、配置、示例配置）以及 PostgreSQL 测试（PostgreSQL 18.7 临时服务器），包括升级 0.1.1 创建的 schema；
+  - **真实 Outlook 加一个装着虚构邮件的临时 `.pst`**（`MAILLENS_TEST_OUTLOOK=1`，见"开发"）：只看变化扫描的时间过滤精确且按 UTC；改标记会更新修改时间，移动不会；移动会产生新的 entry id 和多几百字节的大小，但 Message-ID 和送达时间不变（所以按这两项识别移动）；以及引擎加 PostgreSQL 的完整链路：第一次运行、什么都没发现的运行、带一封被附加邮件的新邮件、分类、移动、删除、保存/共享/跳过的附件、清理，以及最后与 Outlook 一致的完整扫描；
+  - **真实邮箱**（2,256 封）：0.1.2 对已存储索引的第一次运行（23 秒：4 封新邮件，2 封移动，14 封删除）、只看变化的运行（不到一秒）、带后台同步并保持着与 Outlook 连接的 `serve`（有一封新邮件的周期用了 0.4 秒），以及一批真实附件的抽样（最新的 400 封邮件：62 封有附件，63 个文件，195 MB，34 个附件被识别为已存在），这些文件通过页面下载，并且 MD5 与文件名一致。
+- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引的附件（这台机器的配置里还没有设置 `attachments.dir`）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；"在 Outlook 中打开"；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。
 
 ## 要求
 
 - Windows，安装并运行着**经典版** Outlook（Microsoft 365 应用，或 Outlook 2016 及更新版本）。"新版 Outlook"没有 COM 接口，无法读取。
 - 启动 maillens 的**权限级别必须与 Outlook 相同**：用普通终端，不要"以管理员身份运行"。
-- PostgreSQL 12 或更新（测试用的是 16.4），以及一个数据库和一个能在其中创建 schema 的用户。
+- PostgreSQL 12 或更新（测试过 16.4 和 18.7），以及一个数据库和一个能在其中创建 schema 的用户。
 - 构建需要 Go 1.27。
 
 ## 安装与使用
@@ -165,54 +220,81 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
    CREATE DATABASE maillens OWNER maillens;
    ```
 
-2. 配置：把 `config\maillens.example.json` 复制为 `config\maillens.json` 并修改。密码写在 `postgres.password`，或放在环境变量 `MAILLENS_PG_PASSWORD` 里。该文件被 git 忽略。
+2. 配置：把 `config\maillens.example.json` 复制为 `config\maillens.json` 并修改。密码写在 `postgres.password`，或放在环境变量 `MAILLENS_PG_PASSWORD` 里。要保存附件，把 `attachments.dir` 设为一个空间足够的文件夹（50 GB 邮件的索引可能有 20 到 35 GB 附件；相同的文件只存一份）。该文件被 git 忽略。**一个 schema 只放一个邮箱**：每个邮箱用自己的 `postgres.schema`（见"一个 schema，一个邮箱"）。
 3. 构建：`.\scripts\build.ps1`（先运行 `go vet` 和 `go test`，再构建 `bin\maillens.exe`）。
 4. 在**普通**终端里，Outlook 正在运行时：`bin\maillens.exe check`。加 `-v` 会列出将被索引的存储和文件夹。它只输出数量和耗时，绝不输出邮件文本。
 5. 先试一下：`bin\maillens.exe sync -limit 200`，然后 `bin\maillens.exe search <词>`。
-6. 完整同步：`bin\maillens.exe sync`。大邮箱要花几个小时。可以按 Ctrl+C 停下，之后继续（会接着处理缺少的部分）；最新的邮件在最前面；`sync.pause_ms` 可以放慢速度，让 Outlook 保持流畅。
-7. 日常使用：`bin\maillens.exe run` 提供搜索页，并每隔 `sync.interval_minutes` 同步一次。要在登录时启动，请在任务计划程序里创建任务：触发器选"登录时"，选"只在用户登录时运行"，并且**不要**勾选"使用最高权限运行"。
+6. 完整同步：`bin\maillens.exe sync`。大邮箱要花几个小时。可以按 Ctrl+C 停下，之后继续（会接着处理缺少的部分）；最新的邮件在最前面；邮件的文本先于它的附件变得可搜索；`sync.pause_ms` 可以放慢速度，让 Outlook 保持流畅。
+7. 日常使用：`bin\maillens.exe serve` 提供搜索页，**并且在自己的线程里让索引保持最新**，每隔 `sync.interval_minutes` 同步一次；页面会显示这个线程在做什么。要在登录时启动，请在任务计划程序里创建任务：触发器选"登录时"，选"只在用户登录时运行"，并且**不要**勾选"使用最高权限运行"。设置 `outlook.start_if_needed` 后，Outlook 没在运行时 maillens 会自己启动它（没有窗口），在 `serve` 运行期间一直保持，并随 `serve` 一起结束。
 
 打开 `http://127.0.0.1:8765/`（或 `web.listen` 里的地址）。
+
+## 部署到另一台机器
+
+`.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\` 和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，它会停下。
+
+在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
 
 ## 命令
 
 | 命令 | 作用 |
 |---|---|
-| `check [-v]` | 测试配置、PostgreSQL 以及与 Outlook 的连接（读取几行和一封邮件来计时） |
-| `migrate` | 创建或更新表（`sync`、`serve`、`run` 也会执行） |
-| `sync` | 把邮件从 Outlook 复制到 PostgreSQL，先邮箱，再 `.pst` 文件；参数：`-limit N`（整次运行最多读 N 封，最新的在前）、`-store 文字`、`-folder 文字`、`-retry-failed`、`-dry-run`、`-allow-mass-delete` |
-| `serve` | 提供搜索页（不需要 Outlook） |
-| `run` | `serve` 加上每隔 `sync.interval_minutes` 同步一次，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试 |
+| `check [-v]` | 测试配置、PostgreSQL、附件文件夹、schema 所属的邮箱以及与 Outlook 的连接（读取几行和一封邮件来计时） |
+| `migrate` | 创建或更新表（`sync`、`serve`、`gc` 也会执行） |
+| `sync` | 把邮件从 Outlook 复制到 PostgreSQL 一次，先邮箱，再 `.pst` 文件，并保存附件；参数：`-limit N`（整次运行最多读 N 封，并为同样多的邮件保存附件，最新的在前）、`-store 文字`、`-folder 文字`、`-full`（完整扫描每个文件夹）、`-retry-failed`、`-dry-run`、`-allow-mass-delete` |
+| `serve` | 提供搜索页，并在后台让索引与 Outlook 保持一致，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试；`serve -no-sync` 只提供页面（不需要 Outlook） |
+| `run` | `serve` 的旧名字 |
+| `gc` | 删除没有任何邮件引用的附件文件（`serve` 每隔 `attachments.gc_interval_hours` 自己会做）；参数：`-dry-run`、`-min-age 48h`、`-allow-mass-delete` |
 | `search <查询>` | 在命令行搜索；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page` |
-| `status` | 索引里有什么，以及上次同步的情况 |
+| `status` | 索引里有什么（邮件、邮箱、附件），以及上次同步的情况 |
 | `version` | 打印版本 |
 
 每个命令都接受 `-config <文件>`（默认：程序旁边或上一级文件夹里的 `config\maillens.json`）。
 
 ## 搜索
 
-多个词按 AND 组合；支持 `"精确短语"`、`a OR b` 和 `-排除词`。搜索是英文的：词会还原为词干（attached、attaching、attach），"the"、"after" 这类很常见的词会被忽略，所以只由它们组成的查询什么也找不到。型号、批号、错误代码都是普通的词；尖括号里的文字（`<ABC123>`）也能搜到。搜索范围包括发件人、主题、收件人、附件名和正文；主题的权重最大。过滤：发件人、收到日期的起止、文件夹（含其下所有文件夹）、仅含附件的邮件。排序：按相关度（对最新的 `search.max_candidates` 个匹配排序）或最新的在前。
+多个词按 AND 组合；支持 `"精确短语"`、`a OR b` 和 `-排除词`。搜索是英文的：词会还原为词干（attached、attaching、attach），"the"、"after" 这类很常见的词会被忽略，所以只由它们组成的查询什么也找不到。型号、批号、错误代码都是普通的词；尖括号里的文字（`<ABC123>`）也能搜到。搜索范围包括发件人、主题、收件人、附件名和正文；主题的权重最大。过滤：发件人、收到日期的起止、文件夹（含其下所有文件夹）、仅含附件的邮件。排序：按相关度（对最新的 `search.max_candidates` 个匹配排序）或最新的在前。附件里面的文字不会被搜索。
 
 ## 索引哪些内容
 
-- 主 Exchange 邮箱，以及挂载到 Outlook 的 `.pst` 文件。共享邮箱、联机存档、公共文件夹和 IMAP 缓存不索引。没有挂载到 Outlook 的 `.pst` 读不了：请在 Outlook 里挂载（文件 > 打开和导出 > 打开 Outlook 数据文件）。
+- 主 Exchange 邮箱，以及挂载到 Outlook 的 `.pst` 文件。共享邮箱、联机存档、公共文件夹和 IMAP 缓存不索引。没有挂载到 Outlook 的 `.pst` 读不了：请在 Outlook 里挂载（文件 > 打开和导出 > 打开 Outlook 数据文件）。别的 Outlook 正打开着的共享上的 `.pst`，第二个 Outlook 打不开：它会（带警告）被跳过，直到另一个放手。
 - 所有邮件文件夹，除了已删除邮件、垃圾邮件、草稿、发件箱、系统文件夹（同步问题、RSS 源、对话历史之类）、隐藏文件夹以及 `outlook.exclude_folders` 里的文件夹。日历、联系人和任务不是邮件，会被跳过。
-- 每封邮件：文件夹、发件人、收件人（按 Outlook 显示的）、日期、大小、重要性、附件**名称**，以及纯文本正文（超过 `sync.body_max_chars` 的部分会被截断）。附件内容不会复制，也不索引。
+- 每封邮件：文件夹、发件人、收件人（按 Outlook 显示的）、日期、大小、重要性、附件**名称**，以及纯文本正文（超过 `sync.body_max_chars` 的部分会被截断）。设置了 `attachments.dir` 时，附件本身会保存为文件（见下一节）；附件内容不索引。
+
+## 附件
+
+设置 `attachments.dir` 后，每封邮件的附件都会保存，排在邮件文本之后，最新的在前：
+
+- 相同内容只存一个文件：文件名是 `<md5>.<类型>`（内容的 MD5 加扩展名，小写），放在以 MD5 前两个字符命名的子文件夹里。带有同一个文件的邮件共用它；数据库把每封邮件链接到该文件，并保留邮件给它起的名字。数据库里存的是文件名而不是路径，所以每台机器可以设置自己的 `attachments.dir`。
+- 不保存，但会连同名字和原因一起记录：`attachments.skip_types` 里的文件类型（默认是程序和脚本：`exe dll com scr pif msi msp bat cmd ps1 vbs vbe js jse wsf wsh hta jar lnk reg cpl`；`[]` 表示全部保存）、大于 `attachments.max_size_mb` 的文件（0：不限）和链接。根本不列出的：带编号的签名图片（`image001.png`）和邮件正文里显示的图片。附加在邮件里的邮件保存为 `.msg` 文件。
+- 搜索页会列出一封邮件的附件，并让你下载文件（只作为下载，浏览器绝不会直接显示）。
+- 在附件保存功能出现之前（0.1.1）就已索引的邮件，会在第一次设置了 `attachments.dir` 的运行里补上附件；这可能要一个小时或更久。可以停下再继续；在 `serve` 里它按 `attachments.slice_minutes` 一片一片地做，所以中间仍会收新邮件。
+- **删除邮件不会删除它的文件。** `maillens gc` 删除没有任何邮件引用的文件（并且文件至少已存在 `attachments.gc_min_age_hours`）；`serve` 每隔 `attachments.gc_interval_hours` 运行一次。多封邮件共有的文件，要等最后一封都没了才会删。`gc` 一次要删除超过 100 个文件并且超过 25 % 时会拒绝（`-allow-mass-delete`）。
+- 磁盘剩余空间低于 `attachments.min_free_mb` 时，保存会停止。
+- 这个文件夹里是随邮件来的文件：要像保护邮箱一样保护它（只有你能读，磁盘加密）。这里没有任何东西会打开附件。
+
+## 只读变化的部分
+
+一次运行不会把整个邮箱再读一遍。每个文件夹有一个**水位线**，即其中见过的最新修改时间，保存在数据库里；运行时只向 Outlook 要修改时间晚于水位线（减去 `sync.watermark_overlap_minutes`）的项目。只看变化的扫描看不到删除、移动和 Outlook 迟下载的邮件，所以当文件夹的条目数（`sync.check_folder_counts`）出现新邮件解释不了的变化、上次完整扫描早于 `sync.full_scan_hours`、或使用 `sync -full` 时，会完整扫描该文件夹。什么都没发现的运行只需要大约一秒，而不是大 `.pst` 要花的几分钟。`sync.incremental: false` 恢复为每次运行都完整扫描。细节以及水位线不移动的情形：`docs/design.md` 第 5 节。
+
+## 一个 schema，一个邮箱
+
+一个 schema 放一个邮箱的邮件。第一次同步把 schema 绑定到它所读取的 Outlook 的主邮箱，之后用另一个邮箱运行会带着一条建议 schema 名（`mb_<名字>`）的错误停止，这样两个人的邮件绝不会在搜索页上混在一起，一方的同步也绝不会删掉另一方的邮件。另一个邮箱请使用另一个 `postgres.schema`；各 schema 可以放在同一个数据库里。`maillens check` 和 `maillens status` 会显示邮箱。
 
 ## 让索引与邮箱保持一致
 
-在 Outlook 中消失的邮件会从索引中删除（`sync.mirror_deletions`，默认开启）。因为"存储不见了"与"邮件被删除"看起来完全一样，所以设置了保护措施：扫描不完整的存储不会删除任何东西；一次运行如果要删除超过 `sync.mass_delete_min` 封并且超过该存储 `sync.mass_delete_percent` 的邮件，会被拒绝（`maillens sync -allow-mass-delete` 可强制执行）。把邮件移到另一个文件夹会被识别出来，不会重新读取；阅读或标记邮件也不会触发重新读取。关闭 `mirror_deletions` 后永远不会删除任何东西，索引就成了存档。详见 `docs/design.md`。
+在 Outlook 中消失的邮件会从索引中删除（`sync.mirror_deletions`，默认开启）。因为"存储不见了"与"邮件被删除"看起来完全一样，所以设置了保护措施：扫描不完整的存储不会删除任何东西；一次运行如果要删除超过 `sync.mass_delete_min` 封并且超过该存储 `sync.mass_delete_percent` 的邮件，会被拒绝（`maillens sync -allow-mass-delete` 可强制执行）。把邮件移到另一个文件夹会被识别出来（按 Message-ID 和送达时间），不会重新读取；阅读或标记邮件也不会触发重新读取。关闭 `mirror_deletions` 后永远不会删除任何东西，索引就成了存档。详见 `docs/design.md`。
 
 ## 隐私与安全
 
 - 任何内容都不离开你的电脑。maillens 除了连接你的 PostgreSQL，不建立任何网络连接。
-- 搜索页只监听回环地址（`web.listen` 的其他取值会被拒绝），只应答发往回环名称的请求，只读，并且不设置 CORS 头。
-- 日志和错误信息里只有数量、文件夹路径和错误码，绝不包含主题、正文或地址。
-- **数据库里是你全部邮件的明文。** 要像保护邮箱一样保护数据库及其备份（磁盘加密、访问权限）。如果你的备份脚本覆盖了数据库所在的文件夹，请决定索引是否应该被备份。
+- 搜索页只监听回环地址（`web.listen` 的其他取值会被拒绝），只应答发往回环名称的请求，只读，并且不设置 CORS 头。附件只作为下载发送。
+- 日志和错误信息里只有数量、文件夹路径和错误码，绝不包含主题、正文、地址或附件名。
+- **数据库里是你全部邮件的明文，附件文件夹里是你全部附件的明文。** 要像保护邮箱一样保护两者（磁盘加密、访问权限；附件文件夹不要让能读你其他文件夹的组也能读）。如果你的备份脚本覆盖了这些文件夹，请决定它们是否应该被备份。
 
 ## 配置（`config\maillens.json`）
 
-省略的键保持默认值；未知的键会报错。
+省略的键保持默认值；未知的键会报错。相对路径的文件夹相对于 `config` 的上一级。
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
@@ -220,16 +302,28 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 | `postgres.database` / `user` | `maillens` / `maillens` | |
 | `postgres.password` | 空 | 或使用环境变量 `MAILLENS_PG_PASSWORD` |
 | `postgres.sslmode` | `disable` | `disable`、`allow`、`prefer`、`require`、`verify-ca`、`verify-full` |
-| `postgres.schema` | `maillens` | 所有表都在这个 schema 里 |
-| `outlook.stores` | `["mailbox", "pst"]` | 索引什么 |
+| `postgres.schema` | `maillens` | 所有表都在这个 schema 里；一个邮箱一个 schema |
+| `outlook.stores` | `["mailbox", "pst"]` | 索引什么（没有 `"mailbox"` 时 schema 不绑定邮箱） |
 | `outlook.exclude_folders` | `[]` | 文件夹名，或存储之下的路径（`Inbox\Newsletters`），连同其下所有内容一起排除 |
-| `outlook.start_if_needed` | `false` | Outlook 没在运行时启动它 |
-| `sync.interval_minutes` | `10` | `run` 两次同步之间的间隔 |
+| `outlook.start_if_needed` | `false` | Outlook 没在运行时启动它（没有窗口） |
+| `sync.background` | `true` | `serve` 在一个线程里让索引保持最新 |
+| `sync.interval_minutes` | `10` | `serve` 里一次同步结束与下一次开始之间的间隔 |
 | `sync.pause_ms` | `0` | 每读一封邮件后暂停多久 |
 | `sync.body_max_chars` | `2000000` | 更长的正文会被截断 |
 | `sync.batch_size` | `50` | 每次写数据库的邮件数 |
 | `sync.mirror_deletions` | `true` | 把在 Outlook 中消失的邮件从索引中删除 |
 | `sync.mass_delete_percent` / `mass_delete_min` | `10` / `1000` | 删除保护 |
+| `sync.incremental` | `true` | 只读文件夹水位线之后变化的部分 |
+| `sync.watermark_overlap_minutes` | `30` | 只看变化的扫描从水位线之前这么久开始 |
+| `sync.full_scan_hours` | `24` | 一个文件夹最长多久不做完整扫描；`0`：每次运行都做 |
+| `sync.check_folder_counts` | `true` | 文件夹的条目数出现无法解释的变化时完整扫描它 |
+| `attachments.dir` | 空 | 附件文件夹；空：不保存附件 |
+| `attachments.skip_types` | 程序和脚本 | 不保存的文件类型（不带点）；`[]`：全部保存 |
+| `attachments.max_size_mb` | `0` | 更大的附件不保存；`0`：不限 |
+| `attachments.min_free_mb` | `2048` | 磁盘剩余空间低于此值时停止保存 |
+| `attachments.slice_minutes` | `10` | `serve` 的一次运行最多花这么久保存附件，然后去找新邮件，再接着做；`0`：不限（`maillens sync` 不受限） |
+| `attachments.gc_interval_hours` | `24` | `serve` 每隔这么久删除没人引用的文件；`0`：只用 `maillens gc` |
+| `attachments.gc_min_age_hours` | `24` | 清理时不动更新的文件 |
 | `web.listen` | `127.0.0.1:8765` | 必须是回环地址 |
 | `web.page_size` | `50` | 每页结果数 |
 | `search.max_candidates` | `5000` | 按相关度排序的匹配数 |
@@ -239,27 +333,35 @@ Layout: `cmd/maillens` (commands), `internal/source` (the interface to Outlook) 
 
 | 现象 | 原因与处理 |
 |---|---|
-| `cannot connect to Outlook (HRESULT 0x800401E3)` | Outlook 没在运行，或运行在另一个权限级别。先启动 Outlook，再从普通（非管理员）终端启动 maillens，方式与启动 Outlook 一样。 |
+| `cannot connect to Outlook (HRESULT 0x800401E3)` | Outlook 没在运行，或运行在另一个权限级别。先启动 Outlook，再从普通（非管理员）终端启动 maillens，方式与启动 Outlook 一样；或者设置 `outlook.start_if_needed`。`serve` 会等待，并每两分钟重试。 |
+| `the schema belongs to another mailbox` | 之前有别的邮箱同步进了这个 schema。给这个邮箱一个自己的 `postgres.schema`（提示里会建议一个名字）。 |
+| `a store could not be opened ... archive.pst cannot be opened` | 别的 Outlook（另一台机器？）正打开着这个 `.pst`。这个存储会被跳过，直到它空闲；不会从中删除任何东西。 |
+| `the disk of the attachment folder has ... free` | 腾出一些空间，或调低 `attachments.min_free_mb`；下一次运行会继续保存。 |
 | `check` 卡在 "reading a message" | Outlook 弹出了安全提示（编程访问）。请回答它，或查看 文件 > 选项 > 信任中心 > 信任中心设置 > 编程访问。 |
 | `web server: listen tcp ... bind: ...` | 端口被别的程序占用（例如百度拼音输入法监听 8765）。把 `web.listen` 改成空闲端口，如 `127.0.0.1:8766`。 |
 | `the password is wrong or missing` | 设置 `postgres.password` 或 `MAILLENS_PG_PASSWORD`。 |
 | `the database does not exist` | 创建它（安装与使用，第 1 步）。 |
-| `another sync is already running` | `maillens run` 或另一个 `maillens sync` 正在处理同一个数据库。 |
+| `another sync is already running` | `maillens serve` 或另一个 `maillens sync` 正在处理同一个数据库。 |
 | `refusing to remove this many messages` | 可能是 Outlook 里缺了某个存储或文件夹（`.pst` 被卸载了？）。用 `maillens check -v` 检查；如果确实要删除：`maillens sync -allow-mass-delete`。 |
+| 附件无法下载："not in the attachment folder of this machine" | 文件是别的机器保存的：把 `attachments.dir` 设为它的文件夹（共享），或者在这里运行 `maillens sync`。 |
 | 某个词没有结果 | "the"、"after" 这类词会被忽略；换一个词，或者在页面提示排序被截断时改为按最新排序。 |
 | `N folder(s) could not be scanned` | 查看日志（`logs\maillens-YYYYMMDD.log`）；该次运行没有从那个存储删除任何东西。 |
+| `serve` 被杀掉后留下一个无窗口的 Outlook | Windows 会在几分钟后（测试中是 8 分钟）放开它。要立刻结束它：`$env:MAILLENS_TEST_OUTLOOK_QUIT = "1"; go test -run TestOutlookQuitHeadless ./internal/source/outlook`。共享上的 `.pst` 打开着时，绝不要杀 Outlook。 |
 
 ## 限制
 
-只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；"在 Outlook 中打开"是尽力而为的链接。完整列表见 `docs/design.md`。
+只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；"在 Outlook 中打开"是尽力而为的链接。完整列表见 `docs/design.md`。
 
 ## 开发
 
 ```powershell
 .\scripts\build.ps1                       # go vet、go test、go build
-go test ./...                             # 没有 MAILLENS_TEST_PG 时跳过 PostgreSQL 测试
+go test ./...                             # 没有下面的变量时，跳过 PostgreSQL 和 Outlook 测试
 $env:MAILLENS_TEST_PG = 'postgres://postgres@127.0.0.1:55439/postgres?sslmode=disable'
 go test ./internal/store/pg/              # 需要一个临时的 PostgreSQL：它会创建并删除 schema maillens_it
+.\scripts\release.ps1                     # 给另一台机器用的包，放在 release\ 里
 ```
 
-目录结构：`cmd/maillens`（命令）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（搜索页）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。
+针对**真实 Outlook** 的测试（`internal/source/outlook`，`TestOutlook...`）需要 `MAILLENS_TEST_OUTLOOK=1`、Outlook 处于关闭状态（测试会自己启动一个无窗口的，权限级别与测试相同）、期间没有人启动 Outlook；`TestOutlookEndToEnd` 还需要 `MAILLENS_TEST_PG`。它们会把一个装着虚构邮件的临时 `maillens-test-*.pst` 挂到你的配置文件上，只对它操作，结束时移除；崩溃的运行留下的存储会由下一次运行移除。它们绝不会写入真实邮箱（修改之前请先读 `AGENTS.md` 10.9）。
+
+目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/attach`（附件文件夹）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（搜索页）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建和发布）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。

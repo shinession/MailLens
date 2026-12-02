@@ -131,6 +131,8 @@ footer { max-width: 980px; margin: 0 auto; padding: 0 16px 24px; font-size: 13px
 .meta-list { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 10px; font-size: 13px; }
 .meta-list dt { color: var(--muted); }
 .meta-list dd { margin: 0; overflow-wrap: anywhere; }
+.attachments { list-style: none; margin: 0; padding: 0; }
+.attachments li { margin: 0 0 2px; }
 
 .body {
   white-space: pre-wrap;

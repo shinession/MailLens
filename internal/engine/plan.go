@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"maillens/internal/model"
 )
@@ -18,8 +19,14 @@ type plan struct {
 	unchanged int
 }
 
-func moveKey(messageID string, size int64) string {
-	return fmt.Sprintf("%s|%d", messageID, size)
+// moveKey identifies an item across a move. A move gives the item a new entry id and, in a real Outlook, a new size (a
+// few hundred bytes more: found with a real Outlook, see AGENTS.md), but the Message-ID and the time of delivery stay.
+// Without a time of delivery the size has to do.
+func moveKey(messageID string, received time.Time, size int64) string {
+	if !received.IsZero() {
+		return fmt.Sprintf("%s|t%d", messageID, received.Unix())
+	}
+	return fmt.Sprintf("%s|s%d", messageID, size)
 }
 
 // buildPlan compares the mailbox (current, keyed by entry id) with the index (known, keyed by entry id).
@@ -28,9 +35,13 @@ func moveKey(messageID string, size int64) string {
 //   - an item whose size changed has new text; so has an item that could not be read the last time when retryFailed is set;
 //   - an item that only changed its modification time or folder (reading a mail, flagging it or categorising it
 //     does this) is updated without reading it;
-//   - an item the index has but the mailbox lacks is gone, unless a new item has the same Message-ID and size:
+//   - an item the index has but the mailbox lacks is gone, unless a new item has the same Message-ID and time of delivery:
 //     then the item was moved to another folder (which gives it a new entry id), and the stored message follows it.
-func buildPlan(current map[string]model.Meta, known map[string]model.Known, retryFailed bool) plan {
+//
+// canBeGone says whether a stored message of a folder may be judged gone when its item is not in current. A folder that
+// was only scanned for changes does not list the items that did not change, so nothing in it can be judged. nil means
+// every folder was scanned completely.
+func buildPlan(current map[string]model.Meta, known map[string]model.Known, retryFailed bool, canBeGone func(folderPath string) bool) plan {
 	var p plan
 	var added []model.Meta
 	for id, m := range current {
@@ -47,14 +58,17 @@ func buildPlan(current map[string]model.Meta, known map[string]model.Known, retr
 		}
 	}
 
-	gone := map[string][]int64{} // stored messages that could have been moved, by Message-ID and size
+	gone := map[string][]int64{} // stored messages that could have been moved, by moveKey
 	var goneOther []int64
 	for id, k := range known {
 		if _, ok := current[id]; ok {
 			continue
 		}
+		if canBeGone != nil && !canBeGone(k.FolderPath) {
+			continue
+		}
 		if k.InternetMessageID != "" {
-			key := moveKey(k.InternetMessageID, k.SizeBytes)
+			key := moveKey(k.InternetMessageID, k.ReceivedAt, k.SizeBytes)
 			gone[key] = append(gone[key], k.ID)
 		} else {
 			goneOther = append(goneOther, k.ID)
@@ -68,9 +82,9 @@ func buildPlan(current map[string]model.Meta, known map[string]model.Known, retr
 	sort.Slice(added, func(i, j int) bool { return newer(added[i], added[j]) })
 	for _, m := range added {
 		if m.InternetMessageID != "" {
-			key := moveKey(m.InternetMessageID, m.SizeBytes)
+			key := moveKey(m.InternetMessageID, m.ReceivedAt, m.SizeBytes)
 			if ids := gone[key]; len(ids) > 0 {
-				p.move = append(p.move, model.MoveUpdate{ID: ids[0], EntryID: m.EntryID, FolderPath: m.FolderPath, ModifiedAt: m.ModifiedAt})
+				p.move = append(p.move, model.MoveUpdate{ID: ids[0], EntryID: m.EntryID, FolderPath: m.FolderPath, ModifiedAt: m.ModifiedAt, SizeBytes: m.SizeBytes})
 				gone[key] = ids[1:]
 				continue
 			}

@@ -4,6 +4,7 @@
 package outlook
 
 import (
+	"errors"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -51,6 +52,19 @@ const (
 	colCc
 	colClass
 )
+
+// ErrUnavailable marks a failure to connect to Outlook: it is not running, or it runs at another privilege level than
+// this program. It is the normal state of a machine on which Outlook is closed, which the background sync waits out.
+var ErrUnavailable = errors.New("cannot connect to Outlook")
+
+// modifiedProp is the property the scan for changes filters on: PR_LAST_MODIFICATION_TIME.
+const modifiedProp = "http://schemas.microsoft.com/mapi/proptag/0x30080040"
+
+// ModifiedFilter is the filter of Folder.GetTable that keeps the items modified after t. It is DASL; the time is
+// written in UTC, the way the table reports its times.
+func ModifiedFilter(t time.Time) string {
+	return `@SQL="` + modifiedProp + `" > '` + t.UTC().Format("2006-01-02 15:04:05") + `'`
+}
 
 // MetaFromRow turns the values of one table row into a Meta. ok is false for a row that is not a mail item.
 // The table returns times in UTC.
@@ -264,6 +278,10 @@ func ExcludedByConfig(rel string, patterns []string) bool {
 // inlineImageRe matches the numbered pictures Outlook adds for signatures and pasted images.
 var inlineImageRe = regexp.MustCompile(`(?i)^image\d{3}\.(png|jpe?g|gif|bmp)$`)
 
+// IsInlineImageName reports whether an attachment name is one of the numbered pictures of signatures and pasted images
+// (image001.png). They belong to the text of a mail, not to its attachments.
+func IsInlineImageName(name string) bool { return inlineImageRe.MatchString(strings.TrimSpace(name)) }
+
 // JoinAttachmentNames joins attachment file names with "; ", leaving out empty names, signature pictures and
 // repeats.
 func JoinAttachmentNames(names []string) string {
@@ -271,7 +289,7 @@ func JoinAttachmentNames(names []string) string {
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		n = strings.TrimSpace(n)
-		if n == "" || inlineImageRe.MatchString(n) {
+		if n == "" || IsInlineImageName(n) {
 			continue
 		}
 		k := strings.ToLower(n)

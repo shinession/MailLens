@@ -12,18 +12,20 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // Config is the content of config\maillens.json. A key that the file leaves out keeps the value of Default.
 type Config struct {
-	Postgres Postgres `json:"postgres"`
-	Outlook  Outlook  `json:"outlook"`
-	Sync     Sync     `json:"sync"`
-	Web      Web      `json:"web"`
-	Search   Search   `json:"search"`
-	Log      Log      `json:"log"`
+	Postgres    Postgres    `json:"postgres"`
+	Outlook     Outlook     `json:"outlook"`
+	Sync        Sync        `json:"sync"`
+	Attachments Attachments `json:"attachments"`
+	Web         Web         `json:"web"`
+	Search      Search      `json:"search"`
+	Log         Log         `json:"log"`
 
 	Path    string `json:"-"` // the file the settings came from
 	BaseDir string `json:"-"` // relative paths in the settings are relative to this folder
@@ -38,7 +40,10 @@ type Postgres struct {
 	User     string `json:"user"`
 	Password string `json:"password"`
 	SSLMode  string `json:"sslmode"`
-	Schema   string `json:"schema"` // every table lives in this schema
+	// Schema holds every table. One schema belongs to one mailbox: the first sync binds it to the primary mailbox of
+	// the Outlook it reads, and a sync of another mailbox into the same schema is refused. Give every mailbox its own
+	// schema.
+	Schema string `json:"schema"`
 }
 
 // Outlook selects what is read from the local Outlook.
@@ -54,16 +59,59 @@ type Outlook struct {
 
 // Sync controls the synchronisation of the index with the mailbox.
 type Sync struct {
-	IntervalMinutes int `json:"interval_minutes"` // between two runs of "maillens run"
-	PauseMS         int `json:"pause_ms"`         // pause after every message read, to keep Outlook responsive
-	BodyMaxChars    int `json:"body_max_chars"`   // longer bodies are cut
-	BatchSize       int `json:"batch_size"`       // messages per database write
+	// Background makes "maillens serve" keep the index up to date: a thread syncs every IntervalMinutes. Switch it off
+	// on a machine that only searches (or start "serve -no-sync").
+	Background      bool `json:"background"`
+	IntervalMinutes int  `json:"interval_minutes"` // between the end of a run and the start of the next
+	PauseMS         int  `json:"pause_ms"`         // pause after every message read, to keep Outlook responsive
+	BodyMaxChars    int  `json:"body_max_chars"`   // longer bodies are cut
+	BatchSize       int  `json:"batch_size"`       // messages per database write
 	// MirrorDeletions removes a message from the index when it is gone from Outlook, so that the index equals the
 	// mailbox. A run that would remove more than MassDeletePercent of the index and more than MassDeleteMin
 	// messages is refused unless "maillens sync -allow-mass-delete" is used: it points to a store that is missing.
 	MirrorDeletions   bool `json:"mirror_deletions"`
 	MassDeletePercent int  `json:"mass_delete_percent"`
 	MassDeleteMin     int  `json:"mass_delete_min"`
+
+	// Incremental makes a run read only what changed since the watermark of every folder (the newest modification time
+	// it saw) instead of the whole folder. Deletions and moves cannot be seen that way, so a folder is scanned
+	// completely when its item count changed (CheckFolderCounts) and at least every FullScanHours. With Incremental off
+	// every run scans everything.
+	Incremental bool `json:"incremental"`
+	// WatermarkOverlapMinutes is how far before the watermark a scan starts, so that an item whose clock or arrival was a
+	// little late is still seen.
+	WatermarkOverlapMinutes int `json:"watermark_overlap_minutes"`
+	// FullScanHours is the longest time a folder goes without a complete scan. 0 scans completely in every run.
+	FullScanHours     int  `json:"full_scan_hours"`
+	CheckFolderCounts bool `json:"check_folder_counts"`
+}
+
+// DefaultSkipTypes are the extensions of programs and scripts. They are not saved by default: nobody should run one
+// from the attachment folder by accident, and antivirus programs delete them there.
+var DefaultSkipTypes = []string{
+	"exe", "dll", "com", "scr", "pif", "msi", "msp", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh",
+	"hta", "jar", "lnk", "reg", "cpl",
+}
+
+// Attachments says where the files of the attachments are kept. Without Dir the attachments are not saved and the
+// index only knows their names.
+type Attachments struct {
+	// Dir is the folder of the files. A relative path is relative to the folder above config. A file is kept once
+	// however many mails carry it: its name is the MD5 of its content and its type, <md5>.<type>.
+	Dir string `json:"dir"`
+	// SkipTypes are the file types (extensions without the dot) that are not saved. The index records their name and
+	// that they were skipped. [] saves everything.
+	SkipTypes []string `json:"skip_types"`
+	MaxSizeMB int      `json:"max_size_mb"` // a larger attachment is not saved; 0 for no limit
+	MinFreeMB int      `json:"min_free_mb"` // saving stops when the disk has less free space than this
+	// SliceMinutes limits how long one run of "serve" spends on attachments: the rest waits for the next run, which
+	// first looks for new mail again (a first run over a large index would otherwise keep new mail waiting for hours).
+	// 0 for no limit. "maillens sync" is not limited.
+	SliceMinutes int `json:"slice_minutes"`
+	// GCIntervalHours is how often "serve" removes the files that no mail refers to any more; 0 leaves that to
+	// "maillens gc". GCMinAgeHours spares files younger than that.
+	GCIntervalHours int `json:"gc_interval_hours"`
+	GCMinAgeHours   int `json:"gc_min_age_hours"`
 }
 
 // Web is the search page. It only listens on the loopback interface: the index holds the text of all mail.
@@ -90,8 +138,12 @@ func Default() Config {
 		Postgres: Postgres{Host: "127.0.0.1", Port: 5432, Database: "maillens", User: "maillens", SSLMode: "disable", Schema: "maillens"},
 		Outlook:  Outlook{Stores: []string{"mailbox", "pst"}},
 		Sync: Sync{
-			IntervalMinutes: 10, BodyMaxChars: 2_000_000, BatchSize: 50,
+			Background: true, IntervalMinutes: 10, BodyMaxChars: 2_000_000, BatchSize: 50,
 			MirrorDeletions: true, MassDeletePercent: 10, MassDeleteMin: 1000,
+			Incremental: true, WatermarkOverlapMinutes: 30, FullScanHours: 24, CheckFolderCounts: true,
+		},
+		Attachments: Attachments{
+			SkipTypes: slices.Clone(DefaultSkipTypes), MinFreeMB: 2048, SliceMinutes: 10, GCIntervalHours: 24, GCMinAgeHours: 24,
 		},
 		Web:    Web{Listen: "127.0.0.1:8765", PageSize: 50},
 		Search: Search{MaxCandidates: 5000},
@@ -99,7 +151,23 @@ func Default() Config {
 	}
 }
 
-var identRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+var (
+	identRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+	typeRe  = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
+)
+
+// SkipSet returns the skipped file types as a set of lower case extensions without the dot.
+func (a Attachments) SkipSet() map[string]bool {
+	set := make(map[string]bool, len(a.SkipTypes))
+	for _, t := range a.SkipTypes {
+		set[normalizeType(t)] = true
+	}
+	return set
+}
+
+func normalizeType(t string) string {
+	return strings.ToLower(strings.TrimLeft(strings.TrimSpace(t), "."))
+}
 
 // DefaultPath is where the config file is looked up when -config is not given: config\maillens.json next to the
 // program, or one folder above it (the program may sit in bin\), or in the current folder (go run).
@@ -152,6 +220,14 @@ func parse(data []byte, path string) (*Config, error) {
 	if cfg.Log.Dir != "" && !filepath.IsAbs(cfg.Log.Dir) {
 		cfg.Log.Dir = filepath.Join(cfg.BaseDir, cfg.Log.Dir)
 	}
+	if d := strings.TrimSpace(cfg.Attachments.Dir); d != "" && !filepath.IsAbs(d) {
+		cfg.Attachments.Dir = filepath.Join(cfg.BaseDir, d)
+	} else {
+		cfg.Attachments.Dir = d
+	}
+	for i, t := range cfg.Attachments.SkipTypes {
+		cfg.Attachments.SkipTypes[i] = normalizeType(t)
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -200,6 +276,28 @@ func (c *Config) Validate() error {
 		return errors.New("sync.mass_delete_percent must be between 1 and 100")
 	case s.MassDeleteMin < 0:
 		return errors.New("sync.mass_delete_min must not be negative")
+	case s.WatermarkOverlapMinutes < 0 || s.WatermarkOverlapMinutes > 7*24*60:
+		return errors.New("sync.watermark_overlap_minutes must be between 0 and 10080 (a week)")
+	case s.FullScanHours < 0 || s.FullScanHours > 365*24:
+		return errors.New("sync.full_scan_hours must be between 0 and 8760 (a year); 0 scans completely in every run")
+	}
+	a := c.Attachments
+	switch {
+	case a.MaxSizeMB < 0:
+		return errors.New("attachments.max_size_mb must not be negative")
+	case a.MinFreeMB < 0:
+		return errors.New("attachments.min_free_mb must not be negative")
+	case a.SliceMinutes < 0:
+		return errors.New("attachments.slice_minutes must not be negative")
+	case a.GCIntervalHours < 0:
+		return errors.New("attachments.gc_interval_hours must not be negative")
+	case a.GCMinAgeHours < 0:
+		return errors.New("attachments.gc_min_age_hours must not be negative")
+	}
+	for _, t := range a.SkipTypes {
+		if !typeRe.MatchString(t) {
+			return fmt.Errorf("attachments.skip_types: %q is not a file type (letters and digits, at most 10, without the dot)", t)
+		}
 	}
 	if c.Web.PageSize < 1 || c.Web.PageSize > 200 {
 		return errors.New("web.page_size must be between 1 and 200")

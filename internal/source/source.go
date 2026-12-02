@@ -5,6 +5,7 @@ package source
 import (
 	"context"
 	"errors"
+	"time"
 
 	"maillens/internal/model"
 )
@@ -24,6 +25,40 @@ type Folder struct {
 	EntryID  string
 }
 
+// ListOptions narrows the scan of a folder.
+type ListOptions struct {
+	// ModifiedSince, when not zero, limits the scan to the items modified after that time (UTC). A source that cannot
+	// filter returns ErrNoFilter and the caller scans the folder completely.
+	ModifiedSince time.Time
+}
+
+// AttachmentKind is what kind of attachment an item carries.
+type AttachmentKind int
+
+const (
+	AttachFile  AttachmentKind = iota // a file the mail carries
+	AttachMail                        // an item (usually a mail) inside the mail; it is saved as a .msg file
+	AttachLink                        // a link to a file elsewhere: the mail holds no data
+	AttachOther                       // an OLE object or something else that may not be saveable
+)
+
+// Attachment is one attachment of an item as Outlook lists it. Hidden attachments (the pictures a mail shows inside
+// its text) and the numbered signature pictures are not listed.
+type Attachment struct {
+	Position int    // 1 based place in Outlook's list of the item
+	FileName string // as the mail names it
+	Size     int64  // the size Outlook reports, 0 when unknown
+	Kind     AttachmentKind
+}
+
+// AttachmentOutcome is what happened to one listed attachment.
+type AttachmentOutcome struct {
+	Attachment
+	Saved bool   // the data is in Dest
+	Dest  string // the file the data was saved to, when Saved
+	Err   error  // why the data could not be saved, when it was wanted and not saved
+}
+
 // Source reads mail. All methods may be slow; they stop early when ctx ends, with the limits of the underlying API.
 type Source interface {
 	// Stores lists the stores to index.
@@ -31,11 +66,17 @@ type Source interface {
 	// Folders lists the mail folders of a store. A folder that could not be listed makes the error wrap ErrPartial; the
 	// folders that could be listed are still returned.
 	Folders(ctx context.Context, st Store) ([]Folder, error)
-	// ListMeta scans a folder in bulk and calls fn for every mail item, without reading the bodies.
-	ListMeta(ctx context.Context, f Folder, fn func(model.Meta) error) error
+	// ListMeta scans a folder in bulk and calls fn for every mail item, without reading the bodies. With
+	// opt.ModifiedSince it only returns what changed since then.
+	ListMeta(ctx context.Context, f Folder, opt ListOptions, fn func(model.Meta) error) error
+	// Count returns how many items of every kind a folder holds. It is cheap compared with a scan.
+	Count(ctx context.Context, f Folder) (int, error)
 	// Fetch reads the body (and the attachment names when hasAttachments) of one item. It returns ErrGone when the item
 	// no longer exists.
 	Fetch(ctx context.Context, storeKey, entryID string, hasAttachments bool) (model.Content, error)
+	// Attachments lists the attachments of one item and saves those that want accepts: want returns the file to save to
+	// and true, or false to leave the attachment alone. It returns ErrGone when the item no longer exists.
+	Attachments(ctx context.Context, storeKey, entryID string, want func(Attachment) (dest string, save bool)) ([]AttachmentOutcome, error)
 	// Close releases the connection.
 	Close() error
 }
@@ -47,4 +88,6 @@ var (
 	ErrPartial = errors.New("incomplete result")
 	// ErrGone means the item was deleted or moved between the scan and the read.
 	ErrGone = errors.New("item no longer exists")
+	// ErrNoFilter means the source cannot scan by modification time.
+	ErrNoFilter = errors.New("the source cannot filter by modification time")
 )

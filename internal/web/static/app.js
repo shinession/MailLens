@@ -148,7 +148,7 @@
       add('Cc', m.cc);
       add('Date', fmtDate(m.received_at));
       add('Folder', m.folder);
-      add('Attachments', m.attachments || (m.has_attachments ? '(names not available)' : ''));
+      renderAttachments(meta, m);
       add('Size', fmtSize(m.size_bytes));
       const note = $('v-note');
       note.hidden = true;
@@ -172,6 +172,44 @@
     }
   }
 
+  // What became of an attachment, in words.
+  const attachmentStates = {
+    skipped_type: 'not saved: its file type is on the skip list',
+    skipped_size: 'not saved: too large',
+    link: 'not saved: a link, the mail holds no file',
+    error: 'could not be saved',
+  };
+
+  // The attachments of a message: a link for a file that can be downloaded here, the name and the reason for the rest.
+  function renderAttachments(meta, m) {
+    const files = m.attachment_files || [];
+    if (files.length === 0) {
+      const names = m.attachments || (m.has_attachments ? '(names not available)' : '');
+      if (names) {
+        meta.append(el('dt', '', 'Attachments'), el('dd', '', names + (m.has_attachments ? '  (not saved yet)' : '')));
+      }
+      return;
+    }
+    const list = el('ul', 'attachments');
+    for (const a of files) {
+      const li = el('li');
+      if (a.url) {
+        const link = el('a', '', a.name);
+        link.href = a.url;
+        link.setAttribute('download', '');
+        li.append(link);
+      } else {
+        li.append(el('span', '', a.name));
+      }
+      const note = a.url ? '' : (attachmentStates[a.state] || (a.state === 'saved' ? 'saved, but not in the attachment folder of this machine' : ''));
+      li.append(el('span', 'muted', '  ' + fmtSize(a.size_bytes) + (note ? '  ·  ' + note : '')));
+      list.append(li);
+    }
+    const dd = el('dd');
+    dd.append(list);
+    meta.append(el('dt', '', 'Attachments'), dd);
+  }
+
   function closeViewer() { $('viewer').hidden = true; }
 
   // ---- the footer and the folder list ----
@@ -191,9 +229,27 @@
       } else {
         parts.push('no sync yet');
       }
+      if (s.attachments && (s.attachments.files > 0 || s.attachments.pending > 0)) {
+        let t = s.attachments.files.toLocaleString() + ' attachment files (' + fmtSize(s.attachments.bytes) + ')';
+        if (s.attachments.pending > 0) t += ', ' + s.attachments.pending.toLocaleString() + ' messages still to do';
+        parts.push(t);
+      }
+      if (s.sync) parts.push(describeSync(s.sync));
       $('status').textContent = parts.join('  ·  ');
     } catch (e) {
       $('status').textContent = 'Status is not available: ' + e.message;
+    }
+  }
+
+  // What the background sync of the program that serves this page is doing.
+  function describeSync(sy) {
+    if (!sy.enabled) return 'not syncing here';
+    switch (sy.state) {
+      case 'syncing': return 'syncing with Outlook now';
+      case 'idle': return 'in sync with Outlook' + (sy.last_finished ? ' (checked ' + fmtDate(sy.last_finished) + ')' : '');
+      case 'waiting for Outlook': return 'waiting for Outlook' + (sy.detail ? ': ' + sy.detail : '');
+      case 'stopped': return 'sync stopped';
+      default: return 'sync: ' + sy.state + (sy.detail ? ' (' + sy.detail + ')' : '');
     }
   }
 

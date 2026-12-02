@@ -1,0 +1,126 @@
+<#
+.SYNOPSIS
+  Packs maillens for deployment: a folder and a zip in release\ with the program, the example settings and the documentation.
+
+.DESCRIPTION
+  Builds with scripts\build.ps1 (go vet and go test first, unless -SkipTests), then puts into
+  release\maillens-<version>-windows-amd64\ :
+
+    maillens.exe
+    config\maillens.example.json     (copy it to config\maillens.json on the target machine and edit it)
+    README.md, docs\, VERSION
+    BUILDINFO.txt                    (version, commit, build date, Go version and the SHA256 of the program)
+
+  and makes release\maillens-<version>-windows-amd64.zip and release\SHA256SUMS.txt next to the folder.
+
+  The settings of this machine (config\maillens.json: it holds the database password), the logs and the attachment
+  folder are never copied: the script stops when it finds a password or a mail setting file in the package.
+
+  To deploy: copy the folder (or unpack the zip) to the other machine, copy config\maillens.example.json to
+  config\maillens.json, edit it, run  maillens.exe check  and then  maillens.exe serve  from a normal (not administrator)
+  terminal.
+
+.PARAMETER OutDir
+  Folder for the packages. Default: release (below the repository folder, ignored by git).
+
+.PARAMETER Version
+  Version to build in. Default: the content of the VERSION file.
+
+.PARAMETER SkipTests
+  Do not run go vet and go test.
+
+.PARAMETER NoZip
+  Only make the folder.
+
+.EXAMPLE
+  .\scripts\release.ps1
+  .\scripts\release.ps1 -SkipTests -NoZip
+#>
+[CmdletBinding()]
+param(
+    [string] $OutDir = 'release',
+    [string] $Version = '',
+    [switch] $SkipTests,
+    [switch] $NoZip
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+if (-not $Version) { $Version = (Get-Content (Join-Path $root 'VERSION') -Raw).Trim() }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$Version' is not major.minor.patch" }
+
+if (-not [System.IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $root $OutDir }
+$OutDir = [System.IO.Path]::GetFullPath($OutDir)
+$name = "maillens-$Version-windows-amd64"
+$pkg = Join-Path $OutDir $name
+if (-not $pkg.StartsWith($OutDir, [System.StringComparison]::OrdinalIgnoreCase)) { throw "refusing to work outside $OutDir" }
+
+# what is being packed
+$commit = 'unknown'
+$dirty = ''
+$git = Get-Command git -ErrorAction SilentlyContinue
+if ($git) {
+    $c = (& git rev-parse --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $c) { $commit = $c.Trim() }
+    $s = (& git status --porcelain 2>$null)
+    if ($s) { $dirty = ' (with uncommitted changes)'; Write-Warning 'The working tree has uncommitted changes: the package is not the content of the commit.' }
+}
+
+# a clean folder for this version
+if (Test-Path -LiteralPath $pkg) { Remove-Item -LiteralPath $pkg -Recurse -Force }
+$zip = "$pkg.zip"
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'config') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'docs') | Out-Null
+
+# the program
+$buildArgs = @{ OutDir = $pkg; Version = $Version }
+if ($SkipTests) { $buildArgs['SkipTests'] = $true }
+& (Join-Path $PSScriptRoot 'build.ps1') @buildArgs
+$exe = Join-Path $pkg 'maillens.exe'
+if (-not (Test-Path -LiteralPath $exe)) { throw 'the build did not produce maillens.exe' }
+$reported = (& $exe version | Out-String).Trim()
+if ($reported -ne "maillens $Version") { throw "the program says '$reported', expected 'maillens $Version'" }
+
+# the files that go with it
+Copy-Item -LiteralPath (Join-Path $root 'config\maillens.example.json') -Destination (Join-Path $pkg 'config')
+Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $pkg
+Copy-Item -LiteralPath (Join-Path $root 'VERSION') -Destination $pkg
+Copy-Item -Path (Join-Path $root 'docs\*') -Destination (Join-Path $pkg 'docs') -Recurse
+
+$exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
+$goVersion = 'unknown'
+$goCmd = Get-Command go -ErrorAction SilentlyContinue
+if ($goCmd) { $goVersion = (& go version).Trim() }
+@(
+    "maillens $Version",
+    "commit: $commit$dirty",
+    "built: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC on $env:COMPUTERNAME",
+    "go: $goVersion",
+    "maillens.exe sha256: $exeHash"
+) | Set-Content -LiteralPath (Join-Path $pkg 'BUILDINFO.txt') -Encoding ASCII
+
+# nothing private may be in the package
+$bad = Get-ChildItem -LiteralPath $pkg -Recurse -File | Where-Object { $_.Name -ieq 'maillens.json' -or $_.Extension -in '.log', '.pst', '.ost' }
+if ($bad) { throw "the package holds a file that must not leave this machine: $($bad[0].FullName)" }
+$example = Get-Content -LiteralPath (Join-Path $pkg 'config\maillens.example.json') -Raw
+if ($example -notmatch '"password"\s*:\s*""') { throw 'config\maillens.example.json holds a password' }
+
+# the zip and the checksums
+$sums = @()
+if (-not $NoZip) {
+    # .NET directly: Compress-Archive of Windows PowerShell 5.1 failed once on a freshly built program
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($pkg, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+    $sums += "$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower())  $name.zip"
+}
+$sums += "$exeHash  $name\maillens.exe"
+$sums | Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -Encoding ASCII
+
+Write-Host ''
+Write-Host "== release $Version ($commit$dirty)"
+Write-Host "   folder: $pkg"
+if (-not $NoZip) { Write-Host ("   zip:    {0} ({1:N1} MB)" -f $zip, ((Get-Item -LiteralPath $zip).Length / 1MB)) }
+Write-Host "   sums:   $(Join-Path $OutDir 'SHA256SUMS.txt')"

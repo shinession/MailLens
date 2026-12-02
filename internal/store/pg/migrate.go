@@ -63,6 +63,50 @@ var migrations = [][]string{
 			note        text        NOT NULL DEFAULT ''
 		)`,
 	},
+	{ // 2: attachment files, the watermark of every folder, the mailbox a schema belongs to
+		// attachments_done_at is NULL until the attachments of the message were looked at; a re-read message resets it
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS attachments_done_at timestamptz`,
+		// A message that has attachments and was not looked at yet is "pending". Messages without attachments never are.
+		`CREATE INDEX IF NOT EXISTS message_att_pending_idx ON {s}.message (store_key, received_at DESC NULLS LAST, id DESC)
+			WHERE has_attachments AND attachments_done_at IS NULL`,
+		// one row per file in the attachment folder; uid is its name there: <md5>.<type>
+		`CREATE TABLE IF NOT EXISTS {s}.attachment (
+			uid        text        PRIMARY KEY,
+			md5        text        NOT NULL,
+			type       text        NOT NULL,
+			size_bytes bigint      NOT NULL,
+			added_at   timestamptz NOT NULL DEFAULT now()
+		)`,
+		// the attachments of a message; uid is NULL when the data was not saved (state says why). The file stays when the
+		// message goes: maillens gc removes the files that no row refers to.
+		`CREATE TABLE IF NOT EXISTS {s}.message_attachment (
+			message_id bigint  NOT NULL REFERENCES {s}.message (id) ON DELETE CASCADE,
+			position   integer NOT NULL,
+			file_name  text    NOT NULL,
+			size_bytes bigint  NOT NULL DEFAULT 0,
+			uid        text    REFERENCES {s}.attachment (uid),
+			state      text    NOT NULL,
+			PRIMARY KEY (message_id, position)
+		)`,
+		`CREATE INDEX IF NOT EXISTS message_attachment_uid_idx ON {s}.message_attachment (uid) WHERE uid IS NOT NULL`,
+		// what the last scans of a folder left behind: the watermark and the counts that tell whether the next run can
+		// read only what changed
+		`CREATE TABLE IF NOT EXISTS {s}.scan_state (
+			store_key     text        NOT NULL,
+			folder_path   text        NOT NULL,
+			watermark     timestamptz,
+			item_count    integer     NOT NULL DEFAULT -1,
+			indexed_count integer     NOT NULL DEFAULT 0,
+			last_full_at  timestamptz,
+			PRIMARY KEY (store_key, folder_path)
+		)`,
+		// the mailbox this schema belongs to: at most one row
+		`CREATE TABLE IF NOT EXISTS {s}.mailbox (
+			singleton   boolean     PRIMARY KEY DEFAULT true CHECK (singleton),
+			mailbox_key text        NOT NULL,
+			bound_at    timestamptz NOT NULL DEFAULT now()
+		)`,
+	},
 }
 
 // Migrate creates the schema and the tables, or brings them up to date. It is safe to run again and to run from

@@ -1,6 +1,6 @@
 // Package engine synchronises the index with the mailbox: it scans Outlook, compares the scan with the stored
-// messages, reads the text of what is new, and removes what is gone. Outlook and the database are reached through the
-// interfaces of internal/source and internal/store, so the logic is tested with fakes.
+// messages, reads the text of what is new, removes what is gone, and saves the attachments. Outlook and the database
+// are reached through the interfaces of internal/source and internal/store, so the logic is tested with fakes.
 //
 // A run is resumable by construction: everything it writes is durable batch by batch, and the next run compares
 // again, so it carries on with what is still missing.
@@ -16,6 +16,7 @@ import (
 	"slices"
 	"time"
 
+	"maillens/internal/attach"
 	"maillens/internal/model"
 	"maillens/internal/source"
 	"maillens/internal/store"
@@ -23,10 +24,10 @@ import (
 
 // Options controls one run.
 type Options struct {
-	Limit             int           // read at most this many messages in this run, 0 for all
+	Limit             int           // read at most this many messages (and save the attachments of as many) in this run, 0 for all
 	FolderFilter      string        // only folders whose path contains this text, for a partial run
 	StoreFilter       string        // only stores whose key or name contains this text
-	RetryFailed       bool          // read again the messages that could not be read last time
+	RetryFailed       bool          // read again the messages and attachments that could not be read last time
 	MirrorDeletions   bool          // remove stored messages whose item is gone from Outlook
 	MassDeletePercent int           // see massDelete
 	MassDeleteMin     int           //
@@ -35,6 +36,63 @@ type Options struct {
 	Pause             time.Duration // after every message read, to keep Outlook responsive
 	BodyMaxChars      int           // longer bodies are cut
 	BatchSize         int           // messages per database write
+
+	// Incremental reads only what changed since the watermark of a folder. A folder is still scanned completely when it
+	// has no watermark, when its item count changed (CheckCounts), when the index no longer holds what the last run left
+	// in it, and when its last complete scan is older than FullScanEvery (0: every run scans completely).
+	Incremental      bool
+	WatermarkOverlap time.Duration // a scan for changes starts this long before the watermark
+	FullScanEvery    time.Duration
+	CheckCounts      bool
+	Full             bool // scan every folder completely in this run
+
+	// AttachmentSlice stops saving attachments after this long in a run and leaves the rest pending, so that a long first
+	// run over an index that is already full does not keep new mail waiting. 0 for no limit.
+	AttachmentSlice time.Duration
+}
+
+// Attachments is where and how the attachments are saved. The engine saves none without it.
+type Attachments struct {
+	Files     AttachmentFiles
+	SkipTypes map[string]bool // lower case file types that are not saved
+	MaxBytes  int64           // larger attachments are not saved, 0 for no limit
+	MinFree   int64           // saving stops when the disk has less free space than this
+}
+
+// AttachmentFiles is the attachment folder (internal/attach implements it).
+type AttachmentFiles interface {
+	// TempPath returns a new path in the staging folder, for Outlook to save an attachment into.
+	TempPath() (string, error)
+	// Commit hashes a staged file and moves it to its place, unless the folder holds that file already.
+	Commit(tmp, fileType string) (attach.Stored, error)
+	// Discard removes a staged file.
+	Discard(tmp string)
+	FreeBytes() (int64, error)
+}
+
+var _ AttachmentFiles = (*attach.Dir)(nil)
+
+// AttachResult counts what the attachment part of a run did.
+type AttachResult struct {
+	Messages  int   // messages whose attachments were looked at
+	Saved     int   // files stored that were not in the folder yet
+	Known     int   // attachments whose file was in the folder already
+	Skipped   int   // not saved: the file type, the size, or a link
+	Failed    int   // could not be saved
+	Gone      int   // messages that vanished before their attachments were read
+	Bytes     int64 // size of the new files
+	Remaining int   // messages whose attachments wait for the next run because the time slice of this one was used up
+}
+
+func (r *AttachResult) add(o AttachResult) {
+	r.Messages += o.Messages
+	r.Saved += o.Saved
+	r.Known += o.Known
+	r.Skipped += o.Skipped
+	r.Failed += o.Failed
+	r.Gone += o.Gone
+	r.Bytes += o.Bytes
+	r.Remaining += o.Remaining
 }
 
 // Result counts what a run did.
@@ -48,6 +106,9 @@ type Result struct {
 	DeletionsBlocked int // stored messages that were not removed because of a safeguard or the setting
 	Unchanged        int
 	ScanErrors       int // folders that could not be listed or scanned: the run is incomplete
+	FullFolders      int // folders that were scanned completely
+	ChangeFolders    int // folders that were only scanned for what changed since their watermark
+	Attachments      AttachResult
 	Duration         time.Duration
 }
 
@@ -61,14 +122,19 @@ func (r *Result) add(o Result) {
 	r.Skipped += o.Skipped
 	r.DeletionsBlocked += o.DeletionsBlocked
 	r.Unchanged += o.Unchanged
+	r.FullFolders += o.FullFolders
+	r.ChangeFolders += o.ChangeFolders
+	r.Attachments.add(o.Attachments)
 }
 
 // Engine runs the synchronisation.
 type Engine struct {
-	Src source.Source
-	DB  store.Writer
-	Log *slog.Logger
-	Opt Options
+	Src    source.Source
+	DB     store.Writer
+	Log    *slog.Logger
+	Opt    Options
+	Attach *Attachments     // nil: attachments are not saved
+	Now    func() time.Time // the clock, for tests
 }
 
 func (e *Engine) log() *slog.Logger {
@@ -76,6 +142,13 @@ func (e *Engine) log() *slog.Logger {
 		return e.Log
 	}
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
 }
 
 func (e *Engine) batchSize() int {
@@ -96,22 +169,26 @@ func storeRank(st source.Store) int {
 // Run synchronises every store, the primary mailbox first so that recent mail is searchable early. It carries on with
 // the next store when one fails, and returns the first error.
 func (e *Engine) Run(ctx context.Context) (Result, error) {
-	started := time.Now()
+	started := e.now()
 	var total Result
 	stores, err := e.Src.Stores(ctx)
 	if err != nil {
 		return total, fmt.Errorf("list the stores: %w", err)
 	}
 	slices.SortStableFunc(stores, func(a, b source.Store) int { return storeRank(a) - storeRank(b) })
+	if err := e.checkMailbox(ctx, stores); err != nil {
+		return total, err
+	}
 	var firstErr error
 	synced := 0
-	left := e.Opt.Limit // with a limit: how many messages the rest of the run may still read
+	left := e.Opt.Limit       // with a limit: how many messages the rest of the run may still read
+	attachLeft := e.Opt.Limit // and how many it may save the attachments of
 	for _, st := range stores {
 		if e.Opt.StoreFilter != "" && !containsFold(st.Key+" "+st.DisplayName, e.Opt.StoreFilter) {
 			continue
 		}
 		synced++
-		r, err := e.syncStore(ctx, st, &left)
+		r, err := e.syncStore(ctx, st, &left, &attachLeft)
 		total.add(r)
 		if err != nil {
 			e.log().Error("a store was not fully synchronised", "store", st.Key, "error", err)
@@ -126,11 +203,30 @@ func (e *Engine) Run(ctx context.Context) (Result, error) {
 	if synced == 0 && firstErr == nil {
 		firstErr = errors.New("no store to index: Outlook has no primary mailbox or attached .pst file that matches the settings (outlook.stores) and the filter")
 	}
-	total.Duration = time.Since(started)
+	total.Duration = e.now().Sub(started)
 	if !e.Opt.DryRun {
 		e.record(ctx, started, total, firstErr)
 	}
 	return total, firstErr
+}
+
+// checkMailbox stops the run when the schema belongs to another mailbox: two mailboxes in one schema would mix their
+// mail on the search page and mirror each other's deletions. The data files of a profile belong to the mailbox of that
+// profile, so the check does not depend on the store filter.
+func (e *Engine) checkMailbox(ctx context.Context, stores []source.Store) error {
+	for _, st := range stores {
+		if st.Kind != "mailbox" {
+			continue
+		}
+		if err := e.DB.BindMailbox(ctx, st.Key, !e.Opt.DryRun); err != nil {
+			if errors.Is(err, store.ErrMailboxMismatch) {
+				return err
+			}
+			return fmt.Errorf("check which mailbox the schema belongs to: %w", err)
+		}
+		return nil
+	}
+	return nil
 }
 
 // record writes the summary of the run, also when the run was interrupted.
@@ -147,7 +243,7 @@ func (e *Engine) record(ctx context.Context, started time.Time, r Result, runErr
 		note = fmt.Sprintf("%d message(s) were not removed from the index; see the log", r.DeletionsBlocked)
 	}
 	err := e.DB.RecordRun(rctx, model.RunRecord{
-		StartedAt: started, FinishedAt: time.Now(), Kind: "sync",
+		StartedAt: started, FinishedAt: e.now(), Kind: "sync",
 		Added: r.Added, Updated: r.Updated, Moved: r.Moved, Deleted: r.Deleted, Failed: r.Failed, Note: note,
 	})
 	if err != nil {
@@ -155,9 +251,22 @@ func (e *Engine) record(ctx context.Context, started time.Time, r Result, runErr
 	}
 }
 
-func (e *Engine) syncStore(ctx context.Context, st source.Store, left *int) (Result, error) {
+// folderScan is how one folder was scanned in a run.
+type folderScan struct {
+	folder   source.Folder
+	prior    model.ScanState
+	hasPrior bool
+	ok       bool      // the scan succeeded
+	full     bool      // the folder was scanned completely
+	count    int       // Outlook's item count before the scan, -1 when unknown
+	maxMod   time.Time // the newest modification time among the mail items read
+	read     int       // rows read
+}
+
+func (e *Engine) syncStore(ctx context.Context, st source.Store, left, attachLeft *int) (Result, error) {
 	var res Result
 	log := e.log().With("store", st.Key)
+	scanStart := e.now().UTC()
 
 	folders, ferr := e.Src.Folders(ctx, st)
 	partial := false
@@ -171,36 +280,63 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, left *int) (Res
 	}
 	folders = filterFolders(folders, e.Opt.FolderFilter, func(f source.Folder) string { return f.Path })
 
-	// 1. one bulk scan per folder: everything about every item except its text
+	// what the index holds, and what the earlier scans of the folders left behind
+	known, err := e.DB.Known(ctx, st.Key)
+	if err != nil {
+		return res, fmt.Errorf("read the stored messages: %w", err)
+	}
+	known = filterKnown(known, e.Opt.FolderFilter)
+	indexed := map[string]int{}
+	for _, k := range known {
+		indexed[k.FolderPath]++
+	}
+	var states map[string]model.ScanState
+	if e.Opt.Incremental {
+		if states, err = e.DB.ScanStates(ctx, st.Key); err != nil {
+			log.Warn("the scan states could not be read: every folder is scanned completely in this run", "error", err)
+			states = nil
+		}
+	}
+
+	// 1. scan the folders: completely, or for what changed since their watermark
 	current := make(map[string]model.Meta, 1024)
+	scans := make([]*folderScan, 0, len(folders))
 	for _, f := range folders {
-		n := 0
-		err := e.Src.ListMeta(ctx, f, func(m model.Meta) error {
-			current[m.EntryID] = m
-			n++
-			return nil
-		})
-		if err != nil {
+		fs := &folderScan{folder: f, count: -1}
+		fs.prior, fs.hasPrior = states[f.Path]
+		scans = append(scans, fs)
+		if err := e.scanOne(ctx, fs, indexed[f.Path], known, current, scanStart, log); err != nil {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
 			}
 			partial = true
 			res.ScanErrors++
 			log.Warn("a folder could not be scanned: nothing will be deleted from this store in this run", "folder", f.Path, "error", err)
-			continue
 		}
-		log.Debug("folder scanned", "folder", f.Path, "items", n)
+	}
+	changeOnly := map[string]bool{} // folders that were scanned for changes only: their unchanged items are not in current
+	for _, fs := range scans {
+		switch {
+		case fs.ok && fs.full:
+			res.FullFolders++
+		case fs.ok:
+			changeOnly[fs.folder.Path] = true
+			res.ChangeFolders++
+		}
+		// A folder that could not be scanned is not listed here: its messages count as missing, which only matters for the
+		// count of deletions that were held back (a failed scan holds back every deletion of the store).
 	}
 
 	// 2. compare with the index
-	known, err := e.DB.Known(ctx, st.Key)
-	if err != nil {
-		return res, fmt.Errorf("read the stored messages: %w", err)
-	}
-	known = filterKnown(known, e.Opt.FolderFilter)
-	p := buildPlan(current, known, e.Opt.RetryFailed)
+	p := buildPlan(current, known, e.Opt.RetryFailed, func(folderPath string) bool { return !changeOnly[folderPath] })
 	res.Unchanged = p.unchanged
-	log.Info("scan finished", "folders", len(folders), "items", len(current), "stored", len(known),
+	for id, k := range known {
+		if _, seen := current[id]; !seen && changeOnly[k.FolderPath] {
+			res.Unchanged++ // in a folder that was scanned for changes only, and did not change
+		}
+	}
+	log.Info("scan finished", "folders", len(folders), "full_folders", res.FullFolders, "change_folders", res.ChangeFolders,
+		"items", len(current), "stored", len(known),
 		"new_or_changed", len(p.fetch), "updated", len(p.update), "moved", len(p.move), "gone", len(p.remove))
 	if e.Opt.DryRun {
 		return res, nil
@@ -217,28 +353,183 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, left *int) (Res
 	res.Updated = len(p.update)
 
 	// 4. read the text of what is new, newest first
-	if err := e.fetchAll(ctx, st, p.fetch, known, left, &res, log); err != nil {
+	unread, err := e.fetchAll(ctx, st, p.fetch, known, left, &res, log)
+	if err != nil {
 		return res, err
 	}
 
 	// 5. deletions last, behind the safeguards
-	e.removeGone(ctx, p.remove, len(known), partial, &res, log)
+	held := e.removeGone(ctx, p.remove, len(known), partial, &res, log)
 	if ctx.Err() != nil {
 		return res, ctx.Err()
+	}
+
+	// 6. remember how far this run saw, but only when it saw everything and applied everything: a watermark that
+	// moved past an item that was not read, or a deletion that was held back, would hide it from the next run
+	if e.Opt.Incremental && !partial && unread == 0 && !held {
+		e.saveStates(ctx, st, scans, states, folders, scanStart, log)
+	}
+
+	// 7. the attachments of the messages that have none saved yet
+	if err := e.saveAttachments(ctx, st, attachLeft, &res, log); err != nil {
+		return res, err
 	}
 	return res, nil
 }
 
-func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Meta, known map[string]model.Known, left *int, res *Result, log *slog.Logger) error {
+// scanOne scans one folder, completely or for changes. It leaves fs.ok false when the scan failed.
+func (e *Engine) scanOne(ctx context.Context, fs *folderScan, indexed int, known map[string]model.Known, current map[string]model.Meta, scanStart time.Time, log *slog.Logger) error {
+	f := fs.folder
+	if e.Opt.Incremental && e.Opt.CheckCounts {
+		if n, err := e.Src.Count(ctx, f); err == nil {
+			fs.count = n
+		} else {
+			log.Debug("the item count of a folder is not available; its changes are not cross-checked", "folder", f.Path, "error", err)
+		}
+	}
+	full, why := e.mustScanFully(fs, indexed, scanStart)
+	if !full && e.Opt.CheckCounts && fs.count >= 0 && fs.prior.ItemCount < 0 {
+		full, why = true, "no earlier item count"
+	}
+
+	if !full {
+		since := e.changesSince(fs.prior.Watermark)
+		newItems, err := e.readFolder(ctx, fs, source.ListOptions{ModifiedSince: since}, known, current)
+		switch {
+		case errors.Is(err, source.ErrNoFilter):
+			full, why = true, "the source cannot scan by modification time"
+		case err != nil:
+			return err
+		case e.Opt.CheckCounts && fs.count >= 0 && fs.prior.ItemCount >= 0 && fs.count-fs.prior.ItemCount != newItems:
+			// More or fewer items than the new ones explain: something was deleted, moved, or arrived with an old
+			// modification time (a mail that Outlook downloaded late), and only a complete scan tells what.
+			full, why = true, fmt.Sprintf("the item count changed by %d and %d new items were found", fs.count-fs.prior.ItemCount, newItems)
+		}
+	}
+	if full {
+		log.Debug("scanning a folder completely", "folder", f.Path, "reason", why)
+		fs.read, fs.maxMod = 0, time.Time{}
+		if _, err := e.readFolder(ctx, fs, source.ListOptions{}, known, current); err != nil {
+			return err
+		}
+	} else {
+		log.Debug("scanned a folder for changes", "folder", f.Path, "since", e.changesSince(fs.prior.Watermark).Format(time.RFC3339), "items", fs.read)
+	}
+	fs.full, fs.ok = full, true
+	return nil
+}
+
+// timeSlack is added to the overlap of a scan for changes. Outlook reports modification times in whole, rounded seconds
+// but keeps more, so a time can be up to half a second later than the real one; an item modified in the same second as the
+// watermark would be missed without it.
+const timeSlack = 2 * time.Second
+
+// changesSince is the time a scan for changes starts from: the watermark, less the overlap and the slack.
+func (e *Engine) changesSince(watermark time.Time) time.Time {
+	return watermark.Add(-e.Opt.WatermarkOverlap - timeSlack)
+}
+
+// mustScanFully says whether a folder has to be scanned completely in this run, and why.
+func (e *Engine) mustScanFully(fs *folderScan, indexed int, now time.Time) (bool, string) {
+	switch {
+	case !e.Opt.Incremental:
+		return true, "incremental scans are off"
+	case e.Opt.Full:
+		return true, "a complete scan was asked for"
+	case e.Opt.RetryFailed || e.Opt.AllowMassDelete:
+		return true, "the option needs every item"
+	case !fs.hasPrior || fs.prior.Watermark.IsZero():
+		return true, "no earlier scan"
+	case e.Opt.FullScanEvery <= 0:
+		return true, "full_scan_hours is 0"
+	case now.Sub(fs.prior.LastFullAt) >= e.Opt.FullScanEvery:
+		return true, "the last complete scan is old"
+	case indexed != fs.prior.IndexedCount:
+		return true, "the index holds other messages than the last run left"
+	}
+	return false, ""
+}
+
+// readFolder reads the rows of a folder into current and returns how many of them the index does not know.
+func (e *Engine) readFolder(ctx context.Context, fs *folderScan, opt source.ListOptions, known map[string]model.Known, current map[string]model.Meta) (newItems int, err error) {
+	err = e.Src.ListMeta(ctx, fs.folder, opt, func(m model.Meta) error {
+		current[m.EntryID] = m
+		fs.read++
+		if m.ModifiedAt.After(fs.maxMod) {
+			fs.maxMod = m.ModifiedAt
+		}
+		if _, ok := known[m.EntryID]; !ok {
+			newItems++
+		}
+		return nil
+	})
+	return newItems, err
+}
+
+// saveStates remembers, for every folder that was scanned, how far the scan saw.
+func (e *Engine) saveStates(ctx context.Context, st source.Store, scans []*folderScan, states map[string]model.ScanState, folders []source.Folder, scanStart time.Time, log *slog.Logger) {
+	counts, err := e.DB.FolderCounts(ctx, st.Key)
+	if err != nil {
+		log.Warn("the scan states could not be saved: the next run scans completely", "error", err)
+		return
+	}
+	var out []model.ScanState
+	for _, fs := range scans {
+		if !fs.ok {
+			continue
+		}
+		s := model.ScanState{
+			FolderPath: fs.folder.Path, Watermark: fs.prior.Watermark, ItemCount: fs.count,
+			IndexedCount: counts[fs.folder.Path], LastFullAt: fs.prior.LastFullAt,
+		}
+		if fs.full {
+			s.LastFullAt = scanStart
+		}
+		// the newest modification time seen, but never one in the future: a wrong clock would hide every later change
+		if wm := fs.maxMod; !wm.IsZero() && wm.After(s.Watermark) {
+			s.Watermark = minTime(wm, scanStart)
+		}
+		if s.Watermark.IsZero() {
+			s.Watermark = scanStart // an empty folder: nothing was modified before this scan
+		}
+		out = append(out, s)
+	}
+	var forget []string
+	if e.Opt.FolderFilter == "" {
+		listed := make(map[string]bool, len(folders))
+		for _, f := range folders {
+			listed[f.Path] = true
+		}
+		for path := range states {
+			if !listed[path] {
+				forget = append(forget, path)
+			}
+		}
+	}
+	if err := e.DB.SaveScanStates(ctx, st.Key, out, forget); err != nil {
+		log.Warn("the scan states could not be saved: the next run scans completely", "error", err)
+	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// fetchAll reads the text of the items and stores them. It returns how many items it left unread because of the limit.
+func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Meta, known map[string]model.Known, left *int, res *Result, log *slog.Logger) (unread int, err error) {
 	if e.Opt.Limit > 0 {
 		if len(items) > *left {
 			log.Info("limit reached: only the newest messages are read in this run", "limit", e.Opt.Limit, "waiting", len(items)-*left)
+			unread = len(items) - *left
 			items = items[:*left]
 		}
 		*left -= len(items)
 	}
 	if len(items) == 0 {
-		return nil
+		return unread, nil
 	}
 	batch := make([]model.Message, 0, e.batchSize())
 	bytes := 0
@@ -266,7 +557,7 @@ func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Me
 	for i, m := range items {
 		if err := ctx.Err(); err != nil {
 			_ = flush() // what was read is worth keeping
-			return err
+			return unread, err
 		}
 		msg := model.Message{StoreKey: st.Key, Meta: m}
 		c, err := e.Src.Fetch(ctx, st.Key, m.EntryID, m.HasAttachments)
@@ -283,7 +574,7 @@ func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Me
 			continue
 		case ctx.Err() != nil:
 			_ = flush()
-			return ctx.Err()
+			return unread, ctx.Err()
 		default:
 			// Keep what the scan knows, so that the message can still be found by its subject and is not read again
 			// by accident on every run; "sync -retry-failed" reads it again.
@@ -297,7 +588,7 @@ func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Me
 		bytes += len(msg.Body)
 		if len(batch) >= e.batchSize() || bytes >= 8<<20 {
 			if err := flush(); err != nil {
-				return err
+				return unread, err
 			}
 		}
 		if time.Since(lastLog) >= 30*time.Second {
@@ -314,32 +605,37 @@ func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Me
 			}
 		}
 	}
-	return flush()
+	return unread, flush()
 }
 
-func (e *Engine) removeGone(ctx context.Context, ids []int64, stored int, partial bool, res *Result, log *slog.Logger) {
+// removeGone deletes the stored messages whose item is gone, behind the safeguards. It returns true when a safeguard
+// held deletions back (the setting that switches mirroring off is not a safeguard).
+func (e *Engine) removeGone(ctx context.Context, ids []int64, stored int, partial bool, res *Result, log *slog.Logger) (held bool) {
 	n := len(ids)
 	if n == 0 {
-		return
+		return false
 	}
 	switch {
 	case !e.Opt.MirrorDeletions:
 		log.Info("messages that are gone from Outlook stay in the index (mirror_deletions is off)", "count", n)
 		res.DeletionsBlocked = n
+		return false
 	case partial:
 		log.Warn("deletions skipped because the scan of this store was incomplete", "count", n)
 		res.DeletionsBlocked = n
+		return true
 	case !e.Opt.AllowMassDelete && massDelete(n, stored, e.Opt.MassDeletePercent, e.Opt.MassDeleteMin):
 		log.Error("refusing to remove this many messages from the index: a store or folder may be missing from Outlook; "+
 			"if the removal is intended, run: maillens sync -allow-mass-delete",
 			"count", n, "stored", stored, "percent", fmt.Sprintf("%.0f", float64(n)*100/float64(stored)))
 		res.DeletionsBlocked = n
-	default:
-		if err := chunks(ids, 5000, func(c []int64) error { return e.DB.Delete(ctx, c) }); err != nil {
-			log.Error("messages could not be removed", "error", err)
-			res.DeletionsBlocked = n
-			return
-		}
-		res.Deleted = n
+		return true
 	}
+	if err := chunks(ids, 5000, func(c []int64) error { return e.DB.Delete(ctx, c) }); err != nil {
+		log.Error("messages could not be removed", "error", err)
+		res.DeletionsBlocked = n
+		return true
+	}
+	res.Deleted = n
+	return false
 }

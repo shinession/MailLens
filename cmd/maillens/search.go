@@ -144,6 +144,16 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, " (received %s to %s)", localTime(st.Oldest)[:10], localTime(st.Newest)[:10])
 	}
 	fmt.Fprintf(stdout, "\ndatabase  : %s, PostgreSQL %s, schema %q\n", humanBytes(st.DBSizeBytes), st.ServerVersion, cfg.Postgres.Schema)
+	if st.Mailbox != "" {
+		fmt.Fprintf(stdout, "mailbox   : %s\n", st.Mailbox)
+	}
+	if st.Attachments > 0 || st.AttachmentsPending > 0 {
+		fmt.Fprintf(stdout, "attachments: %s file(s), %s", commas(st.Attachments), humanBytes(st.AttachmentBytes))
+		if st.AttachmentsPending > 0 {
+			fmt.Fprintf(stdout, "; %s message(s) with attachments still to be saved", commas(st.AttachmentsPending))
+		}
+		fmt.Fprintln(stdout)
+	}
 	if r := st.LastRun; r != nil {
 		fmt.Fprintf(stdout, "last sync : %s, took %s: added %d, updated %d, moved %d, deleted %d, unreadable %d\n",
 			localTime(r.FinishedAt), r.FinishedAt.Sub(r.StartedAt).Round(time.Second), r.Added, r.Updated, r.Moved, r.Deleted, r.Failed)

@@ -53,7 +53,7 @@ func (d *DB) Lock(ctx context.Context) (func(), error) {
 // Known returns the stored messages of a store keyed by the Outlook entry id.
 func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known, error) {
 	rows, err := d.pool.Query(ctx, d.q(`
-		SELECT id, entry_id, folder_path, internet_message_id, size_bytes, modified_at, fetch_error <> ''
+		SELECT id, entry_id, folder_path, internet_message_id, size_bytes, received_at, modified_at, fetch_error <> ''
 		FROM {s}.message WHERE store_key = $1`), storeKey)
 	if err != nil {
 		return nil, err
@@ -63,9 +63,12 @@ func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known
 	for rows.Next() {
 		var k model.Known
 		var entry string
-		var mod *time.Time
-		if err := rows.Scan(&k.ID, &entry, &k.FolderPath, &k.InternetMessageID, &k.SizeBytes, &mod, &k.FetchFailed); err != nil {
+		var recv, mod *time.Time
+		if err := rows.Scan(&k.ID, &entry, &k.FolderPath, &k.InternetMessageID, &k.SizeBytes, &recv, &mod, &k.FetchFailed); err != nil {
 			return nil, err
+		}
+		if recv != nil {
+			k.ReceivedAt = recv.UTC()
 		}
 		if mod != nil {
 			k.ModifiedAt = mod.UTC()
@@ -87,7 +90,15 @@ ON CONFLICT (store_key, entry_id) DO UPDATE SET
 	modified_at = EXCLUDED.modified_at, size_bytes = EXCLUDED.size_bytes, importance = EXCLUDED.importance,
 	has_attachments = EXCLUDED.has_attachments, attachment_names = EXCLUDED.attachment_names,
 	body = EXCLUDED.body, body_truncated = EXCLUDED.body_truncated, fetch_error = EXCLUDED.fetch_error,
-	indexed_at = now()`
+	indexed_at = now(),
+	-- A message that is read again has its attachments saved again only when they can have changed: another list of
+	-- names, or a size that moved by more than flags and categories explain. Reading or flagging a mail changes its size
+	-- by a few hundred bytes, and saving ten megabytes again for that would be a waste.
+	attachments_done_at = CASE
+		WHEN message.has_attachments IS DISTINCT FROM EXCLUDED.has_attachments
+		  OR message.attachment_names IS DISTINCT FROM EXCLUDED.attachment_names
+		  OR abs(message.size_bytes - EXCLUDED.size_bytes) > 8192
+		THEN NULL ELSE message.attachments_done_at END`
 
 // Upsert stores messages in one transaction, replacing the ones with the same store and entry id.
 func (d *DB) Upsert(ctx context.Context, msgs []model.Message) error {
@@ -125,10 +136,10 @@ func (d *DB) Move(ctx context.Context, mvs []model.MoveUpdate) error {
 	if len(mvs) == 0 {
 		return nil
 	}
-	sql := d.q(`UPDATE {s}.message SET entry_id = $2, folder_path = $3, modified_at = $4 WHERE id = $1`)
+	sql := d.q(`UPDATE {s}.message SET entry_id = $2, folder_path = $3, modified_at = $4, size_bytes = $5 WHERE id = $1`)
 	b := &pgx.Batch{}
 	for _, m := range mvs {
-		b.Queue(sql, m.ID, m.EntryID, cleanText(m.FolderPath), nullTime(m.ModifiedAt))
+		b.Queue(sql, m.ID, m.EntryID, cleanText(m.FolderPath), nullTime(m.ModifiedAt), m.SizeBytes)
 	}
 	return d.runBatch(ctx, b, len(mvs))
 }

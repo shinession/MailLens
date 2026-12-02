@@ -181,3 +181,28 @@ func TestJoinAttachmentNames(t *testing.T) {
 		t.Error("no names, no text")
 	}
 }
+
+// The filter of the scan for changes was checked against a real Outlook (TestOutlookScanForChangesFilter): UTC, whole
+// seconds, strictly after. This keeps its text from drifting.
+func TestModifiedFilterIsDASLInUTC(t *testing.T) {
+	plus8 := time.FixedZone("UTC+8", 8*3600)
+	got := ModifiedFilter(time.Date(2026, 12, 2, 4, 5, 6, 700, plus8))
+	want := `@SQL="http://schemas.microsoft.com/mapi/proptag/0x30080040" > '2026-12-01 20:05:06'`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if ModifiedFilter(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) != `@SQL="http://schemas.microsoft.com/mapi/proptag/0x30080040" > '2026-01-02 03:04:05'` {
+		t.Error("a time that is in UTC already stays as it is")
+	}
+}
+
+func TestIsInlineImageName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"image001.png": true, "IMAGE002.JPG": true, " image010.gif ": true, "image123.jpeg": true, "image001.bmp": true,
+		"image.png": false, "image0001.png": false, "image01.png": false, "photo001.png": false, "image001.pdf": false, "": false,
+	} {
+		if got := IsInlineImageName(name); got != want {
+			t.Errorf("IsInlineImageName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

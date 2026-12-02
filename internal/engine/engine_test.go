@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -16,15 +18,35 @@ import (
 
 // ---- fakes ----
 
+type fakeAtt struct {
+	source.Attachment
+	data    []byte
+	saveErr error
+}
+
+type listCall struct {
+	folder string
+	since  time.Time // zero for a complete scan
+}
+
 type fakeSource struct {
 	stores     []source.Store
 	folders    map[string][]source.Folder // by store key
 	items      map[string][]model.Meta    // by folder path
+	extra      map[string]int             // items of other kinds (meeting requests...) per folder: only Count sees them
 	content    map[string]model.Content   // by entry id
 	scanErr    map[string]error           // by folder path
 	fetchErr   map[string]error           // by entry id
 	foldersErr error                      // returned together with the folders
 	fetched    []string
+
+	noFilter bool  // a scan with ModifiedSince answers ErrNoFilter
+	countErr error // Count fails
+	scans    []listCall
+
+	atts     map[string][]fakeAtt // the attachments of an item, by entry id
+	attErr   map[string]error     // Attachments fails for the item
+	attCalls []string
 
 	cancelAfter int // cancel the context after this many reads, 0 for never
 	cancel      context.CancelFunc
@@ -34,11 +56,18 @@ func (f *fakeSource) Stores(context.Context) ([]source.Store, error) { return f.
 func (f *fakeSource) Folders(_ context.Context, st source.Store) ([]source.Folder, error) {
 	return f.folders[st.Key], f.foldersErr
 }
-func (f *fakeSource) ListMeta(_ context.Context, fo source.Folder, fn func(model.Meta) error) error {
+func (f *fakeSource) ListMeta(_ context.Context, fo source.Folder, opt source.ListOptions, fn func(model.Meta) error) error {
+	f.scans = append(f.scans, listCall{folder: fo.Path, since: opt.ModifiedSince})
+	if !opt.ModifiedSince.IsZero() && f.noFilter {
+		return source.ErrNoFilter
+	}
 	if err := f.scanErr[fo.Path]; err != nil {
 		return err
 	}
 	for _, m := range f.items[fo.Path] {
+		if !opt.ModifiedSince.IsZero() && !m.ModifiedAt.After(opt.ModifiedSince) {
+			continue
+		}
 		if err := fn(m); err != nil {
 			if errors.Is(err, source.ErrStop) {
 				return nil
@@ -47,6 +76,34 @@ func (f *fakeSource) ListMeta(_ context.Context, fo source.Folder, fn func(model
 		}
 	}
 	return nil
+}
+func (f *fakeSource) Count(_ context.Context, fo source.Folder) (int, error) {
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+	return len(f.items[fo.Path]) + f.extra[fo.Path], nil
+}
+func (f *fakeSource) Attachments(_ context.Context, _, entryID string, want func(source.Attachment) (string, bool)) ([]source.AttachmentOutcome, error) {
+	f.attCalls = append(f.attCalls, entryID)
+	if err := f.attErr[entryID]; err != nil {
+		return nil, err
+	}
+	var out []source.AttachmentOutcome
+	for _, a := range f.atts[entryID] {
+		o := source.AttachmentOutcome{Attachment: a.Attachment}
+		if dest, ok := want(a.Attachment); ok {
+			switch err := os.WriteFile(dest, a.data, 0o600); {
+			case a.saveErr != nil:
+				o.Err = a.saveErr
+			case err != nil:
+				o.Err = err
+			default:
+				o.Saved, o.Dest = true, dest
+			}
+		}
+		out = append(out, o)
+	}
+	return out, nil
 }
 func (f *fakeSource) Fetch(_ context.Context, _, entryID string, _ bool) (model.Content, error) {
 	f.fetched = append(f.fetched, entryID)
@@ -61,18 +118,110 @@ func (f *fakeSource) Fetch(_ context.Context, _, entryID string, _ bool) (model.
 func (f *fakeSource) Close() error { return nil }
 
 type fakeRow struct {
-	id int64
-	m  model.Message
+	id      int64
+	m       model.Message
+	attDone bool                  // the attachments were looked at
+	atts    []model.AttachmentRow // their records
 }
 
 type fakeDB struct {
-	rows   map[string]*fakeRow // storeKey|entryID
-	nextID int64
-	runs   []model.RunRecord
-	held   bool
+	rows    map[string]*fakeRow // storeKey|entryID
+	nextID  int64
+	runs    []model.RunRecord
+	held    bool
+	states  map[string]model.ScanState // storeKey|folder path
+	mailbox string                     // the bound mailbox
+	saves   int                        // how often scan states were saved
 }
 
-func newFakeDB() *fakeDB { return &fakeDB{rows: map[string]*fakeRow{}, nextID: 1} }
+func newFakeDB() *fakeDB {
+	return &fakeDB{rows: map[string]*fakeRow{}, nextID: 1, states: map[string]model.ScanState{}}
+}
+
+func (d *fakeDB) BindMailbox(_ context.Context, key string, bind bool) error {
+	if d.mailbox != "" {
+		if d.mailbox != key {
+			return &store.MailboxMismatch{Bound: d.mailbox, Got: key}
+		}
+		return nil
+	}
+	for _, r := range d.rows {
+		if strings.HasPrefix(r.m.StoreKey, "mailbox:") && r.m.StoreKey != key {
+			return &store.MailboxMismatch{Bound: r.m.StoreKey, Got: key}
+		}
+	}
+	if bind {
+		d.mailbox = key
+	}
+	return nil
+}
+
+func (d *fakeDB) FolderCounts(_ context.Context, storeKey string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, r := range d.rows {
+		if r.m.StoreKey == storeKey {
+			out[r.m.FolderPath]++
+		}
+	}
+	return out, nil
+}
+
+func (d *fakeDB) ScanStates(_ context.Context, storeKey string) (map[string]model.ScanState, error) {
+	out := map[string]model.ScanState{}
+	for k, s := range d.states {
+		if strings.HasPrefix(k, storeKey+"|") {
+			out[s.FolderPath] = s
+		}
+	}
+	return out, nil
+}
+
+func (d *fakeDB) SaveScanStates(_ context.Context, storeKey string, states []model.ScanState, forget []string) error {
+	d.saves++
+	for _, s := range states {
+		d.states[rowKey(storeKey, s.FolderPath)] = s
+	}
+	for _, p := range forget {
+		delete(d.states, rowKey(storeKey, p))
+	}
+	return nil
+}
+
+func (d *fakeDB) PendingAttachments(_ context.Context, storeKey string, retry bool) ([]model.PendingMessage, error) {
+	var rows []*fakeRow
+	for _, r := range d.rows {
+		if retry && r.attDone {
+			for _, a := range r.atts {
+				if a.State == model.AttError {
+					r.attDone = false
+				}
+			}
+		}
+		if r.m.StoreKey == storeKey && r.m.HasAttachments && !r.attDone && r.m.FetchError == "" {
+			rows = append(rows, r)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].m.ReceivedAt.Equal(rows[j].m.ReceivedAt) {
+			return rows[i].m.ReceivedAt.After(rows[j].m.ReceivedAt)
+		}
+		return rows[i].id > rows[j].id
+	})
+	out := make([]model.PendingMessage, len(rows))
+	for i, r := range rows {
+		out[i] = model.PendingMessage{ID: r.id, EntryID: r.m.EntryID}
+	}
+	return out, nil
+}
+
+func (d *fakeDB) SaveAttachments(_ context.Context, id int64, rows []model.AttachmentRow) error {
+	r := d.byID(id)
+	if r == nil {
+		return store.ErrNotFound
+	}
+	r.attDone, r.atts = true, rows
+	return nil
+}
 
 func rowKey(storeKey, entry string) string { return storeKey + "|" + entry }
 
@@ -88,7 +237,7 @@ func (d *fakeDB) Known(_ context.Context, storeKey string) (map[string]model.Kno
 	for _, r := range d.rows {
 		if r.m.StoreKey == storeKey {
 			out[r.m.EntryID] = model.Known{ID: r.id, FolderPath: r.m.FolderPath, InternetMessageID: r.m.InternetMessageID,
-				SizeBytes: r.m.SizeBytes, ModifiedAt: r.m.ModifiedAt, FetchFailed: r.m.FetchError != ""}
+				SizeBytes: r.m.SizeBytes, ReceivedAt: r.m.ReceivedAt, ModifiedAt: r.m.ModifiedAt, FetchFailed: r.m.FetchError != ""}
 		}
 	}
 	return out, nil
@@ -97,6 +246,14 @@ func (d *fakeDB) Upsert(_ context.Context, msgs []model.Message) error {
 	for _, m := range msgs {
 		k := rowKey(m.StoreKey, m.EntryID)
 		if r, ok := d.rows[k]; ok {
+			// the rule of the real table: the attachments are saved again only when they can have changed
+			sizeMoved := r.m.SizeBytes - m.SizeBytes
+			if sizeMoved < 0 {
+				sizeMoved = -sizeMoved
+			}
+			if r.m.HasAttachments != m.HasAttachments || r.m.AttachmentNames != m.AttachmentNames || sizeMoved > 8192 {
+				r.attDone = false
+			}
 			r.m = m
 		} else {
 			d.rows[k] = &fakeRow{id: d.nextID, m: m}
@@ -130,7 +287,7 @@ func (d *fakeDB) Move(_ context.Context, mvs []model.MoveUpdate) error {
 			return fmt.Errorf("no row %d", mv.ID)
 		}
 		delete(d.rows, rowKey(r.m.StoreKey, r.m.EntryID))
-		r.m.EntryID, r.m.FolderPath, r.m.ModifiedAt = mv.EntryID, mv.FolderPath, mv.ModifiedAt
+		r.m.EntryID, r.m.FolderPath, r.m.ModifiedAt, r.m.SizeBytes = mv.EntryID, mv.FolderPath, mv.ModifiedAt, mv.SizeBytes
 		d.rows[rowKey(r.m.StoreKey, r.m.EntryID)] = r
 	}
 	return nil
@@ -158,8 +315,10 @@ const mailbox = "mailbox:me"
 func day(n int) time.Time { return time.Date(2026, 11, n, 12, 0, 0, 0, time.UTC) }
 
 type world struct {
-	src *fakeSource
-	db  *fakeDB
+	src    *fakeSource
+	db     *fakeDB
+	clock  time.Time    // the time of the run; zero for the real clock
+	attach *Attachments // nil: attachments are not saved
 }
 
 func newWorld() *world {
@@ -168,6 +327,7 @@ func newWorld() *world {
 		src: &fakeSource{
 			stores: []source.Store{st}, folders: map[string][]source.Folder{}, items: map[string][]model.Meta{},
 			content: map[string]model.Content{}, scanErr: map[string]error{}, fetchErr: map[string]error{},
+			extra: map[string]int{}, atts: map[string][]fakeAtt{}, attErr: map[string]error{},
 		},
 		db: newFakeDB(),
 	}
@@ -209,7 +369,10 @@ func opts() Options {
 }
 
 func (w *world) run(o Options) (Result, error) {
-	e := &Engine{Src: w.src, DB: w.db, Opt: o}
+	e := &Engine{Src: w.src, DB: w.db, Opt: o, Attach: w.attach}
+	if !w.clock.IsZero() {
+		e.Now = func() time.Time { return w.clock }
+	}
 	return e.Run(context.Background())
 }
 
@@ -569,13 +732,15 @@ func TestNoStoreIsAnError(t *testing.T) {
 // ---- the plan on its own ----
 
 func TestPlanMovesAsManyItemsAsThereAreStoredCandidates(t *testing.T) {
-	k := func(id int64) model.Known { return model.Known{ID: id, InternetMessageID: "<x>", SizeBytes: 10} }
-	known := map[string]model.Known{"old5": k(5), "old6": k(6), "old7": {ID: 7, InternetMessageID: "", SizeBytes: 10}}
+	k := func(id int64, d int) model.Known {
+		return model.Known{ID: id, InternetMessageID: "<x>", SizeBytes: 10, ReceivedAt: day(d)}
+	}
+	known := map[string]model.Known{"old5": k(5, 3), "old6": k(6, 2), "old7": {ID: 7, InternetMessageID: "", SizeBytes: 10}}
 	cur := func(entry string, d int) model.Meta {
 		return model.Meta{EntryID: entry, InternetMessageID: "<x>", SizeBytes: 10, ReceivedAt: day(d), FolderPath: "f"}
 	}
 	current := map[string]model.Meta{"n1": cur("n1", 3), "n2": cur("n2", 2), "n3": cur("n3", 1)}
-	p := buildPlan(current, known, false)
+	p := buildPlan(current, known, false, nil)
 	if len(p.move) != 2 || p.move[0].ID != 5 || p.move[1].ID != 6 {
 		t.Errorf("two stored candidates, two moves: %+v", p.move)
 	}
@@ -622,5 +787,41 @@ func TestTruncateRunes(t *testing.T) {
 	}
 	if s, cut := truncateRunes("abc", 0); s != "abc" || cut {
 		t.Error("no limit")
+	}
+}
+
+func TestAMovedMailIsFollowedEvenWhenTheMoveChangedItsSize(t *testing.T) {
+	// found with a real Outlook: a move gives the item a new entry id and a few hundred bytes more
+	w := standard()
+	w.mustRun(t, opts())
+	idBefore := w.row("e2").id
+	w.src.fetched = nil
+	w.remove(`me\Inbox`, "e2")
+	w.add(`me\Sent`, "e2-moved", "<2>", 572, day(2), "two")
+	r := w.mustRun(t, opts())
+	if r.Moved != 1 || r.Added != 0 || r.Deleted != 0 || len(w.src.fetched) != 0 {
+		t.Errorf("the Message-ID and the time of delivery identify the item: %+v fetched=%v", r, w.src.fetched)
+	}
+	if w.row("e2-moved") == nil || w.row("e2-moved").id != idBefore || w.row("e2-moved").m.SizeBytes != 572 {
+		t.Error("the stored message follows the item and takes its new size")
+	}
+}
+
+func TestWithoutATimeOfDeliveryAMoveNeedsTheSameSize(t *testing.T) {
+	w := newWorld()
+	w.folder(`me\Inbox`)
+	w.folder(`me\Sent`)
+	w.add(`me\Inbox`, "e1", "<1>", 100, time.Time{}, "one")
+	w.add(`me\Inbox`, "e2", "<2>", 200, time.Time{}, "two")
+	w.mustRun(t, opts())
+	w.src.fetched = nil
+
+	w.remove(`me\Inbox`, "e1")
+	w.add(`me\Sent`, "e1-moved", "<1>", 100, time.Time{}, "one")
+	w.remove(`me\Inbox`, "e2")
+	w.add(`me\Sent`, "e2-moved", "<2>", 260, time.Time{}, "two")
+	r := w.mustRun(t, opts())
+	if r.Moved != 1 || r.Added != 1 || r.Deleted != 1 {
+		t.Errorf("the one with the same size is a move, the other cannot be told from a new mail: %+v", r)
 	}
 }

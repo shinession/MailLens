@@ -39,6 +39,7 @@ type Source struct {
 	stopped chan struct{}
 	once    sync.Once
 	version string // set before Open returns, read only afterwards
+	started bool   // this program started Outlook (it was not running), set before Open returns
 
 	// owned by the COM goroutine
 	app, ns *obj
@@ -71,6 +72,11 @@ func Open(opt Options, log *slog.Logger) (*Source, error) {
 
 // Version is the Outlook version, for example "16.0.19127.20154".
 func (s *Source) Version() string { return s.version }
+
+// StartedByUs reports whether this program started Outlook because it was not running. Such an Outlook has no window
+// and ends with its last client, so the program can keep its connection for as long as it likes; an Outlook that a person
+// started is better not held on to.
+func (s *Source) StartedByUs() bool { return s.started }
 
 func (s *Source) loop(ready chan<- error) {
 	defer close(s.stopped)
@@ -107,6 +113,10 @@ func (s *Source) connect() error {
 		if unk, err = oleutil.CreateObject("Outlook.Application"); err != nil {
 			return explainConnect(err)
 		}
+		// GetActiveObject only fails for an Outlook that is not running or that runs at another privilege level, and
+		// then CreateObject fails too; a headless Outlook that an earlier client started is attached to here as well, so
+		// this only says that Outlook was reached by creating it.
+		s.started = true
 	}
 	disp, err := unk.QueryInterface(ole.IID_IDispatch)
 	unk.Release()
@@ -143,7 +153,7 @@ func explainConnect(err error) error {
 	if windows.GetCurrentProcessToken().IsElevated() {
 		level = "elevated (administrator)"
 	}
-	return fmt.Errorf("cannot connect to Outlook%s: %w. Outlook must be running, and maillens must run at the same privilege level as Outlook: start it from a normal, non-administrator terminal. This process is %s", detail, err, level)
+	return fmt.Errorf("%w%s: %w. Outlook must be running, and maillens must run at the same privilege level as Outlook: start it from a normal, non-administrator terminal. This process is %s", ErrUnavailable, detail, err, level)
 }
 
 func (s *Source) releaseAll() {
@@ -408,8 +418,9 @@ func hidden(folder *obj) bool {
 // ---- items ----
 
 // ListMeta scans a folder with Outlook's bulk table: one call per row and column instead of one object per item, which
-// is what makes a folder of hundreds of thousands of items bearable. The table cannot return whole bodies.
-func (s *Source) ListMeta(ctx context.Context, f source.Folder, fn func(model.Meta) error) error {
+// is what makes a folder of hundreds of thousands of items bearable. The table cannot return whole bodies. With
+// opt.ModifiedSince the table only holds the items modified after that time.
+func (s *Source) ListMeta(ctx context.Context, f source.Folder, opt source.ListOptions, fn func(model.Meta) error) error {
 	return s.do(ctx, func() error {
 		ref, ok := s.stores[f.StoreKey]
 		if !ok {
@@ -420,7 +431,13 @@ func (s *Source) ListMeta(ctx context.Context, f source.Folder, fn func(model.Me
 			return fmt.Errorf("open folder %q: %w", f.Path, err)
 		}
 		defer folder.release()
-		tbl, err := folder.callChild("GetTable")
+		var tbl *obj
+		if opt.ModifiedSince.IsZero() {
+			tbl, err = folder.callChild("GetTable")
+		} else if tbl, err = folder.callChild("GetTable", ModifiedFilter(opt.ModifiedSince)); err != nil {
+			// A filter that Outlook does not take is no reason to fail: the caller scans the folder completely.
+			return fmt.Errorf("%w: %v", source.ErrNoFilter, err)
+		}
 		if err != nil {
 			return fmt.Errorf("table of %q: %w", f.Path, err)
 		}
@@ -539,8 +556,11 @@ func attachmentNames(item *obj) ([]string, error) {
 			continue
 		}
 		name, _ := a.str("FileName")
+		hide := hiddenAttachment(a) // a picture inside the text of the mail is not an attachment
 		a.release()
-		names = append(names, name)
+		if !hide {
+			names = append(names, name)
+		}
 	}
 	return names, nil
 }

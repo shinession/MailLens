@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -78,6 +79,99 @@ func TestValidateRejectsWhatCannotWork(t *testing.T) {
 	}
 }
 
+func TestTheNewKeysHaveSensibleDefaults(t *testing.T) {
+	d := Default()
+	if !d.Sync.Background || !d.Sync.Incremental || !d.Sync.CheckFolderCounts || d.Sync.WatermarkOverlapMinutes != 30 || d.Sync.FullScanHours != 24 {
+		t.Errorf("sync defaults: %+v", d.Sync)
+	}
+	a := d.Attachments
+	if a.Dir != "" || a.MaxSizeMB != 0 || a.MinFreeMB != 2048 || a.SliceMinutes != 10 || a.GCIntervalHours != 24 || a.GCMinAgeHours != 24 {
+		t.Errorf("attachment defaults: %+v", a)
+	}
+	for _, want := range []string{"exe", "js", "vbs", "ps1", "bat", "msi"} {
+		if !a.SkipSet()[want] {
+			t.Errorf("%s is skipped by default", want)
+		}
+	}
+	for _, kept := range []string{"pdf", "xlsx", "xlsm", "docx", "msg", "zip"} {
+		if a.SkipSet()[kept] {
+			t.Errorf("%s is saved by default", kept)
+		}
+	}
+	// a configuration must not be able to change the defaults of the program
+	a.SkipTypes[0] = "changed"
+	if DefaultSkipTypes[0] == "changed" {
+		t.Error("the default list is shared")
+	}
+}
+
+func TestTheAttachmentFolderIsResolvedLikeTheLogFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config", "maillens.json")
+	cfg, err := parse([]byte(`{"attachments": {"dir": "data\\attachments"}}`), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, `data\attachments`); cfg.Attachments.Dir != want {
+		t.Errorf("a relative folder is relative to the folder above config: %q, want %q", cfg.Attachments.Dir, want)
+	}
+	abs := filepath.Join(t.TempDir(), "elsewhere")
+	cfg, err = parse([]byte(`{"attachments": {"dir": `+strconvQuote(abs)+`}}`), path)
+	if err != nil || cfg.Attachments.Dir != abs {
+		t.Errorf("an absolute folder stays: %q %v", cfg.Attachments.Dir, err)
+	}
+	cfg, err = parse([]byte(`{"attachments": {"dir": "   "}}`), path)
+	if err != nil || cfg.Attachments.Dir != "" {
+		t.Errorf("blank means off: %q %v", cfg.Attachments.Dir, err)
+	}
+}
+
+func strconvQuote(s string) string { return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"` }
+
+func TestSkipTypesAreNormalisedAndAnEmptyListSavesEverything(t *testing.T) {
+	cfg, err := parse([]byte(`{"attachments": {"skip_types": [".EXE", " Js ", "vbs"]}}`), "x.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.Attachments.SkipTypes, ","); got != "exe,js,vbs" {
+		t.Errorf("%q", got)
+	}
+	cfg, err = parse([]byte(`{"attachments": {"skip_types": []}}`), "x.json")
+	if err != nil || len(cfg.Attachments.SkipTypes) != 0 || len(cfg.Attachments.SkipSet()) != 0 {
+		t.Errorf("[] is a choice: %v %v", cfg.Attachments.SkipTypes, err)
+	}
+	if _, err := parse([]byte(`{"attachments": {"skip_types": ["e x"]}}`), "x.json"); err == nil {
+		t.Error("a file type has letters and digits only")
+	}
+}
+
+func TestValidateRejectsTheNewKeysThatCannotWork(t *testing.T) {
+	cases := map[string]func(*Config){
+		"negative overlap":     func(c *Config) { c.Sync.WatermarkOverlapMinutes = -1 },
+		"overlap over a week":  func(c *Config) { c.Sync.WatermarkOverlapMinutes = 7*24*60 + 1 },
+		"negative full scan":   func(c *Config) { c.Sync.FullScanHours = -1 },
+		"negative max size":    func(c *Config) { c.Attachments.MaxSizeMB = -1 },
+		"negative free":        func(c *Config) { c.Attachments.MinFreeMB = -1 },
+		"negative gc interval": func(c *Config) { c.Attachments.GCIntervalHours = -1 },
+		"negative gc min age":  func(c *Config) { c.Attachments.GCMinAgeHours = -1 },
+		"skip type with a dot": func(c *Config) { c.Attachments.SkipTypes = []string{"a.b"} },
+		"skip type too long":   func(c *Config) { c.Attachments.SkipTypes = []string{"abcdefghijk"} },
+		"skip type upper case": func(c *Config) { c.Attachments.SkipTypes = []string{"EXE"} },
+	}
+	for name, mutate := range cases {
+		c := Default()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: must be rejected", name)
+		}
+	}
+	c := Default()
+	c.Sync.FullScanHours, c.Sync.WatermarkOverlapMinutes = 0, 0
+	if err := c.Validate(); err != nil {
+		t.Errorf("0 is allowed for both (every run scans completely, no overlap): %v", err)
+	}
+}
+
 func TestLoopbackAddressesAreAccepted(t *testing.T) {
 	for _, l := range []string{"127.0.0.1:8765", "localhost:8765", "[::1]:8765", "127.0.0.2:80"} {
 		c := Default()
@@ -129,5 +223,30 @@ func TestLoadSaysWhatToDoWhenTheFileIsMissing(t *testing.T) {
 	}
 	if _, statErr := os.Stat("config"); statErr == nil {
 		t.Log("a config folder exists in the test directory, which is fine")
+	}
+}
+
+// The example file is what people copy: it must parse (an unknown key is an error), be valid, and say what the defaults
+// say, so that it never drifts away from the program.
+func TestTheExampleFileIsValidAndSaysWhatTheDefaultsSay(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "maillens.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := parse(data, filepath.Join(t.TempDir(), "config", "maillens.json"))
+	if err != nil {
+		t.Fatalf("the example file does not load: %v", err)
+	}
+	def := Default()
+	cfg.Path, cfg.BaseDir, cfg.Log.Dir = "", "", def.Log.Dir // resolved against the folder of the file
+	def.Web.Listen = cfg.Web.Listen
+	if cfg.Web.Listen != "127.0.0.1:8765" {
+		t.Errorf("web.listen %q", cfg.Web.Listen)
+	}
+	if got, want := fmt.Sprintf("%+v", *cfg), fmt.Sprintf("%+v", def); got != want {
+		t.Errorf("the example file differs from the defaults:\n got %s\nwant %s", got, want)
+	}
+	if cfg.Postgres.Password != "" || cfg.Attachments.Dir != "" {
+		t.Error("the example holds no password and no attachment folder")
 	}
 }

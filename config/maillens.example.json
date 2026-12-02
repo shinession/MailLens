@@ -14,13 +14,27 @@
     "start_if_needed": false
   },
   "sync": {
+    "background": true,
     "interval_minutes": 10,
     "pause_ms": 0,
     "body_max_chars": 2000000,
     "batch_size": 50,
     "mirror_deletions": true,
     "mass_delete_percent": 10,
-    "mass_delete_min": 1000
+    "mass_delete_min": 1000,
+    "incremental": true,
+    "watermark_overlap_minutes": 30,
+    "full_scan_hours": 24,
+    "check_folder_counts": true
+  },
+  "attachments": {
+    "dir": "",
+    "skip_types": ["exe", "dll", "com", "scr", "pif", "msi", "msp", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "jar", "lnk", "reg", "cpl"],
+    "max_size_mb": 0,
+    "min_free_mb": 2048,
+    "slice_minutes": 10,
+    "gc_interval_hours": 24,
+    "gc_min_age_hours": 24
   },
   "web": {
     "listen": "127.0.0.1:8765",

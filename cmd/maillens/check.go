@@ -7,11 +7,13 @@ import (
 	"io"
 	"time"
 
+	"maillens/internal/attach"
 	"maillens/internal/config"
 	"maillens/internal/logx"
 	"maillens/internal/model"
 	"maillens/internal/source"
 	"maillens/internal/source/outlook"
+	"maillens/internal/store"
 	"maillens/internal/store/pg"
 	"maillens/internal/version"
 )
@@ -63,6 +65,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	if !checkPostgres(ctx, cfg, row) {
 		failed = true
 	}
+	checkAttachments(cfg, row)
 	if !checkOutlook(ctx, cfg, *verbose, stdout, row) {
 		failed = true
 	}
@@ -124,6 +127,9 @@ func checkOutlook(ctx context.Context, cfg *config.Config, verbose bool, out io.
 		row("stores", "FAILED", "no primary mailbox or attached .pst file matches outlook.stores in the config")
 		return false
 	}
+	if !checkMailbox(ctx, cfg, stores, row) {
+		return false
+	}
 
 	var firstFolders []source.Folder
 	for _, st := range stores {
@@ -159,7 +165,7 @@ func readTest(ctx context.Context, src *outlook.Source, folders []source.Folder,
 		var metas []model.Meta
 		start := time.Now()
 		_, err := withTimeout(2*time.Minute, "scanning a folder", func() (struct{}, error) {
-			return struct{}{}, src.ListMeta(ctx, f, func(m model.Meta) error {
+			return struct{}{}, src.ListMeta(ctx, f, source.ListOptions{}, func(m model.Meta) error {
 				metas = append(metas, m)
 				if len(metas) >= 50 {
 					return source.ErrStop
@@ -194,4 +200,65 @@ func readTest(ctx context.Context, src *outlook.Source, folders []source.Folder,
 	}
 	row("read test", "warn", "the first folders are empty, nothing was read")
 	return true
+}
+
+// checkAttachments looks at the attachment folder: whether it can be used, and how much room it has.
+func checkAttachments(cfg *config.Config, row func(label, status, detail string)) {
+	a := cfg.Attachments
+	if a.Dir == "" {
+		row("attachments", "ok", "not saved: attachments.dir is not set, only the names of the attachments are indexed")
+		return
+	}
+	dir, err := attach.Open(a.Dir)
+	if err != nil {
+		row("attachments", "FAILED", err.Error())
+		return
+	}
+	free, err := dir.FreeBytes()
+	switch {
+	case err != nil:
+		row("attachments", "ok", a.Dir+" (free space unknown: "+err.Error()+")")
+	case free < int64(a.MinFreeMB)<<20:
+		row("attachments", "warn", fmt.Sprintf("%s has %s free, less than attachments.min_free_mb: saving would stop at once", a.Dir, humanBytes(free)))
+	default:
+		row("attachments", "ok", fmt.Sprintf("%s, %s free; %d file type(s) are skipped", a.Dir, humanBytes(free), len(a.SkipTypes)))
+	}
+}
+
+// checkMailbox tells whether the schema may be written by the mailbox that Outlook has: a schema belongs to one mailbox.
+func checkMailbox(ctx context.Context, cfg *config.Config, stores []source.Store, row func(label, status, detail string)) bool {
+	key := ""
+	for _, st := range stores {
+		if st.Kind == "mailbox" {
+			key = st.Key
+			break
+		}
+	}
+	if key == "" {
+		row("mailbox", "warn", "outlook.stores has no primary mailbox: the schema is not tied to a mailbox, so nothing stops another mailbox from using it")
+		return true
+	}
+	db, err := pg.Open(ctx, cfg.Postgres, cfg.Search.MaxCandidates, logx.Console("warn"))
+	if err != nil {
+		row("mailbox", "FAILED", explainPG(err, cfg.Postgres))
+		return false
+	}
+	defer db.Close()
+	if v, _ := db.SchemaVersion(ctx); v < 2 {
+		row("mailbox", "ok", key+" (the schema is not migrated yet: the first sync ties it to this mailbox)")
+		return true
+	}
+	err = db.BindMailbox(ctx, key, false)
+	var mm *store.MailboxMismatch
+	switch {
+	case err == nil:
+		row("mailbox", "ok", fmt.Sprintf("%s, schema %q", key, cfg.Postgres.Schema))
+		return true
+	case errors.As(err, &mm):
+		row("mailbox", "FAILED", fmt.Sprintf("schema %q belongs to %s, but this Outlook's mailbox is %s. Set postgres.schema to another name, for example %q",
+			cfg.Postgres.Schema, mm.Bound, mm.Got, suggestSchema(mm.Got)))
+		return false
+	}
+	row("mailbox", "FAILED", err.Error())
+	return false
 }

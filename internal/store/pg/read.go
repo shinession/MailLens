@@ -59,6 +59,18 @@ func (d *DB) Status(ctx context.Context) (model.Status, error) {
 	if v, err := d.ServerVersion(ctx); err == nil {
 		s.ServerVersion = v
 	}
+	if v, _ := d.SchemaVersion(ctx); v >= 2 { // the attachment tables exist from schema version 2
+		if err := d.pool.QueryRow(ctx, d.q(`SELECT count(*), coalesce(sum(size_bytes), 0) FROM {s}.attachment`)).Scan(&s.Attachments, &s.AttachmentBytes); err != nil {
+			return s, err
+		}
+		if err := d.pool.QueryRow(ctx, d.q(`SELECT count(*) FROM {s}.message WHERE has_attachments AND attachments_done_at IS NULL AND fetch_error = ''`)).Scan(&s.AttachmentsPending); err != nil {
+			return s, err
+		}
+		err := d.pool.QueryRow(ctx, d.q(`SELECT mailbox_key FROM {s}.mailbox`)).Scan(&s.Mailbox)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return s, err
+		}
+	}
 	var r model.RunRecord
 	err := d.pool.QueryRow(ctx, d.q(`
 		SELECT started_at, finished_at, kind, added, updated, moved, deleted, failed, note
