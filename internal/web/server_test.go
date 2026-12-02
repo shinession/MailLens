@@ -3,10 +3,13 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +271,112 @@ func TestPageStaticFilesAndSecurityHeaders(t *testing.T) {
 	h.ServeHTTP(prec, post)
 	if prec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("the interface only reads: POST gave %d", prec.Code)
+	}
+}
+
+// svgElements are the elements the logo files may use: shapes and colours, nothing that can run or load.
+var svgElements = map[string]bool{
+	"svg": true, "title": true, "defs": true, "linearGradient": true, "stop": true, "rect": true, "path": true,
+}
+
+// loadsFromOutside finds what could make a browser load something: @import, and any url() that is not a reference
+// to an id of the same file.
+var loadsFromOutside = regexp.MustCompile(`(?i)@import|url\(\s*["']?\s*[^#"'\s)]`)
+
+// drawingProblems says what is wrong with an SVG file that the page may serve. It must be well-formed XML with an svg
+// root and may only hold drawing elements: no style sheet and no style attribute (the Content-Security-Policy of the
+// page forbids inline styles, and a drawing that relies on one is drawn in black when it is opened on its own), no
+// event attribute, no processing instruction, no reference to another file.
+func drawingProblems(body string) []string {
+	var problems []string
+	if loadsFromOutside.MatchString(body) {
+		problems = append(problems, "loads something from outside")
+	}
+	dec := xml.NewDecoder(strings.NewReader(body))
+	root := ""
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return append(problems, "is not well-formed XML: "+err.Error())
+		}
+		switch el := tok.(type) {
+		case xml.ProcInst:
+			if el.Target != "xml" { // the XML declaration is harmless; <?xml-stylesheet ...?> is not
+				problems = append(problems, "has a processing instruction ("+el.Target+")")
+			}
+		case xml.StartElement:
+			if root == "" {
+				root = el.Name.Local
+			}
+			if !svgElements[el.Name.Local] {
+				problems = append(problems, "has <"+el.Name.Local+">, which is not a drawing element")
+			}
+			for _, a := range el.Attr {
+				n := a.Name.Local
+				if strings.HasPrefix(n, "on") || n == "style" || (n == "href" && !strings.HasPrefix(a.Value, "#")) {
+					problems = append(problems, "has the attribute "+n+" on <"+el.Name.Local+">")
+				}
+			}
+		}
+	}
+	if root != "svg" {
+		problems = append(problems, "has the root element "+root+", not svg")
+	}
+	return problems
+}
+
+func TestLogoAndFaviconAreServedAndAreOnlyDrawings(t *testing.T) {
+	h := newServer(&fakeReader{})
+	index := get(t, h, local, "/").Body.String()
+	for _, want := range []string{
+		`rel="icon" type="image/svg+xml" href="/static/favicon.svg"`,
+		`media="(prefers-color-scheme: dark)" srcset="/static/logo-dark.svg"`,
+		`src="/static/logo.svg"`,
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("the page does not contain %s", want)
+		}
+	}
+	for _, name := range []string{"logo.svg", "logo-dark.svg", "favicon.svg"} {
+		rec := get(t, h, local, "/static/"+name)
+		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "image/svg+xml") {
+			t.Errorf("%s: %d %q", name, rec.Code, rec.Header().Get("Content-Type"))
+			continue
+		}
+		for _, p := range drawingProblems(rec.Body.String()) {
+			t.Errorf("%s %s", name, p)
+		}
+	}
+}
+
+func TestDrawingCheckCatchesWhatCouldRunOrLoad(t *testing.T) {
+	const svg = `xmlns="http://www.w3.org/2000/svg"`
+	if p := drawingProblems(`<svg ` + svg + `><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs><rect fill="url(#g)"/></svg>`); len(p) != 0 {
+		t.Fatalf("a plain drawing is flagged: %v", p)
+	}
+	bad := map[string]string{
+		"script":             `<svg ` + svg + `><script>alert(1)</script></svg>`,
+		"style element":      `<svg ` + svg + `><style>rect{fill:red}</style><rect/></svg>`,
+		"style attribute":    `<svg ` + svg + `><rect style="fill:red"/></svg>`,
+		"event attribute":    `<svg ` + svg + `><rect onclick="x()"/></svg>`,
+		"external href":      `<svg ` + svg + ` xmlns:xlink="http://www.w3.org/1999/xlink"><rect xlink:href="https://example.com/x"/></svg>`,
+		"plain url":          `<svg ` + svg + `><rect fill="url(http://example.com/x)"/></svg>`,
+		"quoted url":         `<svg ` + svg + `><rect fill="url('https://example.com/x')"/></svg>`,
+		"protocol relative":  `<svg ` + svg + `><rect fill="url( //example.com/x)"/></svg>`,
+		"import in capitals": `<svg ` + svg + `><rect/>@IMPORT</svg>`,
+		"style sheet":        `<?xml-stylesheet href="x.css"?><svg ` + svg + `/>`,
+		"image element":      `<svg ` + svg + `><image href="x.png"/></svg>`,
+		"foreignObject":      `<svg ` + svg + `><foreignObject/></svg>`,
+		"not svg":            `<html/>`,
+		"not well-formed":    `<svg ` + svg + `><rect></svg>`,
+	}
+	for name, body := range bad {
+		if len(drawingProblems(body)) == 0 {
+			t.Errorf("not caught: %s", name)
+		}
 	}
 }
 

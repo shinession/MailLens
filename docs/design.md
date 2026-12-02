@@ -1,6 +1,6 @@
 # English
 
-**Updated:** 2026-12-02 (maillens version 0.1.2). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/attach`, `internal/store/pg`, `internal/web` and `cmd/maillens`.
+**Updated:** 2026-12-02 (maillens version 0.1.3). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/attach`, `internal/store/pg`, `internal/web` and `cmd/maillens`.
 
 ## 1. Goal
 
@@ -161,7 +161,7 @@ Filters: sender (part of name or address, case insensitive), received from/until
 
 ## 11. The web page
 
-`internal/web` serves `/` and `/static/*`, a read-only JSON interface and the attachment downloads: `/api/search`, `/api/message/{id}` (with `attachment_files`: position, name, size, state, and a `url` for the files that are in the attachment folder of this machine), `/api/status` (with the attachments, the mailbox and the state of the background sync; the sync state is live, the rest is cached for 30 s), `/api/folders` (cached for 5 min) and `/attachment/{id}/{position}`. The port is opened before the address is announced and before the first sync, so that a port in use is reported at once. The page has no inline script or style (the Content-Security-Policy forbids them) and builds everything with `textContent`, except the snippet, which the server has escaped.
+`internal/web` serves `/` and `/static/*`, a read-only JSON interface and the attachment downloads: `/api/search`, `/api/message/{id}` (with `attachment_files`: position, name, size, state, and a `url` for the files that are in the attachment folder of this machine), `/api/status` (with the attachments, the mailbox and the state of the background sync; the sync state is live, the rest is cached for 30 s), `/api/folders` (cached for 5 min) and `/attachment/{id}/{position}`. The port is opened before the address is announced and before the first sync, so that a port in use is reported at once. The page has no inline script or style (the Content-Security-Policy forbids them) and builds everything with `textContent`, except the snippet, which the server has escaped. The header shows the logo (`/static/logo.svg`, or `/static/logo-dark.svg` for a dark browser, chosen by a `<picture>` element) and the tab icon is `/static/favicon.svg`: plain drawings, images of the same origin, with their colours as attributes (a style sheet inside an image would be blocked by the policy), so the policy allows them (see [logo.md](logo.md)). The same icon is linked into `maillens.exe` as a Windows resource (`cmd/maillens/icon_windows_amd64.syso`, written by `scripts/genicon`).
 
 An attachment is only ever sent as a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` with the name made safe for a header (control characters dropped, path characters replaced; a name in another script is encoded as RFC 2231), `nosniff`, `no-store`. The file is found through the uid in the database, and a uid is only accepted in the form `<32 hex>.<type>`, so no path can be built from a request. A request answers 404 (and says why) when the attachment was not saved, or its file is not in the folder of this machine. Ranges are supported.
 
@@ -221,7 +221,7 @@ COM answers one call at a time. A complete scan is what a version without a wate
 
 # 中文
 
-**更新日期：** 2026-12-02（maillens 版本 0.1.2）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/attach`、`internal/store/pg`、`internal/web` 和 `cmd/maillens` 的当前代码。
+**更新日期：** 2026-12-02（maillens 版本 0.1.3）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/attach`、`internal/store/pg`、`internal/web` 和 `cmd/maillens` 的当前代码。
 
 ## 1. 目标
 
@@ -382,7 +382,7 @@ Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判
 
 ## 11. 网页
 
-`internal/web` 提供 `/`、`/static/*`、只读的 JSON 接口和附件下载：`/api/search`、`/api/message/{id}`（带 `attachment_files`：位置、名字、大小、状态，以及这台机器的附件文件夹里有的文件的 `url`）、`/api/status`（带附件、邮箱和后台同步的状态；同步状态是实时的，其余缓存 30 秒）、`/api/folders`（缓存 5 分钟）和 `/attachment/{id}/{position}`。先打开端口再公布地址，并且先于第一次同步，这样端口被占用时会立即报告。页面没有内联脚本和样式（Content-Security-Policy 禁止），除服务器已转义的摘要之外，所有内容都用 `textContent` 构建。
+`internal/web` 提供 `/`、`/static/*`、只读的 JSON 接口和附件下载：`/api/search`、`/api/message/{id}`（带 `attachment_files`：位置、名字、大小、状态，以及这台机器的附件文件夹里有的文件的 `url`）、`/api/status`（带附件、邮箱和后台同步的状态；同步状态是实时的，其余缓存 30 秒）、`/api/folders`（缓存 5 分钟）和 `/attachment/{id}/{position}`。先打开端口再公布地址，并且先于第一次同步，这样端口被占用时会立即报告。页面没有内联脚本和样式（Content-Security-Policy 禁止），除服务器已转义的摘要之外，所有内容都用 `textContent` 构建。页头显示标志（`/static/logo.svg`，深色浏览器用 `/static/logo-dark.svg`，由 `<picture>` 元素选择），标签页图标是 `/static/favicon.svg`：它们是普通图形，是同源的图像，颜色写在属性里（图像里的样式表会被策略拦截），所以策略允许（见 [logo.md](logo.md)）。同一个图标还作为 Windows 资源链接进了 `maillens.exe`（`cmd/maillens/icon_windows_amd64.syso`，由 `scripts/genicon` 写出）。
 
 附件永远只以下载方式发送：`Content-Type: application/octet-stream`，`Content-Disposition: attachment`，文件名已处理成适合放进响应头（去掉控制字符，替换路径字符；其他文字的名字按 RFC 2231 编码），`nosniff`，`no-store`。文件通过数据库里的 uid 找到，uid 只接受 `<32 位十六进制>.<类型>` 的形式，所以无法用请求构造出路径。附件没有保存、或它的文件不在这台机器的文件夹里时，请求返回 404（并说明原因）。支持 Range。
 

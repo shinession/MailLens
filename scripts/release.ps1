@@ -8,7 +8,8 @@
 
     maillens.exe
     config\maillens.example.json     (copy it to config\maillens.json on the target machine and edit it)
-    README.md, docs\, VERSION
+    README.md, VERSION, docs\          (without what only stays in the repository: the logo options that were not chosen,
+                                      docs\logo-alternatives.md and docs\logo-alternatives\)
     BUILDINFO.txt                    (version, commit, build date, Go version and the SHA256 of the program)
 
   and makes release\maillens-<version>-windows-amd64.zip and release\SHA256SUMS.txt next to the folder.
@@ -88,7 +89,11 @@ if ($reported -ne "maillens $Version") { throw "the program says '$reported', ex
 Copy-Item -LiteralPath (Join-Path $root 'config\maillens.example.json') -Destination (Join-Path $pkg 'config')
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $pkg
 Copy-Item -LiteralPath (Join-Path $root 'VERSION') -Destination $pkg
-Copy-Item -Path (Join-Path $root 'docs\*') -Destination (Join-Path $pkg 'docs') -Recurse
+# the documentation, except what only stays in the repository (the logo options that were not chosen)
+$docsOnlyInRepository = @('logo-alternatives', 'logo-alternatives.md')
+Get-ChildItem -LiteralPath (Join-Path $root 'docs') |
+    Where-Object { $docsOnlyInRepository -notcontains $_.Name } |
+    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $pkg 'docs') -Recurse }
 
 $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
 $goVersion = 'unknown'
@@ -105,6 +110,8 @@ if ($goCmd) { $goVersion = (& go version).Trim() }
 # nothing private may be in the package
 $bad = Get-ChildItem -LiteralPath $pkg -Recurse -File | Where-Object { $_.Name -ieq 'maillens.json' -or $_.Extension -in '.log', '.pst', '.ost' }
 if ($bad) { throw "the package holds a file that must not leave this machine: $($bad[0].FullName)" }
+$stay = @(Get-ChildItem -LiteralPath (Join-Path $pkg 'docs') -Recurse -Force | Where-Object { $docsOnlyInRepository -contains $_.Name })
+if ($stay.Count -gt 0) { throw "the package holds something that stays in the repository: $($stay[0].FullName)" }
 $example = Get-Content -LiteralPath (Join-Path $pkg 'config\maillens.example.json') -Raw
 if ($example -notmatch '"password"\s*:\s*""') { throw 'config\maillens.example.json holds a password' }
 

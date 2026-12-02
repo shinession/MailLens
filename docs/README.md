@@ -6,6 +6,8 @@
 |---|---|
 | [../README.md](../README.md) | what MailLens is, setup, deploying to another machine, commands, configuration, troubleshooting, and what has been verified |
 | [design.md](design.md) | components, data model, how Outlook is read, the sync with its watermarks and deletion safeguards, the attachment folder, one schema per mailbox, the background sync of `serve`, search, the web page, security, performance, limits |
+| [logo.md](logo.md) | the logo: what it is, the files, the colours, the two versions, how the program icon is made and checked |
+| `logo-alternatives.md` | the other logo options that were drawn and why E was chosen. Kept in the repository only: it is not in the release package, so it has no link here |
 | [../AGENTS.md](../AGENTS.md) | rules for changing this repository, and the pitfalls found so far |
 
 Every new document is added to this table, in English first and Chinese second.
@@ -20,6 +22,8 @@ Every new document is added to this table, in English first and Chinese second.
 |---|---|
 | [../README.md](../README.md) | MailLens 是什么、安装、部署到另一台机器、命令、配置、故障排除，以及哪些已验证 |
 | [design.md](design.md) | 组成、数据模型、如何读取 Outlook、带水位线和删除保护的同步、附件文件夹、一个邮箱一个 schema、`serve` 的后台同步、搜索、网页、安全、性能、限制 |
+| [logo.md](logo.md) | 标志：是什么、文件、颜色、两个版本、程序图标如何生成和检查 |
+| `logo-alternatives.md` | 画过的其他标志备选方案，以及为什么选 E。只保留在仓库里：不在发布包中，所以这里没有链接 |
 | [../AGENTS.md](../AGENTS.md) | 修改本仓库的规则，以及目前发现的坑 |
 
 每份新文档都要加到这张表里，英文在前，中文在后。

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256" style="--c1:#ffffff;--c2:#c9d8ff;--c3:#ffc53d;--c4:rgba(255,255,255,.2);--c5:rgba(255,255,255,.7);--c6:#2557d6"><style>.f1{fill:var(--c1)}.f2{fill:var(--c2)}.f3{fill:var(--c3)}.f4{fill:var(--c4)}.f6{fill:var(--c6)}.s1{stroke:var(--c1)}.s2{stroke:var(--c2)}.s3{stroke:var(--c3)}.s5{stroke:var(--c5)}.s6{stroke:var(--c6)}.nf{fill:none}.rc{stroke-linecap:round;stroke-linejoin:round}</style><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:#4177f7"/><stop offset="1" style="stop-color:#1c46b6"/></linearGradient><g id="g">
+  <path class="s3 nf rc" d="M74 74L112 112" stroke-width="17"/>
+  <circle class="f4" cx="48" cy="48" r="30"/>
+  <circle class="s1 nf" cx="48" cy="48" r="35" stroke-width="12"/>
+  <rect class="f1" x="30" y="35" width="36" height="26" rx="5"/>
+  <path class="s6 nf rc" d="M33 39L48 51L63 39" stroke-width="4.5"/>
+</g></defs><rect width="128" height="128" rx="28" fill="url(#tg)"/><g transform="translate(16.45 16.45) scale(0.7401)"><use href="#g"/></g></svg>

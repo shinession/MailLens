@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer.
 
-Current version: **0.1.2** (see `VERSION`).
+Current version: **0.1.3** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -17,6 +17,11 @@ Current version: **0.1.2** (see `VERSION`).
   - unit tests of the new parts (the scan for changes and its watermarks and counts, the mailbox of a schema, the attachment files and their clean up, the attachment downloads of the page, the configuration, the example configuration) and the PostgreSQL tests (PostgreSQL 18.7 scratch server), including the upgrade of a schema made by 0.1.1;
   - **a real Outlook with a scratch `.pst` of invented mail** (`MAILLENS_TEST_OUTLOOK=1`, see Development): the time filter of the scan for changes is exact and in UTC; a change of flags moves the modification time, a move does not; a move gives a new entry id and a size that is a few hundred bytes larger and keeps the Message-ID and the time of delivery (which is why moves are recognised by those); and the whole chain with the engine and PostgreSQL: first run, runs that find nothing, a new mail with a mail attached to it, a category, a move, deletions, saved and shared and skipped attachments, the clean up, and a complete scan at the end that agrees with Outlook;
   - **the real mailbox** (2,256 messages): the first run of 0.1.2 on the stored index (23 s: 4 new, 2 moved, 14 deleted), runs for changes only (under a second), `serve` with its background sync and a kept connection to Outlook (a cycle with a new mail took 0.4 s), and a sample of the real attachments (the newest 400 messages: 62 with attachments, 63 files, 195 MB, 34 attachments recognised as already stored) that were downloaded through the page and had the MD5 of their name.
+- **Verified for 0.1.3 (2026-12-02):** the logo and the program icon (see [docs/logo.md](docs/logo.md)):
+  - `go vet` and `go test ./...` (the PostgreSQL and Outlook tests are skipped without `MAILLENS_TEST_PG` and `MAILLENS_TEST_OUTLOOK`; nothing they cover was changed), including the new tests: the three SVG files (logo, dark logo, tab icon) are served and are only drawings, and the check that says so refuses all 14 kinds of file it was tried with (a script, a style sheet, a `style` or event attribute, an external or quoted `url()`, and so on), and the icon generator (the whole resource object, the icon group and the PNG sizes, a few pixels, and that the committed `.syso` is the one the drawing makes);
+  - `scripts\release.ps1`: the package, the folder and the zip, holds `docs\logo.md` and its preview and nothing of `docs\logo-alternatives`; the guard that stops the script when those are in the package was tried on stand-in folders (one item, a folder, a nested one);
+  - the built `maillens.exe`: the icon resource holds 9 PNG images, and Windows returned the 16 to 256 px images; the page in Edge and Chrome, light and dark, served by a stand-in with the same security headers, shows the right logo file for each setting and requests the tab icon, and each logo file opened on its own is drawn in its colours.
+  - Not looked at: the tab icon in a real browser tab, the icon in Explorer, in the task bar and in shortcuts, and the page in browsers other than Edge and Chrome.
 - **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index (`attachments.dir` is not set in this machine's configuration yet); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); "Open in Outlook"; `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag).
 
 ## Requirements
@@ -46,7 +51,7 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`).
 
 ## Deploying to another machine
 
-`.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\`, and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file.
+`.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
 
@@ -179,7 +184,7 @@ go test ./internal/store/pg/              # needs a SCRATCH PostgreSQL: it creat
 
 The tests against a **real Outlook** (`internal/source/outlook`, `TestOutlook...`) need `MAILLENS_TEST_OUTLOOK=1`, Outlook closed (the test starts its own, without a window, at its own privilege level), nobody starting Outlook meanwhile, and for `TestOutlookEndToEnd` also `MAILLENS_TEST_PG`. They attach a scratch `maillens-test-*.pst` with invented mail to your profile, work only with it, and remove it at the end; a crashed run's store is removed by the next run. They never write to the real mailbox (read `AGENTS.md`, 10.9, before changing them).
 
-Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/attach` (the attachment folder), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (search page), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build and release). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
+Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/attach` (the attachment folder), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (search page), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build, release and the icon generator). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
 
 ---
 
@@ -189,7 +194,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。
 
-当前版本：**0.1.2**（见 `VERSION`）。
+当前版本：**0.1.3**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -202,6 +207,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 新部分的单元测试（只看变化的扫描及其水位线和条目数、schema 所属的邮箱、附件文件及其清理、网页的附件下载、配置、示例配置）以及 PostgreSQL 测试（PostgreSQL 18.7 临时服务器），包括升级 0.1.1 创建的 schema；
   - **真实 Outlook 加一个装着虚构邮件的临时 `.pst`**（`MAILLENS_TEST_OUTLOOK=1`，见"开发"）：只看变化扫描的时间过滤精确且按 UTC；改标记会更新修改时间，移动不会；移动会产生新的 entry id 和多几百字节的大小，但 Message-ID 和送达时间不变（所以按这两项识别移动）；以及引擎加 PostgreSQL 的完整链路：第一次运行、什么都没发现的运行、带一封被附加邮件的新邮件、分类、移动、删除、保存/共享/跳过的附件、清理，以及最后与 Outlook 一致的完整扫描；
   - **真实邮箱**（2,256 封）：0.1.2 对已存储索引的第一次运行（23 秒：4 封新邮件，2 封移动，14 封删除）、只看变化的运行（不到一秒）、带后台同步并保持着与 Outlook 连接的 `serve`（有一封新邮件的周期用了 0.4 秒），以及一批真实附件的抽样（最新的 400 封邮件：62 封有附件，63 个文件，195 MB，34 个附件被识别为已存在），这些文件通过页面下载，并且 MD5 与文件名一致。
+- **0.1.3 已验证（2026-12-02）：** 标志和程序图标（见 [docs/logo.md](docs/logo.md)）：
+  - `go vet` 和 `go test ./...`（没有设置 `MAILLENS_TEST_PG` 和 `MAILLENS_TEST_OUTLOOK` 时 PostgreSQL 和 Outlook 的测试会跳过；它们覆盖的部分没有改动），包括新增的测试：三个 SVG 文件（标志、深色标志、标签页图标）能被提供，并且只是图形，而做这项检查的代码对试过的 14 种文件（脚本、样式表、`style` 或事件属性、外部的或带引号的 `url()` 等等）全部拒绝；以及图标生成器（整个资源目标文件、图标组和 PNG 的尺寸、几个像素，以及已提交的 `.syso` 就是当前绘图画出来的）；
+  - `scripts\release.ps1`：发布包（文件夹和 zip）里有 `docs\logo.md` 和它的预览图，没有任何 `docs\logo-alternatives` 的内容；在包里发现这些就中止脚本的保险检查，在替身文件夹上试过（一个文件、一个文件夹、嵌套的文件夹）；
+  - 构建出的 `maillens.exe`：图标资源里有 9 张 PNG 图像，Windows 返回了 16 到 256 px 的图像；页面在 Edge 和 Chrome 里的浅色和深色效果，由发送相同安全头的替身服务器提供，页头在两种设置下都显示了正确的标志文件，浏览器也请求了标签页图标，两个标志文件单独打开时也都画出各自的颜色。
+  - 没有看过：标签页图标在真实浏览器标签页里的样子，图标在资源管理器、任务栏和快捷方式里的样子，以及页面在 Edge 和 Chrome 以外的浏览器里的样子。
 - **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引的附件（这台机器的配置里还没有设置 `attachments.dir`）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；"在 Outlook 中打开"；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。
 
 ## 要求
@@ -231,7 +241,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 ## 部署到另一台机器
 
-`.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\` 和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，它会停下。
+`.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
 
@@ -364,4 +374,4 @@ go test ./internal/store/pg/              # 需要一个临时的 PostgreSQL：�
 
 针对**真实 Outlook** 的测试（`internal/source/outlook`，`TestOutlook...`）需要 `MAILLENS_TEST_OUTLOOK=1`、Outlook 处于关闭状态（测试会自己启动一个无窗口的，权限级别与测试相同）、期间没有人启动 Outlook；`TestOutlookEndToEnd` 还需要 `MAILLENS_TEST_PG`。它们会把一个装着虚构邮件的临时 `maillens-test-*.pst` 挂到你的配置文件上，只对它操作，结束时移除；崩溃的运行留下的存储会由下一次运行移除。它们绝不会写入真实邮箱（修改之前请先读 `AGENTS.md` 10.9）。
 
-目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/attach`（附件文件夹）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（搜索页）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建和发布）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。
+目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/attach`（附件文件夹）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（搜索页）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建、发布和图标生成）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。
