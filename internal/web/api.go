@@ -1,0 +1,499 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"html"
+	"io/fs"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"maillens/internal/access"
+	"maillens/internal/i18n"
+	"maillens/internal/model"
+	"maillens/internal/store"
+)
+
+// ---- JSON ----
+
+type hitDTO struct {
+	ID             int64  `json:"id"`
+	Subject        string `json:"subject"`
+	SenderName     string `json:"sender_name"`
+	SenderEmail    string `json:"sender_email"`
+	ReceivedAt     string `json:"received_at"`
+	Folder         string `json:"folder"`
+	HasAttachments bool   `json:"has_attachments"`
+	SizeBytes      int64  `json:"size_bytes"`
+	SnippetHTML    string `json:"snippet_html"`
+}
+
+type searchResponse struct {
+	Hits      []hitDTO `json:"hits"`
+	Page      int      `json:"page"`
+	HasMore   bool     `json:"has_more"`
+	Truncated bool     `json:"truncated"`
+	TookMS    int64    `json:"took_ms"`
+}
+
+type messageDTO struct {
+	ID             int64  `json:"id"`
+	Subject        string `json:"subject"`
+	SenderName     string `json:"sender_name"`
+	SenderEmail    string `json:"sender_email"`
+	To             string `json:"to"`
+	Cc             string `json:"cc"`
+	Bcc            string `json:"bcc,omitempty"` // the owner sees the names; somebody who was in the list sees their own address
+	ReceivedAt     string `json:"received_at"`
+	Folder         string `json:"folder"`
+	HasAttachments bool   `json:"has_attachments"`
+	Attachments    string `json:"attachments"` // the names, as the search sees them
+	SizeBytes      int64  `json:"size_bytes"`
+	Body           string `json:"body"`
+	BodyCut        bool   `json:"body_cut"` // the stored body was cut at sync time, or is cut for this view
+	FetchFailed    bool   `json:"fetch_failed"`
+	FetchError     string `json:"fetch_error,omitempty"` // what went wrong in Outlook: for the owner only
+	OutlookURL     string `json:"outlook_url,omitempty"` // opens the item in the Outlook of this computer: for the owner only
+
+	// AttachmentFiles are the attachments with what became of them; URL is there when the file can be downloaded here.
+	AttachmentFiles []attachmentDTO `json:"attachment_files"`
+}
+
+type attachmentDTO struct {
+	Position  int    `json:"position"`
+	Name      string `json:"name"`
+	SizeBytes int64  `json:"size_bytes"`
+	State     string `json:"state"` // saved, skipped_type, skipped_size, link or error
+	URL       string `json:"url,omitempty"`
+}
+
+// statusDTO is the state of the index, for the owner of the mailbox.
+type statusDTO struct {
+	Admin         bool    `json:"admin"` // always true here
+	Visible       int64   `json:"visible"`
+	Messages      int64   `json:"messages"`
+	Oldest        string  `json:"oldest"`
+	Newest        string  `json:"newest"`
+	DBSizeBytes   int64   `json:"db_size_bytes"`
+	ServerVersion string  `json:"server_version"`
+	LastRun       *runDTO `json:"last_run"`
+	Mailbox       string  `json:"mailbox"`
+	// RecipientsPending is how many messages still wait for their recipients to be read: until then people see less mail.
+	RecipientsPending int64 `json:"recipients_pending"`
+
+	Attachments *attachmentStatsDTO `json:"attachments"`
+	Sync        *syncDTO            `json:"sync"` // the background sync of this process; absent when the page does not know
+}
+
+// personStatusDTO is all that anybody else learns about the index: how much of it they can see.
+type personStatusDTO struct {
+	Admin   bool  `json:"admin"` // always false here
+	Visible int64 `json:"visible"`
+}
+
+type attachmentStatsDTO struct {
+	Files    int64 `json:"files"`
+	Bytes    int64 `json:"bytes"`
+	Pending  int64 `json:"pending"`  // messages whose attachments are not saved yet
+	Download bool  `json:"download"` // this process can hand the files out
+}
+
+type syncDTO struct {
+	Enabled      bool   `json:"enabled"`
+	State        string `json:"state"`
+	Detail       string `json:"detail"`
+	Since        string `json:"since"`
+	LastFinished string `json:"last_finished"`
+	Next         string `json:"next"`
+}
+
+type runDTO struct {
+	FinishedAt string `json:"finished_at"`
+	Added      int    `json:"added"`
+	Updated    int    `json:"updated"`
+	Moved      int    `json:"moved"`
+	Deleted    int    `json:"deleted"`
+	Failed     int    `json:"failed"`
+	Note       string `json:"note"`
+}
+
+type folderDTO struct {
+	Path  string `json:"path"`
+	Count int64  `json:"count"`
+}
+
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// apiError answers with a JSON error whose text is in the language of the request (the catalog key is err.<key>).
+func apiError(w http.ResponseWriter, r *http.Request, status int, code, key string) {
+	writeJSON(w, status, map[string]string{"error": i18n.T(r.Context(), key, nil), "code": code})
+}
+
+// SnippetHTML turns the snippet of a hit into HTML: everything is escaped, only the match markers become <mark>.
+func SnippetHTML(raw string) string {
+	raw = strings.Join(strings.Fields(raw), " ")
+	esc := html.EscapeString(raw)
+	esc = strings.ReplaceAll(esc, model.MarkStart, "<mark>")
+	return strings.ReplaceAll(esc, model.MarkEnd, "</mark>")
+}
+
+func outlookURL(entryID string) string {
+	if entryID == "" {
+		return ""
+	}
+	return "outlook:" + entryID
+}
+
+// scopeKey names a scope for the caches: the answer for the owner is not the answer for somebody else. Every address
+// goes in with its length and the list is sorted, so two different scopes never share a key whatever characters an
+// address holds, and the same scope always gets the same one.
+func scopeKey(sc model.Scope) string {
+	if sc.All {
+		return "*"
+	}
+	addrs := sc.Matchable()
+	slices.Sort(addrs)
+	var b strings.Builder
+	b.WriteString("u:")
+	for _, a := range addrs {
+		b.WriteString(strconv.Itoa(len(a)))
+		b.WriteByte(':')
+		b.WriteString(a)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+// fail logs the real error and tells the browser only that something went wrong: database messages can name tables,
+// users and hosts. The log says who asked and what for, never what they typed.
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, who access.Principal, what string, err error) {
+	if r.Context().Err() != nil {
+		return // the browser went away
+	}
+	s.log.Error("web request failed", "what", what, "ee", who.EE, "error", err)
+	apiError(w, r, http.StatusInternalServerError, "failed", "err.failed")
+}
+
+// ---- handlers ----
+
+func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Principal) {
+	q := r.URL.Query()
+	p := model.SearchParams{
+		Query:       strings.TrimSpace(q.Get("q")),
+		From:        strings.TrimSpace(q.Get("from")),
+		Folder:      strings.TrimSpace(q.Get("folder")),
+		Attachments: q.Get("attach") == "1",
+		Sort:        "relevance",
+		Scope:       who.Scope(),
+	}
+	if q.Get("sort") == "date" {
+		p.Sort = "date"
+	}
+	if utf8.RuneCountInString(p.Query) > maxQueryChars {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.query_too_long")
+		return
+	}
+	if utf8.RuneCountInString(p.From) > maxFieldChars || utf8.RuneCountInString(p.Folder) > maxFieldChars {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.filter_too_long")
+		return
+	}
+	var err error
+	if p.Since, err = parseDay(q.Get("since"), 0); err != nil {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_since")
+		return
+	}
+	if p.Until, err = parseDay(q.Get("until"), 1); err != nil { // the day itself is included
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_until")
+		return
+	}
+	page := 1
+	if v := q.Get("page"); v != "" {
+		if page, err = strconv.Atoi(v); err != nil || page < 1 || page > maxPage {
+			apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_page")
+			return
+		}
+	}
+	if p.Scope.Nothing() { // somebody whose account has no e-mail address: there is nothing to look in
+		writeJSON(w, http.StatusOK, searchResponse{Hits: []hitDTO{}, Page: page})
+		return
+	}
+	p.Limit = s.opt.PageSize
+	p.Offset = (page - 1) * s.opt.PageSize
+
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	res, err := s.reader.Search(ctx, p)
+	if err != nil {
+		s.fail(w, r, who, "search", err)
+		return
+	}
+	out := searchResponse{Hits: make([]hitDTO, 0, len(res.Hits)), Page: page, HasMore: res.HasMore, Truncated: res.Truncated, TookMS: res.Took.Milliseconds()}
+	for _, h := range res.Hits {
+		out.Hits = append(out.Hits, hitDTO{
+			ID: h.ID, Subject: h.Subject, SenderName: h.SenderName, SenderEmail: h.SenderEmail,
+			ReceivedAt: rfc3339(h.ReceivedAt), Folder: h.FolderPath, HasAttachments: h.HasAttachments,
+			SizeBytes: h.SizeBytes, SnippetHTML: SnippetHTML(h.Snippet),
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// parseDay reads a date typed as YYYY-MM-DD in the local time zone, plus addDays; empty is no limit.
+func parseDay(s string, addDays int) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.ParseInLocation("2006-01-02", s, time.Local)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.AddDate(0, 0, addDays), nil
+}
+
+// visibleBcc is the part of the Bcc list that a person may see. The owner of the mailbox sees the names. Anybody else
+// sees at most their own address, and only when they were in the list: whoever else was in it stays unknown to them.
+func visibleBcc(who access.Principal, m model.Message) string {
+	if who.Admin {
+		return m.BccNames
+	}
+	if !who.HasAddress() {
+		return ""
+	}
+	mine := model.NormalizeAddress(who.Email)
+	for _, a := range m.BccAddrs {
+		if model.NormalizeAddress(a) == mine {
+			return strings.TrimSpace(who.Email)
+		}
+	}
+	return ""
+}
+
+func (s *Server) apiMessage(w http.ResponseWriter, r *http.Request, who access.Principal) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_id")
+		return
+	}
+	scope := who.Scope()
+	if scope.Nothing() {
+		apiError(w, r, http.StatusNotFound, "not_found", "err.msg_not_found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	m, err := s.reader.Message(ctx, id, scope)
+	if errors.Is(err, store.ErrNotFound) { // a message that does not exist and one that is not theirs look the same
+		apiError(w, r, http.StatusNotFound, "not_found", "err.msg_not_found")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, who, "message", err)
+		return
+	}
+	body, cut := m.Body, m.BodyTruncated
+	if len(body) > viewMaxBytes {
+		body = strings.ToValidUTF8(body[:viewMaxBytes], "")
+		cut = true
+	}
+	out := messageDTO{
+		ID: m.ID, Subject: m.Subject, SenderName: m.SenderName, SenderEmail: m.SenderEmail,
+		To: m.ToNames, Cc: m.CcNames, Bcc: visibleBcc(who, m), ReceivedAt: rfc3339(m.ReceivedAt), Folder: m.FolderPath,
+		HasAttachments: m.HasAttachments, Attachments: m.AttachmentNames, SizeBytes: m.SizeBytes,
+		Body: body, BodyCut: cut, FetchFailed: m.FetchError != "",
+		AttachmentFiles: s.attachmentFiles(ctx, who, m),
+	}
+	if who.Admin {
+		out.FetchError, out.OutlookURL = m.FetchError, outlookURL(m.EntryID)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// attachmentFiles lists the attachments of a message with what became of them. A failure to read them is not worth
+// failing the message: the names are in the message anyway.
+func (s *Server) attachmentFiles(ctx context.Context, who access.Principal, m model.Message) []attachmentDTO {
+	out := []attachmentDTO{}
+	if !m.HasAttachments {
+		return out
+	}
+	refs, err := s.reader.MessageAttachments(ctx, m.ID, who.Scope())
+	if err != nil {
+		s.log.Error("web request failed", "what", "attachments of a message", "ee", who.EE, "message_id", m.ID, "error", err)
+		return out
+	}
+	for _, a := range refs {
+		d := attachmentDTO{Position: a.Position, Name: a.FileName, SizeBytes: a.Size, State: a.State}
+		if a.UID != "" && s.opt.Files != nil {
+			if _, there := s.opt.Files.Size(a.UID); there {
+				d.URL = s.base + "/attachment/" + strconv.FormatInt(m.ID, 10) + "/" + strconv.Itoa(a.Position)
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// downloadName makes the name of an attachment fit for the header of a download: no control characters, no path.
+func downloadName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r < 0x20 || r == 0x7f:
+		case strings.ContainsRune(`\/:*?"<>|`, r):
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		return "attachment"
+	}
+	return out
+}
+
+// attachment hands out the saved file of an attachment of a message the person may see. It is only ever sent as a
+// download, never shown by the browser.
+func (s *Server) attachment(w http.ResponseWriter, r *http.Request, who access.Principal) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	pos, err2 := strconv.Atoi(r.PathValue("pos"))
+	if err != nil || err2 != nil || id < 1 || pos < 1 {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_attachment")
+		return
+	}
+	if s.opt.Files == nil {
+		apiError(w, r, http.StatusNotFound, "not_found", "err.attachments_off")
+		return
+	}
+	scope := who.Scope()
+	if scope.Nothing() {
+		apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_not_found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	refs, err := s.reader.MessageAttachments(ctx, id, scope) // empty for a message that is not theirs
+	if err != nil {
+		s.fail(w, r, who, "attachment", err)
+		return
+	}
+	for _, a := range refs {
+		if a.Position != pos {
+			continue
+		}
+		if a.UID == "" {
+			apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_not_saved")
+			return
+		}
+		f, err := s.opt.Files.File(a.UID)
+		if errors.Is(err, fs.ErrNotExist) {
+			apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_file_missing")
+			return
+		}
+		if err != nil {
+			s.fail(w, r, who, "attachment", err)
+			return
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			s.fail(w, r, who, "attachment", err)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "application/octet-stream")
+		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": downloadName(a.FileName)}); cd != "" {
+			h.Set("Content-Disposition", cd)
+		} else {
+			h.Set("Content-Disposition", "attachment")
+		}
+		http.ServeContent(w, r, "", fi.ModTime(), f)
+		return
+	}
+	apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_not_found")
+}
+
+// apiStatus tells the owner of the mailbox about the index, and anybody else only how many messages they can see.
+func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request, who access.Principal) {
+	now := s.opt.Now()
+	if !who.Admin {
+		scope := who.Scope()
+		n := int64(0)
+		if !scope.Nothing() {
+			var err error
+			n, err = s.counts.get(scopeKey(scope), now, func() (int64, error) {
+				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+				defer cancel()
+				return s.reader.Count(ctx, scope)
+			})
+			if err != nil {
+				s.fail(w, r, who, "status", err)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, personStatusDTO{Visible: n})
+		return
+	}
+	st, err := s.status.get("*", now, func() (model.Status, error) {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		return s.reader.Status(ctx, who.Scope())
+	})
+	if err != nil {
+		s.fail(w, r, who, "status", err)
+		return
+	}
+	out := statusDTO{
+		Admin: true, Visible: st.Messages, Messages: st.Messages, Oldest: rfc3339(st.Oldest), Newest: rfc3339(st.Newest),
+		DBSizeBytes: st.DBSizeBytes, ServerVersion: st.ServerVersion, Mailbox: st.Mailbox, RecipientsPending: st.RecipientsPending,
+	}
+	if lr := st.LastRun; lr != nil {
+		out.LastRun = &runDTO{FinishedAt: rfc3339(lr.FinishedAt), Added: lr.Added, Updated: lr.Updated, Moved: lr.Moved, Deleted: lr.Deleted, Failed: lr.Failed, Note: lr.Note}
+	}
+	out.Attachments = &attachmentStatsDTO{Files: st.Attachments, Bytes: st.AttachmentBytes, Pending: st.AttachmentsPending, Download: s.opt.Files != nil}
+	if s.opt.Activity != nil { // live, not from the cache: it says what happens now
+		a := s.opt.Activity()
+		out.Sync = &syncDTO{Enabled: a.Enabled, State: a.State, Detail: a.Detail, Since: rfc3339(a.Since), LastFinished: rfc3339(a.LastFinished), Next: rfc3339(a.Next)}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// apiFolders lists the folders that hold mail the person may see, with the number of those messages.
+func (s *Server) apiFolders(w http.ResponseWriter, r *http.Request, who access.Principal) {
+	scope := who.Scope()
+	if scope.Nothing() {
+		writeJSON(w, http.StatusOK, []folderDTO{})
+		return
+	}
+	fs, err := s.folders.get(scopeKey(scope), s.opt.Now(), func() ([]model.FolderCount, error) {
+		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		return s.reader.Folders(ctx, scope)
+	})
+	if err != nil {
+		s.fail(w, r, who, "folders", err)
+		return
+	}
+	out := make([]folderDTO, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, folderDTO{Path: f.Path, Count: f.Count})
+	}
+	writeJSON(w, http.StatusOK, out)
+}

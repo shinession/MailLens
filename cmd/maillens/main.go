@@ -24,11 +24,12 @@ const usage = `maillens %s - search your Outlook mail in PostgreSQL
 Usage: maillens <command> [flags]
 
 Commands:
-  check      test the configuration, PostgreSQL and the connection to Outlook
+  check      test the configuration, PostgreSQL, the sign-in of the web page and the connection to Outlook
   migrate    create or update the tables in PostgreSQL
   sync       copy mail from Outlook into PostgreSQL once (the first run reads everything)
-  serve      open the search page (http://127.0.0.1:8765/ unless configured otherwise) and keep the index up
-             to date from Outlook in the background until Ctrl+C (serve -no-sync only searches)
+  serve      open the search page (http://127.0.0.1:8765/ unless configured otherwise; with auth.enabled behind
+             a sign-in and a reverse proxy) and keep the index up to date from Outlook in the background until
+             Ctrl+C (serve -no-sync only searches)
   run        the old name of serve
   gc         remove the attachment files that no message refers to any more
   search     search from the command line

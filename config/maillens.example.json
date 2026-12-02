@@ -38,7 +38,38 @@
   },
   "web": {
     "listen": "127.0.0.1:8765",
-    "page_size": 50
+    "page_size": 50,
+    "base_path": "",
+    "trusted_proxies": ["127.0.0.1", "::1"],
+    "allowed_hosts": [],
+    "photo_url_template": "/api/static/hr/{ee_code}.webp"
+  },
+  "auth": {
+    "enabled": false,
+    "owner_email": "",
+    "session_hours": 24,
+    "password_login": true,
+    "dash_api_url": "",
+    "dash_api_salt": "",
+    "sso_server": "",
+    "sso_salt": "",
+    "sso_require_same_ip": true,
+    "users": {
+      "host": "",
+      "port": 5432,
+      "database": "Auth",
+      "user": "",
+      "password": "",
+      "sslmode": "disable",
+      "schema": "",
+      "table": "T_USER_ALL"
+    },
+    "redis": {
+      "host": "",
+      "port": 6379,
+      "db": 0,
+      "password": ""
+    }
   },
   "search": {
     "max_candidates": 5000

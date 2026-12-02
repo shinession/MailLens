@@ -11,7 +11,7 @@ The logo is an **envelope loupe**: an envelope that is also a magnifying lens. T
 | File | What it is |
 |---|---|
 | `internal/web/static/logo.svg` | the logo in the colours for a light browser, in the header of the page |
-| `internal/web/static/logo-dark.svg` | the same drawing in the colours for a dark browser. The header chooses between the two with a `<picture>` element (`prefers-color-scheme`), as the style sheet of the page does for its own colours. |
+| `internal/web/static/logo-dark.svg` | the same drawing in the colours for a dark browser. The header holds both as two `<img>` elements and the style sheet shows the one that fits the theme of the page (the page follows the system until the person picks a theme with the button of the header; the `<picture>` element that 0.1.3 used could only follow the system). |
 | `internal/web/static/favicon.svg` | the icon: the logo on a blue tile, with thicker lines so that it holds at 16 px. The icon of the browser tab. |
 | `cmd/maillens/icon_windows_amd64.syso` | the same icon as a Windows resource. `go build` links it into `maillens.exe`; Explorer, the task bar and shortcuts show it. Generated: do not edit. |
 | `scripts/genicon` | the program that draws the icon and writes the `.syso`, with its tests |
@@ -74,7 +74,7 @@ The numbers in `scripts/genicon/main.go` and in `favicon.svg` are the same. When
 | 文件 | 是什么 |
 |---|---|
 | `internal/web/static/logo.svg` | 标志，浅色浏览器用的颜色，用在页面页头 |
-| `internal/web/static/logo-dark.svg` | 同一个图形，深色浏览器用的颜色。页头用 `<picture>` 元素（`prefers-color-scheme`）在两者之间选择，和页面的样式表为自己的颜色所做的一样。 |
+| `internal/web/static/logo-dark.svg` | 同一个图形，深色浏览器用的颜色。页头把两者放成两个 `<img>` 元素，样式表显示适合页面当前主题的那一个（人用页头的按钮选定主题之前，页面跟随系统；0.1.3 用的 `<picture>` 元素只能跟随系统）。 |
 | `internal/web/static/favicon.svg` | 图标：蓝色底板上的标志，线条更粗，16 px 也撑得住。浏览器标签页的图标。 |
 | `cmd/maillens/icon_windows_amd64.syso` | 同一个图标，做成 Windows 资源。`go build` 把它链接进 `maillens.exe`；资源管理器、任务栏和快捷方式显示的就是它。生成的文件：不要手改。 |
 | `scripts/genicon` | 画出图标并写出 `.syso` 的程序，带测试 |

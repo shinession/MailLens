@@ -1,5 +1,6 @@
 // Package engine synchronises the index with the mailbox: it scans Outlook, compares the scan with the stored
-// messages, reads the text of what is new, removes what is gone, and saves the attachments. Outlook and the database
+// messages, reads the text of what is new, removes what is gone, reads the recipients of the messages that have none
+// read yet, and saves the attachments. Outlook and the database
 // are reached through the interfaces of internal/source and internal/store, so the logic is tested with fakes.
 //
 // A run is resumable by construction: everything it writes is durable batch by batch, and the next run compares
@@ -49,6 +50,11 @@ type Options struct {
 	// AttachmentSlice stops saving attachments after this long in a run and leaves the rest pending, so that a long first
 	// run over an index that is already full does not keep new mail waiting. 0 for no limit.
 	AttachmentSlice time.Duration
+	// RecipientSlice does the same for reading the recipients of the messages that were indexed without them.
+	RecipientSlice time.Duration
+	// RecipientRetry is kept by a program that runs the engine again and again (the background sync). It makes the
+	// messages whose recipients cannot be read wait for a few runs instead of stopping every run. nil: no memory.
+	RecipientRetry *RetryMemory
 }
 
 // Attachments is where and how the attachments are saved. The engine saves none without it.
@@ -108,6 +114,7 @@ type Result struct {
 	ScanErrors       int // folders that could not be listed or scanned: the run is incomplete
 	FullFolders      int // folders that were scanned completely
 	ChangeFolders    int // folders that were only scanned for what changed since their watermark
+	Recipients       RecipientsResult
 	Attachments      AttachResult
 	Duration         time.Duration
 }
@@ -124,6 +131,7 @@ func (r *Result) add(o Result) {
 	r.Unchanged += o.Unchanged
 	r.FullFolders += o.FullFolders
 	r.ChangeFolders += o.ChangeFolders
+	r.Recipients.add(o.Recipients)
 	r.Attachments.add(o.Attachments)
 }
 
@@ -170,6 +178,7 @@ func storeRank(st source.Store) int {
 // the next store when one fails, and returns the first error.
 func (e *Engine) Run(ctx context.Context) (Result, error) {
 	started := e.now()
+	e.Opt.RecipientRetry.nextRun()
 	var total Result
 	stores, err := e.Src.Stores(ctx)
 	if err != nil {
@@ -181,14 +190,14 @@ func (e *Engine) Run(ctx context.Context) (Result, error) {
 	}
 	var firstErr error
 	synced := 0
-	left := e.Opt.Limit       // with a limit: how many messages the rest of the run may still read
-	attachLeft := e.Opt.Limit // and how many it may save the attachments of
+	// with a limit: how many messages the rest of the run may still read, read the recipients of, and save the attachments of
+	b := budget{read: e.Opt.Limit, recipients: e.Opt.Limit, attachments: e.Opt.Limit}
 	for _, st := range stores {
 		if e.Opt.StoreFilter != "" && !containsFold(st.Key+" "+st.DisplayName, e.Opt.StoreFilter) {
 			continue
 		}
 		synced++
-		r, err := e.syncStore(ctx, st, &left, &attachLeft)
+		r, err := e.syncStore(ctx, st, &b)
 		total.add(r)
 		if err != nil {
 			e.log().Error("a store was not fully synchronised", "store", st.Key, "error", err)
@@ -263,7 +272,12 @@ type folderScan struct {
 	read     int       // rows read
 }
 
-func (e *Engine) syncStore(ctx context.Context, st source.Store, left, attachLeft *int) (Result, error) {
+// budget is what the rest of a run with a limit may still do, counted over all stores.
+type budget struct {
+	read, recipients, attachments int
+}
+
+func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Result, error) {
 	var res Result
 	log := e.log().With("store", st.Key)
 	scanStart := e.now().UTC()
@@ -353,7 +367,7 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, left, attachLef
 	res.Updated = len(p.update)
 
 	// 4. read the text of what is new, newest first
-	unread, err := e.fetchAll(ctx, st, p.fetch, known, left, &res, log)
+	unread, err := e.fetchAll(ctx, st, p.fetch, known, &b.read, &res, log)
 	if err != nil {
 		return res, err
 	}
@@ -370,8 +384,14 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, left, attachLef
 		e.saveStates(ctx, st, scans, states, folders, scanStart, log)
 	}
 
-	// 7. the attachments of the messages that have none saved yet
-	if err := e.saveAttachments(ctx, st, attachLeft, &res, log); err != nil {
+	// 7. the recipients of the messages that were indexed without them: they decide who may see a message, and reading
+	// them is cheaper than saving files
+	if err := e.readRecipients(ctx, st, &b.recipients, &res, log); err != nil {
+		return res, err
+	}
+
+	// 8. the attachments of the messages that have none saved yet
+	if err := e.saveAttachments(ctx, st, &b.attachments, &res, log); err != nil {
 		return res, err
 	}
 	return res, nil

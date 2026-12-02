@@ -1,0 +1,64 @@
+{{define "content"}}
+<main class="ml-page">
+  <section class="ml-searchbar" data-tour-sticky>
+    <form id="search-form" class="ml-search" autocomplete="off" data-role="{{if .Data.Owner}}owner{{else}}person{{end}}">
+      <div class="ml-search-row"{{.Tour "tour.search"}}>
+        <input id="q" name="q" type="search" aria-label="{{.T "search.label"}}" autofocus placeholder="{{.T "search.placeholder"}}">
+        <button type="submit" class="ml-btn ml-btn-primary">{{.T "search.button"}}</button>
+      </div>
+      <details id="filters" class="ml-filters"{{.Tour "tour.filters"}}>
+        <summary>{{.T "search.filters"}}</summary>
+        <div class="ml-filter-grid">
+          <label>{{.T "search.from"}} <input id="from" type="text" placeholder="{{.T "search.from_hint"}}"></label>
+          <label>{{.T "search.since"}} <input id="since" type="date"></label>
+          <label>{{.T "search.until"}} <input id="until" type="date"></label>
+          <label>{{.T "search.folder"}} <select id="folder"><option value="">{{.T "search.all_folders"}}</option></select></label>
+          <label>{{.T "search.sort"}}
+            <select id="sort">
+              <option value="relevance">{{.T "search.sort_relevance"}}</option>
+              <option value="date">{{.T "search.sort_date"}}</option>
+            </select>
+          </label>
+          <label class="check"><input id="attach" type="checkbox"> {{.T "search.attach"}}</label>
+        </div>
+      </details>
+    </form>
+    {{if .Data.NoAddress}}<div class="ml-alert warn ml-notice" role="alert">{{.T "search.no_address"}}</div>{{end}}
+  </section>
+
+  <section class="ml-answer"{{.Tour "tour.results"}}>
+    <p id="summary" class="ml-summary muted" role="status"></p>
+    <ol id="results" class="ml-results"></ol>
+    <nav id="pager" class="ml-pager" hidden>
+      <button id="prev" type="button" class="ml-btn ml-btn-small">{{.T "search.prev"}}</button>
+      <span id="pageno" class="muted"></span>
+      <button id="next" type="button" class="ml-btn ml-btn-small">{{.T "search.next"}}</button>
+    </nav>
+  </section>
+</main>
+
+<aside id="viewer" class="ml-viewer" hidden aria-label="{{.T "msg.label"}}">
+  <div class="ml-viewer-bar">
+    <a id="open-outlook" class="ml-btn ml-btn-small" href="#" hidden>{{.T "msg.open_outlook"}}</a>
+    <button id="close-viewer" type="button" class="ml-btn ml-btn-small">{{.T "msg.close"}}</button>
+  </div>
+  <h2 id="v-subject"></h2>
+  <dl id="v-meta" class="ml-meta"></dl>
+  <p id="v-note" class="muted" hidden></p>
+  <pre id="v-body" class="ml-body"></pre>
+</aside>
+
+{{if .Data.Owner}}
+<dialog id="status-dialog" aria-labelledby="status-title">
+  <h3 id="status-title">{{.T "status.title"}}</h3>
+  <div class="dlg-body"><dl id="status-list" class="ml-status-list"></dl></div>
+  <div class="dlg-actions"><button type="button" id="close-status" class="ml-btn ml-btn-small">{{.T "ui.close"}}</button></div>
+</dialog>
+{{end}}
+{{end}}
+
+{{define "footer_status"}}<div class="ml-footer-status"{{if .Data.Owner}}{{.Tour "tour.status_owner"}}{{else}}{{.Tour "tour.status_person"}}{{end}}>
+      {{if .Data.Owner}}<button type="button" class="ml-footer-btn" id="open-status" title="{{.T "ui.footer_status"}}">{{template "icon" (.Icon "info")}}<span id="status-line"></span></button>
+      {{else}}{{template "icon" (.Icon "user")}}<span id="status-line"></span>{{end}}
+    </div>
+    {{end}}

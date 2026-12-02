@@ -10,6 +10,7 @@ import (
 
 	"maillens/internal/attach"
 	"maillens/internal/config"
+	"maillens/internal/engine"
 	"maillens/internal/model"
 	"maillens/internal/source/outlook"
 	"maillens/internal/store"
@@ -24,13 +25,15 @@ type background struct {
 	db   *pg.DB
 	log  *slog.Logger
 	hold outlookHolder
+	// retry makes the messages whose recipients cannot be read wait for a few runs instead of stopping every one of them
+	retry *engine.RetryMemory
 
 	mu  sync.Mutex
 	act model.SyncActivity
 }
 
 func newBackground(cfg *config.Config, db *pg.DB, log *slog.Logger) *background {
-	return &background{cfg: cfg, db: db, log: log, act: model.SyncActivity{Enabled: true, State: "starting", Since: time.Now()}}
+	return &background{cfg: cfg, db: db, log: log, retry: engine.NewRetryMemory(), act: model.SyncActivity{Enabled: true, State: "starting", Since: time.Now()}}
 }
 
 // Activity says what the thread is doing, for the page.
@@ -89,6 +92,8 @@ func (b *background) loop(ctx context.Context) {
 		b.set("syncing", "", time.Time{})
 		opt := engineOptions(b.cfg)
 		opt.AttachmentSlice = time.Duration(b.cfg.Attachments.SliceMinutes) * time.Minute
+		opt.RecipientSlice = opt.AttachmentSlice // the same time for each of the two background passes
+		opt.RecipientRetry = b.retry
 		res, err := syncOnce(ctx, b.db, b.cfg, b.log, opt, &b.hold)
 		wait := interval
 		next := func() time.Time { return time.Now().Add(wait) }
@@ -112,10 +117,12 @@ func (b *background) loop(ctx context.Context) {
 			lastProblem = ""
 			b.log.Info("sync finished", "added", res.Added, "updated", res.Updated, "moved", res.Moved, "deleted", res.Deleted,
 				"unchanged", res.Unchanged, "failed", res.Failed, "full_folders", res.FullFolders, "change_folders", res.ChangeFolders,
+				"recipients_read", res.Recipients.Messages, "recipients_messages_left", res.Recipients.Remaining+res.Recipients.Abandoned,
+				"recipients_waiting", res.Recipients.Waiting,
 				"attachment_files", res.Attachments.Saved, "attachment_messages_left", res.Attachments.Remaining, "took", res.Duration.Round(time.Millisecond).String())
 			b.finished()
-			if res.Attachments.Remaining > 0 {
-				wait = 15 * time.Second // attachments are still to do: look for new mail, and carry on
+			if res.Attachments.Remaining > 0 || res.Recipients.Remaining > 0 {
+				wait = 15 * time.Second // the recipients or the attachments are still to do: look for new mail, and carry on
 			}
 			b.set("idle", "", next())
 			lastGC = b.maybeGC(ctx, lastGC)

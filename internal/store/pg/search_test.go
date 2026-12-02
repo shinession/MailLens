@@ -1,6 +1,7 @@
 package pg
 
 import (
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,15 +42,78 @@ func TestEveryShapeOfSearchHasMatchingPlaceholders(t *testing.T) {
 		{Attachments: true},
 		{From: "jane", Since: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Folder: `box\Inbox`, Attachments: true},
 	}
-	for _, query := range []string{"", "invoice", `"exact phrase" -lunch`} {
-		for _, sortBy := range []string{"", "relevance", "date"} {
-			for i, f := range filters {
-				p := f
-				p.Query, p.Sort, p.Limit, p.Offset = query, sortBy, 50, 100
-				sql, args := buildSearchSQL("maillens", p, 5000)
-				checkPlaceholders(t, "query="+query+" sort="+sortBy+" filter#"+strconv.Itoa(i), sql, args)
+	scopes := map[string]model.Scope{"all": model.AllMail(), "persons": model.MailOf("una@example.com", "ben@example.com"), "nothing": {}}
+	for scopeName, scope := range scopes {
+		for _, query := range []string{"", "invoice", `"exact phrase" -lunch`} {
+			for _, sortBy := range []string{"", "relevance", "date"} {
+				for i, f := range filters {
+					p := f
+					p.Query, p.Sort, p.Limit, p.Offset, p.Scope = query, sortBy, 50, 100, scope
+					sql, args := buildSearchSQL("maillens", p, 5000)
+					checkPlaceholders(t, "scope="+scopeName+" query="+query+" sort="+sortBy+" filter#"+strconv.Itoa(i), sql, args)
+				}
 			}
 		}
+	}
+}
+
+// Who may see the mail is part of every shape of the search, and of the candidates that relevance ranks: a person's
+// ranking must never be made of mail that is not theirs.
+func TestEveryShapeOfSearchIsLimitedToTheScope(t *testing.T) {
+	for _, query := range []string{"", "invoice"} {
+		for _, sortBy := range []string{"relevance", "date"} {
+			p := model.SearchParams{Query: query, Sort: sortBy, Limit: 50, Scope: model.MailOf("Una@Example.com")}
+			sql, args := buildSearchSQL("maillens", p, 5000)
+			if !strings.Contains(sql, "m.people && $1::text[]") {
+				t.Errorf("query=%q sort=%s: the scope is the first condition: %s", query, sortBy, sql)
+			}
+			if got, ok := args[0].([]string); !ok || len(got) != 1 || got[0] != "una@example.com" {
+				t.Errorf("query=%q sort=%s: the addresses travel as one lower case argument, got %#v", query, sortBy, args[0])
+			}
+			if query != "" && sortBy == "relevance" {
+				cand := sql[strings.Index(sql, "WITH cand"):strings.Index(sql, "), ranked")]
+				if !strings.Contains(cand, "m.people &&") {
+					t.Errorf("the candidates of the ranking must already be limited to the scope: %s", cand)
+				}
+			}
+		}
+	}
+	all, args := buildSearchSQL("maillens", model.SearchParams{Query: "invoice", Limit: 50, Scope: model.AllMail()}, 5000)
+	if strings.Contains(all, "people") || args[0] != "invoice" {
+		t.Errorf("the owner of the mailbox is not limited: %s", all)
+	}
+	none, _ := buildSearchSQL("maillens", model.SearchParams{Query: "invoice", Limit: 50}, 5000)
+	if !strings.Contains(none, "FALSE") {
+		t.Errorf("a search that does not say who asks lets nothing through: %s", none)
+	}
+	blank, _ := buildSearchSQL("maillens", model.SearchParams{Limit: 50, Scope: model.Scope{Addrs: []string{"", "  "}}}, 5000)
+	if !strings.Contains(blank, "FALSE") || strings.Contains(blank, "people") {
+		t.Errorf("addresses that are blank let nothing through: %s", blank)
+	}
+}
+
+func TestScopeAddressesNeverReachTheStatement(t *testing.T) {
+	// an address that the rule for addresses accepts, with the characters of an injection that it does accept
+	evil := `x')--DROP-TABLE-message@example.com`
+	var args []any
+	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
+	cond := scopeCond(model.Scope{Addrs: []string{evil}}, "m", arg)
+	if strings.Contains(cond, "DROP") || strings.Contains(cond, "x'") {
+		t.Errorf("an address must travel as an argument only: %s", cond)
+	}
+	if want := []any{[]string{strings.ToLower(evil)}}; !reflect.DeepEqual(args, want) {
+		t.Errorf("%#v, want %#v", args, want)
+	}
+	// and one that is no address at all (spaces, a semicolon) is not even sent: the scope lets nothing through
+	args = nil
+	if got := scopeCond(model.Scope{Addrs: []string{`x'); DROP TABLE message; --@example.com`}}, "m", arg); got != "FALSE" || len(args) != 0 {
+		t.Errorf("%q %v", got, args)
+	}
+	if got := scopeCond(model.AllMail(), "m", arg); got != "" {
+		t.Errorf("all mail has no condition: %q", got)
+	}
+	if got := whereOf("", "a", "", "b"); got != " WHERE a AND b" || whereOf("", "") != "" {
+		t.Errorf("%q", got)
 	}
 }
 

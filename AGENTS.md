@@ -10,7 +10,7 @@ These instructions apply to all AI-assisted development in this repository.
 
 ## 1. General Principles
 
-Prefer correctness, maintainability and clarity over clever solutions. Keep changes focused on the requested task. Reuse the existing structure: Outlook is reached only through `internal/source`, the database only through `internal/store`, so the logic stays testable with fakes.
+Prefer correctness, maintainability and clarity over clever solutions. Keep changes focused on the requested task. Reuse the existing structure: Outlook is reached only through `internal/source`, the database only through `internal/store`, and the question who may see which mail only through `internal/access` (section 2), so the logic stays testable with fakes.
 
 Do not claim that a task, test or verification was completed unless it was actually performed. If something could not be verified, say what and why.
 
@@ -18,16 +18,18 @@ Do not claim that a task, test or verification was completed unless it was actua
 
 The index holds the text of all of the user's mail.
 
-- Nothing leaves the machine. Do not add network calls, telemetry, cloud services or any export of mail text.
-- The web page only listens on a loopback address (`config.checkLoopback`) and only reads. Do not weaken that, and do not add CORS headers.
-- Never write subjects, bodies, addresses or attachment names to logs, error messages or test output. Counts, folder paths and error codes are fine.
-- Tests use invented mail only. Never put real mail into the repository, a test, a document or a commit message.
+- Mail text never leaves the machine. The only other network traffic is that of the sign-in (when `auth.enabled`), and it carries no mail: the account and password a person types go to the Dash application (`auth.dash_api_url`) and nowhere else, the Windows sign-on service (`auth.sso_server`) is asked for the result of a token, the sessions are kept in Redis (`auth.redis`), and the accounts are read from their table (`auth.users`). Do not add other network calls, telemetry, cloud services or any export of mail text.
+- The web page only reads. Without `auth.enabled` it listens on a loopback address only (`config.checkLoopback`) and answers loopback host names only. With `auth.enabled` it may listen on another address behind a reverse proxy that ends TLS, and every page and API call needs a signed-in person: `web.guarded` puts `auth.RequirePage` or `auth.Require` in front of every handler. Do not weaken either rule, do not add a route that skips `guarded`, and do not add CORS headers.
+- Who may see which mail is decided in one place. `access.Resolver` turns the session of a request into a `model.Scope`: all mail for the administrator (the active account whose address in the account table is `auth.owner_email`), the mail the person is part of (sender, To, Cc or Bcc, matched by e-mail address against `messages.people`) for everybody else, and nothing for a person without an address or when the account table cannot be read. Every read in `internal/store` takes the scope and applies it in SQL (search, message, attachments, folders, counts; the state of the index is refused to any scope but all mail, `store.ErrOwnerOnly`). A handler never builds a scope, and a message outside the scope gets the same 404 as one that does not exist. Do not add a read that takes no scope, and never match people by display name.
+- The table of accounts (`auth.users`, `T_USER_ALL` of the Dash application) is read only and its password column is never read. A password goes to the Dash application and nowhere else: it is not logged, not kept and not put in a session.
+- Never write subjects, bodies, addresses (not even those of the signed-in person), attachment names or query strings to logs, error messages or test output. Counts, folder paths, error codes, the employee code (`ee`) of a person and the id of a message are fine.
+- Tests use invented mail and invented people only (`example.com`). Never put real mail or real people into the repository, a test, a document or a commit message.
 - Another agent that is asked for help (a review, a design, a piece of work) gets no mail, no configuration, no logs and no attachments: only a snapshot of files that could be committed to this repository (5.1).
-- The attachment folder (`attachments.dir`) holds the files of the user's attachments, which are as private as the mail. It is never inside the repository (the example setting is empty), nothing but the loopback page hands the files out and only as a download, and nothing in this program opens, runs or sends them.
+- The attachment folder (`attachments.dir`) holds the files of the user's attachments, which are as private as the mail. It is never inside the repository (the example setting is empty), nothing but the web page hands the files out, only to a person who may see the message they belong to and only as a download, and nothing in this program opens, runs or sends them.
 
 ## 3. Configuration and Secrets
 
-Do not hard-code credentials, hosts, ports, paths or addresses. Settings come from `config\maillens.json` (git-ignored; only `config\maillens.example.json` is tracked). The database password may be given in the environment variable `MAILLENS_PG_PASSWORD`. Unknown keys in the config file are an error, not ignored.
+Do not hard-code credentials, hosts, ports, paths or addresses. Settings come from `config\maillens.json` (git-ignored; only `config\maillens.example.json` is tracked). The database password may be given in the environment variable `MAILLENS_PG_PASSWORD`. Unknown keys in the config file are an error, not ignored. All settings are in that file and never in a database, including the `auth` section and its secrets (the salts of the Dash API and of the sign-on service, the passwords of the account database and of Redis); the example file leaves them empty.
 
 ## 4. Database
 
@@ -43,6 +45,7 @@ Verify in proportion to the risk: unit tests, then the PostgreSQL tests against 
 
 - The sync logic (`internal/engine`) is tested with a fake source and a fake database. Add a test for every rule you change, in particular for anything that can delete.
 - The SQL is tested against a real PostgreSQL (`MAILLENS_TEST_PG`). A statement that was not run against a server is not verified.
+- The rules of access (`internal/access`, the scope in `internal/store/pg`, the guards in `internal/web` and `internal/auth`) are tested for the whole matrix: nobody signed in, the administrator, a person, a person without an address, a deactivated account, an account table that cannot be read; for every kind of request (page, search, message, attachment, folders, status). Change them only together with a test that fails without the change.
 - The COM adapter (`internal/source/outlook`) can only be exercised against a running Outlook at the same privilege level; the pure parts (`convert.go`) are unit tested. Say clearly what was run against a real Outlook and what was not.
 - Code that writes to Outlook (creating, moving, deleting mail) exists only in `internal/source/outlook/*_windows_test.go`, behind `MAILLENS_TEST_OUTLOOK=1`, and works on the scratch store only (10.9). The program itself only reads Outlook.
 - Do not modify or weaken a test to hide a real failure.
@@ -86,7 +89,7 @@ A call needs no new permission from the user each time when the instruction file
 
 ## 6. Dependencies
 
-Prefer the standard library. The dependencies are `pgx` (PostgreSQL), `go-ole` (COM) and `golang.org/x/sys`. Do not add another one when these or the standard library can do the job.
+Prefer the standard library. The dependencies are `pgx` (PostgreSQL, also for the account table), `go-ole` (COM), `golang.org/x/sys` and `go-redis` (the sessions of the sign-in; its tests use `miniredis`). Do not add another one when these or the standard library can do the job.
 
 ## 7. Documentation Language Requirements
 
@@ -177,13 +180,35 @@ A watermark in the configuration file or on the disk would hide every old mail a
 
 For a 26 byte file Outlook reported 7,987. It is good enough for a size limit in megabytes; the size of a saved attachment is the size of the file that was written.
 
+### 10.17 The address of a recipient is not `Recipient.Address`
+
+For a person of the company `Recipient.Address` is an Exchange distinguished name (`/O=.../CN=...`), and for a name that never resolved it is empty. `smtpOfRecipient` takes the SMTP address from `Address` when it is one, then from the `PropertyAccessor` (`PR_SMTP_ADDRESS`, `0x39FE001F` and `0x39FE001E`), then from the address entry (`GetExchangeUser`, `GetExchangeDistributionList`). A recipient without an SMTP address cannot be matched to a person, so the message is invisible to that person: `maillens check` prints how many of the recipients it read have one. A distribution list is one recipient: its members are not expanded, so only the address of the list matches.
+
+Not verified against a real Exchange during development: the pure parts are unit tested, the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`.
+
+### 10.18 Who may see a message is stored with it, and a failed read must not shrink it
+
+`messages.people` (the sender and every recipient, lower case) and `bcc_addrs` are written with the message or by the recipients pass (`readRecipients`); `recipients_done_at` marks a message whose recipients were read. A message whose recipients could not be read stays pending. A re-read whose recipients cannot be read keeps the known `people` and `bcc_*`, adds the sender the message has now (a union) and clears `recipients_done_at`, so that the pass reads them again and replaces the list with the truth (`Upsert`): a failed read never makes somebody lose a message, and never leaves the message out of the pass. The pass stops after 10 failures in a row (Outlook is not answering); `engine.RetryMemory`, kept by the background sync, leaves the messages that failed out of the next 3 runs, so that a few that fail for good at the front of the queue do not stop every run. Mail indexed before 0.1.4 has only its sender in `people` (migration 3); the others are added by the pass, newest first, in the time slices of `attachments.slice_minutes`, so until the pass is done people see less than they will.
+
+### 10.19 The Content-Security-Policy forbids inline script and style
+
+`default-src 'self'` stops an inline `<script>`, `<style>`, `style=` attribute or `on...=` handler from running. The templates hand data to the scripts in `<script type="application/json">` (the texts of the page are in `ml-i18n`), the colours are in CSS files, and the logo is two `<img>` elements chosen by `data-theme` (a `<picture>` follows the theme of the system, not the one the person picked on the page). `TestNoPageUsesInlineScriptOrStyleOrAnotherSite` and `drawingProblems` in `internal/web` check this.
+
+### 10.20 Behind a reverse proxy the program answers below `web.base_path`
+
+The proxy keeps the prefix (`proxy_pass http://127.0.0.1:8765;` with no path after the address): the program routes by it, and the cookies and links carry it. `X-Forwarded-For` is believed only for a connection that comes from an address in `web.trusted_proxies` (the sign-in by Windows compares the address of the browser with the one the sign-on service recorded); `X-Forwarded-Proto: https` only decides the `Secure` flag of the cookies (the first value of the header counts). A request that shows a proxy (any forwarding header) is never taken for a browser on the computer that runs maillens, whatever address it claims: that rule keeps a proxy that forgets to pass the address of its client from letting a stranger start a Windows sign-in that the person at the computer completes. The sessions are in Redis when `auth.redis.host` is set; otherwise they are in the memory of the process, a restart signs everybody out and only one process can serve the page.
+
+### 10.21 Check that a text is an address before it is lower-cased
+
+`strings.ToLower` turns every invalid UTF-8 byte into U+FFFD, which is a valid character, so a check made after the lower-casing accepts what it should refuse (a test of `model.ValidAddress` found it). Check the raw text first, then normalize. What counts as an address is decided in one place (`model.ValidAddress`) and used for the people of a message, for the scope of a person (`MailOf`, `Matchable`, `scopeCond`) and for the notice that an account has no address: a placeholder such as `-` in the account table is none, and neither is a text with a comma, a space or a second `@`.
+
 ---
 
 # 中文
 
 ## 1. 通用原则
 
-优先考虑正确性、可维护性和清晰度，不追求炫技。修改范围聚焦于当前任务。复用现有结构：只通过 `internal/source` 访问 Outlook，只通过 `internal/store` 访问数据库，这样逻辑才能用假对象测试。
+优先考虑正确性、可维护性和清晰度，不追求炫技。修改范围聚焦于当前任务。复用现有结构：只通过 `internal/source` 访问 Outlook，只通过 `internal/store` 访问数据库，谁能看哪些邮件只由 `internal/access` 回答（第 2 节），这样逻辑才能用假对象测试。
 
 除非实际执行过，否则不得声称任务、测试或验证已经完成。无法验证的内容要说明是什么、为什么。
 
@@ -191,16 +216,18 @@ For a 26 byte file Outlook reported 7,987. It is good enough for a size limit in
 
 索引里有用户全部邮件的正文。
 
-- 任何内容都不得离开本机。不要加入网络调用、遥测、云服务，也不要导出邮件文本。
-- Web 页只监听回环地址（`config.checkLoopback`），并且只读。不要削弱这一点，也不要加 CORS 头。
-- 不要把主题、正文、地址或附件名写进日志、错误信息或测试输出。数量、文件夹路径和错误码可以写。
-- 测试只用虚构的邮件。不要把真实邮件放进仓库、测试、文档或提交信息。
+- 邮件文本绝不离开本机。除此之外唯一的网络流量是登录（`auth.enabled` 时）产生的，其中不含邮件：人输入的账号和口令只发给 Dash 应用（`auth.dash_api_url`），不发给别处；Windows 单点登录服务（`auth.sso_server`）只会被问到某个令牌的结果；会话保存在 Redis（`auth.redis`）；账号从它们的表（`auth.users`）里读取。不要加入其他网络调用、遥测、云服务，也不要导出邮件文本。
+- Web 页只读。没有 `auth.enabled` 时，它只监听回环地址（`config.checkLoopback`），也只回应回环的主机名。有 `auth.enabled` 时，它可以在终结 TLS 的反向代理后面监听其他地址，并且每一个页面和 API 调用都需要已登录的人：`web.guarded` 把 `auth.RequirePage` 或 `auth.Require` 放在每个处理函数前面。不要削弱这两条规则，不要加绕过 `guarded` 的路由，也不要加 CORS 头。
+- 谁能看哪些邮件，只在一个地方决定。`access.Resolver` 把一个请求的会话变成 `model.Scope`：管理员（账号表中地址等于 `auth.owner_email` 且已启用的账号）看全部邮件；其他人看与自己有关的邮件（发件人、To、Cc 或 Bcc，用邮箱地址与 `messages.people` 匹配）；没有邮箱地址的人，或账号表读不出来时，什么也看不到。`internal/store` 里的每一个读取都带着这个范围，并在 SQL 里应用它（搜索、邮件、附件、文件夹、计数；整个索引的状态对全部邮件之外的任何范围都会被拒绝：`store.ErrOwnerOnly`）。处理函数自己绝不构造范围，范围之外的邮件得到的 404 与不存在的邮件完全一样。不要加不带范围的读取，也绝不用显示名匹配人。
+- 账号表（`auth.users`，Dash 应用的 `T_USER_ALL`）只读，它的口令列从不读取。口令只发给 Dash 应用，不发给别处：不写日志、不保存、不放进会话。
+- 不要把主题、正文、地址（包括已登录者自己的地址）、附件名或查询字符串写进日志、错误信息或测试输出。数量、文件夹路径、错误码、某人的工号（`ee`）和邮件的 id 可以写。
+- 测试只用虚构的邮件和虚构的人（`example.com`）。不要把真实邮件或真实的人放进仓库、测试、文档或提交信息。
 - 被请求帮忙（审查、设计、做一部分工作）的其他 agent 拿不到邮件、配置、日志和附件：只能拿到可以提交到本仓库的文件的快照（5.1）。
-- 附件文件夹（`attachments.dir`）里是用户附件的文件，与邮件一样属于隐私。它绝不放在仓库里（示例配置里是空的），只有回环地址的网页能把文件交出去，而且只作为下载；本程序里没有任何东西会打开、运行或发送它们。
+- 附件文件夹（`attachments.dir`）里是用户附件的文件，与邮件一样属于隐私。它绝不放在仓库里（示例配置里是空的），只有网页能把文件交出去，只交给能看到所属邮件的人，而且只作为下载；本程序里没有任何东西会打开、运行或发送它们。
 
 ## 3. 配置与机密
 
-不要硬编码凭据、主机、端口、路径或地址。设置来自 `config\maillens.json`（被 git 忽略，只跟踪 `config\maillens.example.json`）。数据库密码可以放在环境变量 `MAILLENS_PG_PASSWORD` 中。配置文件里的未知键是错误，不会被忽略。
+不要硬编码凭据、主机、端口、路径或地址。设置来自 `config\maillens.json`（被 git 忽略，只跟踪 `config\maillens.example.json`）。数据库密码可以放在环境变量 `MAILLENS_PG_PASSWORD` 中。配置文件里的未知键是错误，不会被忽略。所有设置都在这个文件里，绝不放进数据库，包括 `auth` 部分和其中的机密（Dash API 与单点登录服务的盐、账号库和 Redis 的口令）；示例文件里这些都是空的。
 
 ## 4. 数据库
 
@@ -259,7 +286,7 @@ For a 26 byte file Outlook reported 7,987. It is good enough for a size limit in
 
 ## 6. 依赖
 
-优先使用标准库。依赖只有 `pgx`（PostgreSQL）、`go-ole`（COM）和 `golang.org/x/sys`。这些和标准库能完成的事，不要再加新依赖。
+优先使用标准库。依赖有 `pgx`（PostgreSQL，账号表也用它）、`go-ole`（COM）、`golang.org/x/sys` 和 `go-redis`（登录的会话；其测试使用 `miniredis`）。这些和标准库能完成的事，不要再加新依赖。
 
 ## 7. 文档语言要求
 
@@ -349,3 +376,25 @@ go-ole 传 `time.Time`（它发送的是文本）时，对时间属性调用 `Pr
 ### 10.16 `Attachment.Size` 不是文件的大小
 
 对一个 26 字节的文件，Outlook 报告 7,987。拿它来做以 MB 为单位的大小限制足够了；保存下来的附件的大小，是写出的文件的大小。
+
+### 10.17 收件人的地址不是 `Recipient.Address`
+
+对公司里的人，`Recipient.Address` 是 Exchange 的可分辨名称（`/O=.../CN=...`）；对从未解析成功的名字，它是空的。`smtpOfRecipient` 先在 `Address` 本身就是 SMTP 地址时取它，然后从 `PropertyAccessor` 取（`PR_SMTP_ADDRESS`，`0x39FE001F` 和 `0x39FE001E`），再从地址条目取（`GetExchangeUser`、`GetExchangeDistributionList`）。没有 SMTP 地址的收件人无法对应到某个人，这封邮件对那个人就是看不见的：`maillens check` 会打印它读到的收件人里有多少有 SMTP 地址。通讯组列表是一个收件人：它的成员不会被展开，所以只有列表自己的地址能匹配。
+
+开发期间没有对真实的 Exchange 验证：纯逻辑部分有单元测试，COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行。
+
+### 10.18 谁能看一封邮件是和邮件一起保存的，读取失败不能让它变少
+
+`messages.people`（发件人和所有收件人，小写）和 `bcc_addrs` 随邮件写入，或由收件人阶段（`readRecipients`）写入；`recipients_done_at` 标记收件人已读过的邮件。收件人没读到的邮件保持待处理。重新读取时读不到收件人，会保留已知的 `people` 和 `bcc_*`，加上邮件现在的发件人（取并集），并清除 `recipients_done_at`，让这个阶段重新读取，并用真实的名单替换（`Upsert`）：读取失败绝不会让任何人失去一封邮件，也不会让这封邮件逃出这个阶段。这个阶段连续失败 10 次就停下（Outlook 没在应答）；后台同步保存的 `engine.RetryMemory` 会让失败过的邮件在接下来的 3 次运行里被排除，这样队伍最前面几封永远失败的邮件就不会让每一次运行都停下来。0.1.4 之前索引的邮件在 `people` 里只有发件人（迁移 3）；其余的由这个阶段补上，从最新的开始，按 `attachments.slice_minutes` 的时间片进行，所以在它完成之前，人们能看到的比最终的少。
+
+### 10.19 Content-Security-Policy 禁止内联脚本和样式
+
+`default-src 'self'` 会让内联的 `<script>`、`<style>`、`style=` 属性和 `on...=` 处理器不执行。模板把数据放在 `<script type="application/json">` 里交给脚本（页面的文字在 `ml-i18n` 里），颜色放在 CSS 文件里，标志是由 `data-theme` 选择的两个 `<img>`（`<picture>` 跟随的是系统的主题，不是人在页面上选的主题）。`internal/web` 里的 `TestNoPageUsesInlineScriptOrStyleOrAnotherSite` 和 `drawingProblems` 会检查这一点。
+
+### 10.20 在反向代理后面，程序在 `web.base_path` 之下应答
+
+代理要保留前缀（`proxy_pass http://127.0.0.1:8765;`，地址后面不带路径）：程序按它路由，Cookie 和链接里也带着它。`X-Forwarded-For` 只对来自 `web.trusted_proxies` 里地址的连接才被相信（Windows 登录要把浏览器的地址与单点登录服务记录的地址比较）；`X-Forwarded-Proto: https` 只决定 Cookie 的 `Secure` 标志（取这个头的第一个值）。带有代理痕迹（任何转发头）的请求，无论它声称的地址是什么，都绝不会被当成运行 maillens 的那台电脑上的浏览器：这条规则防止一个忘了传递客户端地址的代理，让陌生人发起一次由坐在电脑前的人来完成的 Windows 登录。设置了 `auth.redis.host` 时会话在 Redis 里；否则在进程的内存里，重启会让所有人退出登录，而且只有一个进程能提供这个页面。
+
+### 10.21 先检查一段文本是不是地址，再转成小写
+
+`strings.ToLower` 会把每个无效的 UTF-8 字节变成 U+FFFD，那是一个有效字符，所以在转小写之后才做的检查，会接受它本该拒绝的东西（`model.ValidAddress` 的一个测试发现了这一点）。先检查原始文本，再规范化。什么算地址只在一个地方决定（`model.ValidAddress`），并用于一封邮件的人、一个人的范围（`MailOf`、`Matchable`、`scopeCond`）以及"账号没有地址"的提示：账号表里的占位符（如 `-`）不是地址，带逗号、空格或第二个 `@` 的文本也不是。

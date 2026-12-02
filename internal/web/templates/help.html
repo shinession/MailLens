@@ -1,0 +1,267 @@
+{{define "content"}}
+{{if not .IsZh}}
+<div class="ml-doc">
+  <nav class="ml-doc-toc" aria-label="Contents"{{.Tour "tour.help_toc"}}>
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#overview">What MailLens is</a></li>
+      <li><a href="#signin">Signing in and signing out</a></li>
+      <li><a href="#access">What you can see</a></li>
+      <li><a href="#search">Searching</a></li>
+      <li><a href="#message">Reading a message</a></li>
+      <li><a href="#interface">Around the header and the footer</a></li>
+      <li><a href="#guide">Page guide (tour)</a></li>
+      <li><a href="#faq">Common questions</a></li>
+    </ol>
+  </nav>
+  <article class="ml-doc-body"{{.Tour "tour.help_body"}}>
+    <h1 class="ml-doc-title">{{template "icon" (.Icon "book")}} MailLens user guide</h1>
+
+    <section id="overview" class="ml-doc-section">
+      <h2>What MailLens is</h2>
+      <p><strong>MailLens</strong> searches the mail of one Outlook mailbox. A program on the computer of the mailbox owner copies the mail from Outlook into a database every few minutes, and this page searches that copy: the subject, the sender, the recipients, the names of the attachments and the text of every message. Words that are very common in English, such as <em>the</em> or <em>after</em>, are ignored by the search.</p>
+      <p>Click the <strong>MailLens</strong> logo at the top left at any time to return to the search page.</p>
+    </section>
+
+    <section id="signin" class="ml-doc-section">
+      <h2>Signing in and signing out</h2>
+      <p>Every page except the login page needs your Dash account. Depending on what is set up on this server you can sign in in two ways:</p>
+      <ol>
+        <li><strong>Account and password:</strong> enter your employee ID, name or e-mail address together with your password and press <strong>Sign in</strong>. The employee ID is the least ambiguous. The password is checked by the Dash application; MailLens never stores it.</li>
+        <li><strong>Windows (SSO):</strong> press <strong>Sign in with Windows (SSO)</strong>. A small window opens on your company computer and closes by itself (allow pop-ups for this site).</li>
+      </ol>
+      <p>You stay signed in for a number of hours without activity; every use of the page starts that time again. The button next to your name at the top right signs you out of MailLens only: it does not sign you out of the Dash application.</p>
+      <p class="ml-doc-note"><strong>Note:</strong> your account must be active. A deactivated account loses access within a minute, also in a page that is already open.</p>
+    </section>
+
+    <section id="access" class="ml-doc-section">
+      <h2>What you can see</h2>
+      <div class="ml-doc-table-wrap">
+        <table class="ml-doc-table">
+          <thead><tr><th>Who</th><th>What they see</th></tr></thead>
+          <tbody>
+            <tr><td><strong>The owner of the mailbox</strong></td><td class="ml-doc-wrap">All the mail. In addition: the details of the index (how many messages, the last sync with Outlook, the size of the database and of the attachment folder), the Bcc list of every message, and the <strong>Open in Outlook</strong> button.</td></tr>
+            <tr><td><strong>Everybody else</strong></td><td class="ml-doc-wrap">Only the mail they are part of: messages that they sent, or that were sent to them as <em>To</em>, <em>Cc</em> or <em>Bcc</em>. Nothing about the index as a whole.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>The match is made on your <strong>e-mail address</strong> in the user table, never on a display name. Without an e-mail address in your account you see no mail: ask an administrator to add it.</li>
+        <li>If you were in the Bcc list of a message, you see that you were, but not who else was. Nobody except the owner of the mailbox sees the Bcc list of a message.</li>
+        <li>The search looks at the subject, the sender, the To and Cc recipients, the attachment names and the text, but never at the Bcc list.</li>
+        <li>A message that you may not see does not exist for you: its address gives the same answer as an address that was never used.</li>
+      </ul>
+      <p class="ml-doc-note warn"><strong>Limits:</strong> a message that was sent to a distribution list carries the address of the list, which is all that Outlook keeps; the members of the list do not see it unless they are named in the message themselves. Mail that arrived a moment ago appears after the next sync (every few minutes). After MailLens was upgraded to this version, the recipients of the older mail are read from Outlook in the background, newest mail first: until that is done, an old message is only visible to its sender.</p>
+    </section>
+
+    <section id="search" class="ml-doc-section">
+      <h2>Searching</h2>
+      <p>Type in the search box and press <kbd>Enter</kbd>. Press <kbd>/</kbd> anywhere on the page to jump to the box.</p>
+      <div class="ml-doc-table-wrap">
+        <table class="ml-doc-table">
+          <thead><tr><th>You type</th><th>It finds</th></tr></thead>
+          <tbody>
+            <tr><td><code>invoice march</code></td><td class="ml-doc-wrap">Messages that contain both words.</td></tr>
+            <tr><td><code>"purchase order"</code></td><td class="ml-doc-wrap">The exact phrase.</td></tr>
+            <tr><td><code>invoice -draft</code></td><td class="ml-doc-wrap">Messages with <em>invoice</em> but without <em>draft</em>.</td></tr>
+            <tr><td><code>invoice OR receipt</code></td><td class="ml-doc-wrap">Messages with either word.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Open <strong>Filters</strong> to narrow the search:</p>
+      <ul>
+        <li><strong>From:</strong> part of the name or of the address of the sender.</li>
+        <li><strong>Since</strong> and <strong>Until:</strong> days; both days are included.</li>
+        <li><strong>Folder:</strong> the folder and everything below it. The list shows the folders that hold mail you may see, with the number of messages.</li>
+        <li><strong>Sort:</strong> by relevance (best match first) or newest first. When a search has more matches than can be ranked, the page says that the ranking covers the newest matches only; sort by newest to reach older mail.</li>
+        <li><strong>Has attachments:</strong> only messages that carry attachments.</li>
+      </ul>
+    </section>
+
+    <section id="message" class="ml-doc-section">
+      <h2>Reading a message</h2>
+      <p>Click the subject of a result. The message opens in a panel on the right with its sender, recipients, date, folder, attachments, size and text. Press <strong>Close</strong> or <kbd>Esc</kbd> to close it.</p>
+      <ul>
+        <li><strong>Attachments:</strong> a file that MailLens has saved is a link: click it to download the file. A file that was not saved says why (its type is on the skip list, it was too large, or it is a link).</li>
+        <li><strong>Long messages:</strong> a very long text is shown cut, and the panel says so.</li>
+        <li><strong>Open in Outlook</strong> (owner only): opens the message in Outlook on the computer you are using; it only works where that Outlook has the mailbox.</li>
+      </ul>
+    </section>
+
+    <section id="interface" class="ml-doc-section">
+      <h2>Around the header and the footer</h2>
+      <div class="ml-doc-table-wrap">
+        <table class="ml-doc-table">
+          <thead><tr><th>Control</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><strong>MailLens</strong> logo</td><td class="ml-doc-wrap">Opens the search page.</td></tr>
+            <tr><td><strong>Theme</strong> (sun / moon)</td><td class="ml-doc-wrap">Switches between the light and dark themes. Until you change it, the page follows your system setting; afterwards this browser remembers your choice.</td></tr>
+            <tr><td><strong>EN / <span lang="zh">中文</span></strong></td><td class="ml-doc-wrap">Switches the language of the page, the messages and this guide. This browser remembers your choice.</td></tr>
+            <tr><td><strong>Documentation</strong> (book)</td><td class="ml-doc-wrap">Opens this guide in a new browser tab.</td></tr>
+            <tr><td><strong>Guide</strong> (compass)</td><td class="ml-doc-wrap">Starts the step-by-step tour of the current page.</td></tr>
+            <tr><td><strong>Your name</strong> and the sign-out button</td><td class="ml-doc-wrap">Show your photo (or initials) and your name; point at the name to see your employee ID. The button signs you out.</td></tr>
+            <tr><td>The left of the <strong>footer</strong></td><td class="ml-doc-wrap">For the owner of the mailbox: how many messages are indexed and whether the sync with Outlook is up to date; the button opens the details. For everybody else: how many messages you can see.</td></tr>
+            <tr><td><strong>Full Screen Toggle</strong>, <strong>Scroll to top</strong>, <strong>Scroll to bottom</strong></td><td class="ml-doc-wrap">At the right of the footer.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="guide" class="ml-doc-section">
+      <h2>Page guide (tour)</h2>
+      <p>The page guide dims the screen and highlights one part of the page at a time, with a short explanation of what it shows or does.</p>
+      <ul>
+        <li><strong>First visit:</strong> the guide starts automatically once when you visit a page for the first time in this browser.</li>
+        <li><strong>Replay any time:</strong> press the <strong>Guide</strong> button (compass icon) in the header.</li>
+        <li><strong>Controls:</strong> use <strong>Next</strong> and <strong>Back</strong>, or press <kbd>→</kbd> / <kbd>←</kbd>. Press <strong>Done</strong> on the last step, click <strong>×</strong>, or press <kbd>Esc</kbd> to close it.</li>
+        <li><strong>Safe and read-only:</strong> the guide never changes anything, never submits a form and never clicks a button for you.</li>
+      </ul>
+    </section>
+
+    <section id="faq" class="ml-doc-section">
+      <h2>Common questions</h2>
+      <h3>The page sent me to the login page: “Your login has expired”</h3>
+      <p>You were away for longer than the sign-in lasts. Sign in again; the page you were on opens afterwards.</p>
+      <h3>I cannot find a message that I know exists</h3>
+      <p>Check these in turn: you may only see mail that names your e-mail address (see <em>What you can see</em>); the message may be addressed to a distribution list only; it may be too new (the sync runs every few minutes); the folders Deleted Items, Junk E-mail, Drafts, Outbox and the system folders are not indexed; and common words such as <em>the</em> are ignored, so search for another word of the message.</p>
+      <h3>The Windows sign-in window does not open</h3>
+      <p>Your browser blocked the pop-up window. Allow pop-ups for this site and press <strong>Sign in with Windows (SSO)</strong> again, or sign in with your password.</p>
+      <h3>The theme or the language is back to the default after closing the browser</h3>
+      <p>Your browser may be clearing site storage and cookies (for example in a private window). Normal windows remember both settings.</p>
+    </section>
+  </article>
+</div>
+{{else}}
+<div class="ml-doc">
+  <nav class="ml-doc-toc" aria-label="目录"{{.Tour "tour.help_toc"}}>
+    <h2>目录</h2>
+    <ol>
+      <li><a href="#overview">MailLens 是什么</a></li>
+      <li><a href="#signin">登录与退出登录</a></li>
+      <li><a href="#access">你能看到什么</a></li>
+      <li><a href="#search">搜索</a></li>
+      <li><a href="#message">阅读邮件</a></li>
+      <li><a href="#interface">顶栏和页脚说明</a></li>
+      <li><a href="#guide">页面导览</a></li>
+      <li><a href="#faq">常见问题</a></li>
+    </ol>
+  </nav>
+  <article class="ml-doc-body"{{.Tour "tour.help_body"}}>
+    <h1 class="ml-doc-title">{{template "icon" (.Icon "book")}} MailLens 使用手册</h1>
+
+    <section id="overview" class="ml-doc-section">
+      <h2>MailLens 是什么</h2>
+      <p><strong>MailLens</strong> 用来搜索一个 Outlook 邮箱里的邮件。邮箱所有者电脑上的一个程序每隔几分钟把邮件从 Outlook 复制到数据库里，本页面搜索的就是这份副本：每封邮件的主题、发件人、收件人、附件名和正文。英文里非常常见的词，例如 <em>the</em> 或 <em>after</em>，搜索时会被忽略。</p>
+      <p>随时点击左上角的 <strong>MailLens</strong> 标志，都可以回到搜索页。</p>
+    </section>
+
+    <section id="signin" class="ml-doc-section">
+      <h2>登录与退出登录</h2>
+      <p>除登录页之外，每个页面都需要使用你的 Dash 账号。根据本服务器的设置，可以用两种方式登录：</p>
+      <ol>
+        <li><strong>账号和密码：</strong>输入工号、姓名或邮箱以及密码，点击<strong>登录</strong>。使用工号最不易重名。密码由 Dash 应用校验，MailLens 不会保存它。</li>
+        <li><strong>Windows 账号登录（SSO）：</strong>点击<strong>使用 Windows 账号登录（SSO）</strong>。在公司电脑上会弹出一个小窗口并在完成后自动关闭（请允许本站的弹出窗口）。</li>
+      </ol>
+      <p>登录状态在没有任何操作的情况下会保持一定的小时数；每次使用页面都会重新开始计时。右上角名字旁边的按钮只会退出 MailLens 的登录，不会影响你在 Dash 应用中的登录。</p>
+      <p class="ml-doc-note"><strong>提示：</strong>你的账号必须是启用状态。账号一旦被停用，最多一分钟之后就会失去访问权限，已经打开的页面也一样。</p>
+    </section>
+
+    <section id="access" class="ml-doc-section">
+      <h2>你能看到什么</h2>
+      <div class="ml-doc-table-wrap">
+        <table class="ml-doc-table">
+          <thead><tr><th>谁</th><th>能看到什么</th></tr></thead>
+          <tbody>
+            <tr><td><strong>邮箱所有者</strong></td><td class="ml-doc-wrap">全部邮件。此外还有：索引的详细状态（邮件数量、上次与 Outlook 同步的情况、数据库和附件文件夹的大小）、每封邮件的密送名单，以及<strong>在 Outlook 中打开</strong>按钮。</td></tr>
+            <tr><td><strong>其他所有人</strong></td><td class="ml-doc-wrap">只能看到与自己有关的邮件：自己发出的邮件，以及以<em>收件人</em>、<em>抄送</em>或<em>密送</em>身份发给自己的邮件。看不到任何关于整个索引的信息。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>匹配依据是用户表里你账号的<strong>邮箱地址</strong>，绝不按显示名匹配。账号没有邮箱地址就看不到任何邮件：请联系管理员补上。</li>
+        <li>如果你在某封邮件的密送名单里，你能看到自己在其中，但看不到还有谁。除邮箱所有者外，没有人能看到邮件的密送名单。</li>
+        <li>搜索范围是主题、发件人、收件人和抄送、附件名和正文，但绝不包括密送名单。</li>
+        <li>你无权查看的邮件对你来说就是不存在的：它的地址得到的回答，与一个从未使用过的地址完全一样。</li>
+      </ul>
+      <p class="ml-doc-note warn"><strong>局限：</strong>发给通讯组列表（distribution list）的邮件，里面写的是列表本身的地址，这也是 Outlook 保存的全部信息；列表成员除非在邮件里被单独列出，否则看不到它。刚刚到达的邮件要等下一次同步（每隔几分钟）后才会出现。MailLens 升级到本版本之后，较早邮件的收件人会在后台从 Outlook 读取，先读最新的邮件：读完之前，旧邮件只有发件人本人能看到。</p>
+    </section>
+
+    <section id="search" class="ml-doc-section">
+      <h2>搜索</h2>
+      <p>在搜索框里输入后按 <kbd>Enter</kbd>。在页面任何位置按 <kbd>/</kbd> 键都可以快速跳到搜索框。</p>
+      <div class="ml-doc-table-wrap">
+        <table class="ml-doc-table">
+          <thead><tr><th>输入</th><th>找到什么</th></tr></thead>
+          <tbody>
+            <tr><td><code>invoice march</code></td><td class="ml-doc-wrap">同时包含两个词的邮件。</td></tr>
+            <tr><td><code>"purchase order"</code></td><td class="ml-doc-wrap">精确短语。</td></tr>
+            <tr><td><code>invoice -draft</code></td><td class="ml-doc-wrap">包含 <em>invoice</em> 但不含 <em>draft</em> 的邮件。</td></tr>
+            <tr><td><code>invoice OR receipt</code></td><td class="ml-doc-wrap">包含任意一个词的邮件。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>展开<strong>筛选</strong>可以缩小范围：</p>
+      <ul>
+        <li><strong>发件人：</strong>发件人姓名或地址的一部分。</li>
+        <li><strong>起始日期</strong>和<strong>截止日期：</strong>以天为单位，两端的日期都包含在内。</li>
+        <li><strong>文件夹：</strong>该文件夹及其下面的所有子文件夹。列表里是存有你可以看到的邮件的文件夹，并带有邮件数量。</li>
+        <li><strong>排序：</strong>按相关度（最匹配的在前）或最新优先。当匹配的邮件多到无法全部排序时，页面会提示只在最新的匹配结果中排序；按最新优先排序即可看到更早的邮件。</li>
+        <li><strong>有附件：</strong>只显示带附件的邮件。</li>
+      </ul>
+    </section>
+
+    <section id="message" class="ml-doc-section">
+      <h2>阅读邮件</h2>
+      <p>点击某条结果的主题，邮件会在右侧的面板中打开，显示发件人、收件人、日期、文件夹、附件、大小和正文。点击<strong>关闭</strong>或按 <kbd>Esc</kbd> 即可关闭。</p>
+      <ul>
+        <li><strong>附件：</strong>MailLens 已保存的文件是一个链接：点击即可下载。没有保存的文件会说明原因（文件类型在跳过名单里、文件太大，或者它只是一个链接）。</li>
+        <li><strong>很长的邮件：</strong>过长的正文只会显示一部分，面板里会有说明。</li>
+        <li><strong>在 Outlook 中打开</strong>（仅邮箱所有者）：在你正在使用的电脑上用 Outlook 打开这封邮件；只有这台电脑上的 Outlook 里有该邮箱时才有效。</li>
+      </ul>
+    </section>
+
+    <section id="interface" class="ml-doc-section">
+      <h2>顶栏和页脚说明</h2>
+      <div class="ml-doc-table-wrap">
+        <table class="ml-doc-table">
+          <thead><tr><th>控件</th><th>作用</th></tr></thead>
+          <tbody>
+            <tr><td><strong>MailLens</strong> 标志</td><td class="ml-doc-wrap">打开搜索页。</td></tr>
+            <tr><td><strong>主题</strong>（太阳 / 月亮）</td><td class="ml-doc-wrap">在浅色和深色主题之间切换。在你手动切换之前跟随系统设置，切换后由当前浏览器记住。</td></tr>
+            <tr><td><strong>EN / 中文</strong></td><td class="ml-doc-wrap">切换页面、提示信息和本手册的语言，当前浏览器会记住你的选择。</td></tr>
+            <tr><td><strong>文档</strong>（书本图标）</td><td class="ml-doc-wrap">在新标签页中打开本手册。</td></tr>
+            <tr><td><strong>导览</strong>（指南针图标）</td><td class="ml-doc-wrap">启动当前页面的分步导览。</td></tr>
+            <tr><td><strong>你的姓名</strong>和退出按钮</td><td class="ml-doc-wrap">显示你的头像（或首字母）和姓名，悬停在姓名上可查看工号。点击按钮即可退出登录。</td></tr>
+            <tr><td><strong>页脚</strong>的左侧</td><td class="ml-doc-wrap">邮箱所有者看到：已索引的邮件数量，以及与 Outlook 的同步是否是最新的，点击按钮可查看详情。其他人看到：你可以看到的邮件数量。</td></tr>
+            <tr><td><strong>切换全屏</strong>、<strong>回到顶部</strong>、<strong>滚到底部</strong></td><td class="ml-doc-wrap">位于页脚的右侧。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="guide" class="ml-doc-section">
+      <h2>页面导览</h2>
+      <p>页面导览会压暗背景并逐个高亮介绍页面上的主要区域，并附上简短说明。</p>
+      <ul>
+        <li><strong>首次访问自动引导：</strong>在当前浏览器首次访问某个页面时，导览会自动启动一次。</li>
+        <li><strong>随时重看：</strong>点击顶栏中的<strong>导览</strong>按钮（指南针图标）。</li>
+        <li><strong>操作方式：</strong>点击<strong>下一步</strong> / <strong>上一步</strong>，或使用键盘方向键 <kbd>→</kbd> / <kbd>←</kbd> 切换步骤；在最后一步点击<strong>完成</strong>、点击 <strong>×</strong> 或按 <kbd>Esc</kbd> 即可关闭。</li>
+        <li><strong>安全只读：</strong>导览不会修改任何内容、不会提交表单，也不会替你点击任何按钮。</li>
+      </ul>
+    </section>
+
+    <section id="faq" class="ml-doc-section">
+      <h2>常见问题</h2>
+      <h3>页面把我送到了登录页：“你的登录已过期”</h3>
+      <p>你离开的时间超过了登录的有效时长。重新登录即可，登录后会回到你刚才所在的页面。</p>
+      <h3>我找不到一封明明存在的邮件</h3>
+      <p>请依次检查：你只能看到邮件里写有你邮箱地址的邮件（见<em>你能看到什么</em>）；这封邮件可能只发给了某个通讯组列表；它可能太新了（同步每隔几分钟运行一次）；“已删除邮件”“垃圾邮件”“草稿箱”“发件箱”和系统文件夹不会被索引；另外 <em>the</em> 这类常见词会被忽略，请改搜这封邮件里的其他词。</p>
+      <h3>Windows 登录窗口没有弹出来</h3>
+      <p>浏览器拦截了弹出窗口。请允许本站弹出窗口后再次点击<strong>使用 Windows 账号登录（SSO）</strong>，或改用密码登录。</p>
+      <h3>关闭浏览器后主题或语言恢复默认</h3>
+      <p>浏览器可能开启了隐私模式或自动清除本地存储 / Cookie。正常窗口下会自动记住这两项设置。</p>
+    </section>
+  </article>
+</div>
+{{end}}
+{{end}}

@@ -1,7 +1,142 @@
 // Package model holds the plain data types shared by the Outlook reader, the sync engine, the database and the web page.
 package model
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// NormalizeAddress is the form in which an e-mail address is stored and compared: without surrounding spaces and in
+// lower case.
+func NormalizeAddress(a string) string { return strings.ToLower(strings.TrimSpace(a)) }
+
+// ValidAddress reports whether a text can be the e-mail address of somebody in the form that is stored and compared:
+// valid UTF-8, exactly one @ with something on both sides, and nothing in it that is a space, a control character or a
+// character that separates or quotes addresses (, ; < > " and \). A placeholder such as "-" or "n/a" is not an address.
+// The rule is looser than RFC 5322 on purpose and strict where it matters: what it does not accept is never matched,
+// which can only hide mail from a person, never show it to somebody else.
+func ValidAddress(a string) bool {
+	if !utf8.ValidString(a) { // before the lower casing, which would turn an invalid byte into a valid replacement character
+		return false
+	}
+	a = NormalizeAddress(a)
+	if a == "" {
+		return false
+	}
+	at := strings.IndexByte(a, '@')
+	if at < 1 || at == len(a)-1 || strings.IndexByte(a[at+1:], '@') >= 0 {
+		return false
+	}
+	for _, r := range a {
+		if r == utf8.RuneError || unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`,;<>"\`, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// Recipient kinds, as Outlook numbers them (OlMailRecipientType).
+const (
+	RcptTo  = 1
+	RcptCc  = 2
+	RcptBcc = 3
+)
+
+// Recipient is one recipient of a message as Outlook lists it.
+type Recipient struct {
+	Kind    int    // RcptTo, RcptCc or RcptBcc
+	Name    string // the display name
+	Address string // the SMTP address; empty when Outlook could not tell it (a name that never resolved)
+}
+
+// Recipients is what reading the recipients of one item returns.
+type Recipients struct {
+	List     []Recipient
+	BccNames string // the Bcc list as Outlook shows it: names, joined with "; "
+}
+
+// Addresses are the lower case SMTP addresses of a message, by role, and People is everybody who is part of it: the
+// sender and every recipient, each address once.
+type Addresses struct {
+	To, Cc, Bcc []string
+	People      []string
+}
+
+// AddressesOf sorts the recipients by role and adds the sender. An entry without an address (or with a text that cannot
+// be one, see ValidAddress) is left out: such a person cannot be matched by address.
+func AddressesOf(senderEmail string, rs []Recipient) Addresses {
+	var a Addresses
+	add := func(list *[]string, addr string) {
+		if !ValidAddress(addr) {
+			return
+		}
+		addr = NormalizeAddress(addr)
+		if !slices.Contains(*list, addr) {
+			*list = append(*list, addr)
+		}
+		if !slices.Contains(a.People, addr) {
+			a.People = append(a.People, addr)
+		}
+	}
+	add(&[]string{}, senderEmail)
+	for _, r := range rs {
+		switch r.Kind {
+		case RcptTo:
+			add(&a.To, r.Address)
+		case RcptCc:
+			add(&a.Cc, r.Address)
+		case RcptBcc:
+			add(&a.Bcc, r.Address)
+		}
+	}
+	return a
+}
+
+// Scope says which mail somebody may see: all of it (the owner of the mailbox), or only the mail whose people include
+// one of the addresses.
+type Scope struct {
+	All   bool
+	Addrs []string // lower case addresses, used when All is false
+}
+
+// AllMail is the scope of the owner of the mailbox.
+func AllMail() Scope { return Scope{All: true} }
+
+// MailOf is the scope of somebody who may only see the mail they are part of. A text that is not an address (see
+// ValidAddress) is left out, so somebody whose account holds a placeholder instead of an address sees nothing.
+func MailOf(addrs ...string) Scope {
+	s := Scope{}
+	for _, a := range addrs {
+		if !ValidAddress(a) {
+			continue
+		}
+		if a = NormalizeAddress(a); !slices.Contains(s.Addrs, a) {
+			s.Addrs = append(s.Addrs, a)
+		}
+	}
+	return s
+}
+
+// Nothing reports whether the scope lets no mail through: it is not all mail and holds no address that can match.
+func (s Scope) Nothing() bool { return !s.All && len(s.Matchable()) == 0 }
+
+// Matchable returns the addresses of the scope that can match, in the stored form, each once. The condition of a query
+// is made from these and from nothing else.
+func (s Scope) Matchable() []string {
+	out := make([]string, 0, len(s.Addrs))
+	for _, a := range s.Addrs {
+		if !ValidAddress(a) {
+			continue
+		}
+		if a = NormalizeAddress(a); !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // Meta is what the bulk scan of a folder returns for one item: everything except the body and the attachment names.
 // The scan cuts long values at 255 characters (see Content).
@@ -31,6 +166,13 @@ type Content struct {
 	FullSubject string
 	FullToNames string
 	FullCcNames string
+
+	// Recipients are the recipients of the item with their SMTP addresses, and BccNames is the Bcc list as Outlook shows
+	// it (names, joined with "; "). RecipientsRead tells that the item was asked: an item can have no recipients at all,
+	// and an item that could not be read has none either, which is not the same.
+	Recipients     []Recipient
+	BccNames       string
+	RecipientsRead bool
 }
 
 // Message is one row of the index.
@@ -41,6 +183,28 @@ type Message struct {
 	Content
 	BodyTruncated bool
 	FetchError    string // not empty when the item could not be read; the body is then empty
+
+	// BccAddrs are the lower case addresses of the Bcc list. Only a message that is read from the index has them; they
+	// are for the owner of the mailbox, and a person who is only in the Bcc list of a message sees nobody else's.
+	BccAddrs []string
+}
+
+// People are the lower case addresses that make up who a message is about: the sender and everybody in To, Cc and Bcc,
+// each once. It is what a person is matched against to see the message. A message whose recipients were not read has the
+// sender only.
+func (m Message) People() []string {
+	var rs []Recipient
+	if m.RecipientsRead {
+		rs = m.Recipients
+	}
+	return AddressesOf(m.SenderEmail, rs).People
+}
+
+// RecipientsUpdate is what reading the recipients of a stored message brings: who it is about and the Bcc list.
+type RecipientsUpdate struct {
+	People   []string // lower case addresses: the sender and every recipient
+	BccAddrs []string
+	BccNames string
 }
 
 // Known is what the database holds about a stored message, for the comparison with the mailbox.
@@ -91,10 +255,12 @@ const (
 	AttError       = "error"        // Outlook could not save it, or it could not be stored
 )
 
-// PendingMessage is a stored message whose attachments are not saved yet.
+// PendingMessage is a stored message that a pass over the index still has to do: its attachments are not saved yet, or
+// its recipients are not read yet.
 type PendingMessage struct {
-	ID      int64
-	EntryID string
+	ID          int64
+	EntryID     string
+	SenderEmail string
 }
 
 // AttachmentRow is what the index records about one attachment of a message.
@@ -157,6 +323,10 @@ type SearchParams struct {
 	Sort        string    // "relevance" (default when there is a query) or "date"
 	Limit       int
 	Offset      int
+
+	// Scope is the mail the person may see. Its zero value lets nothing through: a search that forgot to say who is
+	// asking finds nothing instead of everything.
+	Scope Scope
 }
 
 // Hit is one search result.
@@ -200,6 +370,7 @@ type Status struct {
 	Attachments        int64  // distinct files the index knows
 	AttachmentBytes    int64  // their size
 	AttachmentsPending int64  // messages with attachments that are not saved yet
+	RecipientsPending  int64  // messages whose recipients are not read yet: until they are, people see less mail
 	Mailbox            string // the mailbox the schema is bound to, empty until the first sync
 }
 

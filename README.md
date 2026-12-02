@@ -2,9 +2,9 @@
 
 # MailLens
 
-Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer.
+Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer. Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.1.3** (see `VERSION`).
+Current version: **0.1.4** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -22,7 +22,14 @@ Current version: **0.1.3** (see `VERSION`).
   - `scripts\release.ps1`: the package, the folder and the zip, holds `docs\logo.md` and its preview and nothing of `docs\logo-alternatives`; the guard that stops the script when those are in the package was tried on stand-in folders (one item, a folder, a nested one);
   - the built `maillens.exe`: the icon resource holds 9 PNG images, and Windows returned the 16 to 256 px images; the page in Edge and Chrome, light and dark, served by a stand-in with the same security headers, shows the right logo file for each setting and requests the tab icon, and each logo file opened on its own is drawn in its colours.
   - Not looked at: the tab icon in a real browser tab, the icon in Explorer, in the task bar and in shortcuts, and the page in browsers other than Edge and Chrome.
-- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index (`attachments.dir` is not set in this machine's configuration yet); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); "Open in Outlook"; `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag).
+- **Verified for 0.1.4 (2026-12-02):** the web interface with a sign-in, who sees which mail, and the recipients of the mail (see [docs/web.md](docs/web.md)):
+  - `gofmt`, `go vet` and `go test ./...`: 359 tests pass and 43 are skipped without databases; with a scratch PostgreSQL 18.7 (`MAILLENS_TEST_PG`) 397 pass and 5 are skipped (the opt-in tests that need a real Outlook); the counts include the subtests;
+  - who sees what, for every kind of person (nobody signed in, the owner, a person, a person without an address or with a placeholder instead of one, a deactivated account, an account table that cannot be read) and every kind of request (page, search, message, attachment, folders, status), in the page with a fake table of accounts and in SQL against the real PostgreSQL: every shape of the search, a message and its attachments outside the scope (the same 404 as a message that does not exist), folders, counts, the candidates of the ranking, the folder and sender filters (their test fails when the parentheses around their OR groups are taken out), the state of the index refused to anybody but the owner, the recipients pass with its retries, and the upgrade of a schema made by 0.1.3;
+  - the sign-in against stand-ins: the Dash API and the sign-on service (signatures, answers made by Python, a redirect is not followed), the sessions in memory and in a Redis stand-in (`miniredis`), the limits, the origin, host and next-address checks, the Windows sign-in with its address rules (a proxy that hides its clients never gets the local relaxation), and the decoder of the sign-on answer against input that expands without end;
+  - **the real `maillens.exe` of the package**, started with the sign-in on against a scratch PostgreSQL and a stand-in of the Dash application (invented accounts and mail) and driven over HTTP (37 checks): sign-in and sign-out, the owner, a person, a person without an address, a deactivated account, the limit of failed sign-ins, the flags of the cookie behind a proxy header, the refusal of a foreign or `null` origin and of cross-site requests, and the log, which holds no address, no subject and no password; and without a sign-in: loopback names are answered, other and malformed Host names are refused;
+  - the pages in Edge (Playwright, against a stand-in server with invented mail): login, search, a message, the status dialog, the tour, the user guide, phone width, light and dark, English and Chinese, no script error;
+  - **a review by another agent** (`agy`, model neon, plan mode, one round: the authorization and what it reaches, then the sign-in and its clients), checked finding by finding against the code: 27 findings (9 and 18) and one note. 22 were fixed, each with a test of the new behaviour (for six of the more important ones the fix was taken out again and the test failed: the parentheses of the folder and sender filters, the limit on what a sign-on answer may expand to, redirects, the local relaxation behind a proxy, the check of the employee code, the old session at a new sign-in); 3 were fixed in part and the rest is documented (the table lock of migration 3, believing `X-Forwarded-Proto` from any peer, which can only make the sender's own cookie stricter, and the three spellings of one account in the limit); 1 was met only in part: the same few messages that fail for good could keep the older mail out of the recipients pass, and now wait 3 runs, kept in the memory of `serve` (the review suggested a column in the database); 1 is documented only (HSTS belongs to the proxy: an optional line in the nginx example). The note was not taken: nothing checks how old the time is that the sign-on service reports for a result (the token is random and used once, and a check would only fail with clock skew).
+- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index (`attachments.dir` is not set in this machine's configuration yet); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); "Open in Outlook"; `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag). For 0.1.4: reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`, which need your Outlook), distribution lists (their members are not expanded), how long the recipients pass takes on the real index of about 48,800 messages, the real Dash application, Windows sign-on service and Redis, a real reverse proxy, the pages in browsers other than Edge, and with a real picture server.
 
 ## Requirements
 
@@ -47,7 +54,7 @@ Current version: **0.1.3** (see `VERSION`).
 6. Full sync: `bin\maillens.exe sync`. For a large mailbox this takes hours. It can be stopped with Ctrl+C and continued later (it carries on with what is missing), the newest mail comes first, the text of a message is searchable before its attachments are saved, and `sync.pause_ms` slows it down to keep Outlook responsive.
 7. Daily use: `bin\maillens.exe serve` serves the search page **and keeps the index up to date** in a thread of its own, every `sync.interval_minutes`; the page shows what the thread is doing. To start it at log on, create a task in the Task Scheduler with the trigger "At log on", "Run only when user is logged on", and **without** "Run with highest privileges". With `outlook.start_if_needed` maillens starts Outlook itself (without a window) when it is not running, keeps it for as long as `serve` runs, and ends it with `serve`.
 
-Open `http://127.0.0.1:8765/` (or the address in `web.listen`).
+Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other people open the page, set `web.base_path`, a reverse proxy and the `auth` section: [docs/web.md](docs/web.md).
 
 ## Deploying to another machine
 
@@ -59,13 +66,13 @@ On the other machine: copy the folder (or unpack the zip), copy `config\maillens
 
 | Command | What it does |
 |---|---|
-| `check [-v]` | tests the configuration, PostgreSQL, the attachment folder, the mailbox of the schema and the connection to Outlook (reads a few rows and one message to time it) |
+| `check [-v]` | tests the configuration, PostgreSQL, the sign-in (the account table and the account of the owner, the Dash API, the Windows sign-on service, Redis; with `auth.enabled`), the attachment folder, the mailbox of the schema and the connection to Outlook (reads a few rows, one message and the recipients of a few to time it) |
 | `migrate` | creates or updates the tables (`sync`, `serve` and `gc` do it too) |
 | `sync` | copies mail from Outlook into PostgreSQL once, the mailbox first and then the `.pst` files, and saves the attachments; flags: `-limit N` (read at most N messages, and save the attachments of as many, in the whole run, newest first), `-store text`, `-folder text`, `-full` (scan every folder completely), `-retry-failed`, `-dry-run`, `-allow-mass-delete` |
-| `serve` | serves the search page and keeps the index up to date from Outlook in the background, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again; `serve -no-sync` only serves the page (needs no Outlook) |
+| `serve` | serves the search page (behind the sign-in when `auth.enabled`) and keeps the index up to date from Outlook in the background, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again; `serve -no-sync` only serves the page (needs no Outlook) |
 | `run` | the old name of `serve` |
 | `gc` | removes the attachment files that no message refers to any more (`serve` does it by itself every `attachments.gc_interval_hours`); flags: `-dry-run`, `-min-age 48h`, `-allow-mass-delete` |
-| `search <query>` | searches from the command line; flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` |
+| `search <query>` | searches all mail from the command line (it runs on the computer of the mailbox owner, without a sign-in); flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` |
 | `status` | what the index holds (messages, mailbox, attachments) and how the last sync went |
 | `version` | prints the version |
 
@@ -79,7 +86,7 @@ Words are combined with AND; `"an exact phrase"`, `a OR b` and `-excluded` work.
 
 - The primary Exchange mailbox and the `.pst` files attached to your Outlook. Shared mailboxes, the online archive, public folders and IMAP caches are not indexed. A `.pst` that is not attached to Outlook cannot be read: attach it in Outlook (File > Open & Export > Open Outlook Data File). A `.pst` on a share that another Outlook has open cannot be opened by a second one: it is skipped, with a warning, until the other lets go.
 - All mail folders except Deleted Items, Junk E-mail, Drafts, Outbox, system folders (Sync Issues, RSS Feeds, Conversation History and the like), hidden folders and the folders in `outlook.exclude_folders`. Calendar, contacts and tasks are not mail and are skipped.
-- Per message: folder, sender, recipients (as shown by Outlook), dates, size, importance, attachment **names**, and the body as plain text (cut at `sync.body_max_chars`). The attachments themselves are saved as files when `attachments.dir` is set (next section); their contents are not indexed.
+- Per message: folder, sender, recipients (as shown by Outlook, and their SMTP addresses, which decide who may see the message on a page with a sign-in), dates, size, importance, attachment **names**, and the body as plain text (cut at `sync.body_max_chars`). The attachments themselves are saved as files when `attachments.dir` is set (next section); their contents are not indexed.
 
 ## Attachments
 
@@ -105,11 +112,23 @@ A schema holds the mail of one mailbox. The first sync binds the schema to the p
 
 A message that is gone from Outlook is removed from the index (`sync.mirror_deletions`, on by default). Because a missing store looks the same as deleted mail, there are safeguards: nothing is deleted from a store whose scan was incomplete, and a run that would remove more than `sync.mass_delete_min` messages and more than `sync.mass_delete_percent` of the store is refused (`maillens sync -allow-mass-delete` applies it anyway). Moving a mail to another folder is recognised (by its Message-ID and time of delivery) and does not read it again; reading or flagging a mail does not either. With `mirror_deletions` off nothing is ever removed and the index becomes an archive. Details: `docs/design.md`.
 
+## The web page and who sees what
+
+Without the `auth` settings the page is for you alone: it listens on a loopback address, answers loopback names only, and shows all mail.
+
+With `auth.enabled` the page can be served to other people, behind a reverse proxy that ends TLS (`web.base_path`, `web.trusted_proxies`, `web.allowed_hosts`). Nothing is shown before a sign-in: an account and a password that the Dash application checks, or Windows single sign-on. The person is found in the table `T_USER_ALL` by employee code, and:
+
+- the **active** account whose e-mail address is `auth.owner_email` (the owner of the mailbox) is the **administrator**: it sees all mail, the Bcc lists, the state of the index and "Open in Outlook";
+- every other active account sees only the mail in which its e-mail address is the sender or a To, Cc or Bcc recipient (matched by address, never by display name); it sees no Bcc list except its own address, and only the folders and counts of that mail;
+- an account without an e-mail address, a deactivated account, and a table that cannot be read show nothing.
+
+The SMTP addresses of the recipients are read from Outlook: for new mail together with the mail, for the mail indexed before 0.1.4 by a pass in the background (newest first, in the slices of `attachments.slice_minutes`), so until that pass has finished people see less than they will. A distribution list is one recipient: only mail addressed to the list itself matches its address. Setup, an nginx example, every key, the rules in detail and what is not verified: [docs/web.md](docs/web.md).
+
 ## Privacy and security
 
-- Nothing leaves your computer. maillens makes no network connection except to your PostgreSQL.
-- The search page listens on a loopback address only (other values of `web.listen` are refused), answers only requests addressed to a loopback name, only reads, and sets no CORS headers. An attachment is only sent as a download.
-- Logs and error messages contain counts, folder paths and error codes, never subjects, bodies, addresses or attachment names.
+- Mail text never leaves your computer. The network connections of maillens are those to your PostgreSQL and, with `auth.enabled`, those of the sign-in: the Dash application (the account and password a person types, nothing else), the Windows sign-on service, Redis (the sessions) and the table of accounts (read only, its password column is never read).
+- Without `auth.enabled` the search page listens on a loopback address only (other values of `web.listen` are refused), answers only requests addressed to a loopback name, only reads, and sets no CORS headers. With `auth.enabled` it may listen on another address, behind a reverse proxy that ends TLS; every page and every call then needs a signed-in person, and a person sees only the mail they were part of. An attachment is only sent as a download, and only to a person who may see its message.
+- Logs and error messages contain counts, folder paths, error codes, the employee code of the person asking and the id of a message, never subjects, bodies, addresses, attachment names or what was searched for.
 - **The database holds the text of all your mail in clear, and the attachment folder holds all your attachments in clear.** Protect both like the mailbox (disk encryption, access rights; the attachment folder must not be readable by groups that can read your other folders). If your backup scripts cover these folders, decide whether they belong in them.
 
 ## Configuration (`config\maillens.json`)
@@ -144,8 +163,21 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | `attachments.slice_minutes` | `10` | one run of `serve` spends at most this long on attachments, then looks for new mail and carries on; `0`: no limit (`maillens sync` has none) |
 | `attachments.gc_interval_hours` | `24` | `serve` removes unreferenced files this often; `0`: only `maillens gc` |
 | `attachments.gc_min_age_hours` | `24` | the clean up leaves younger files alone |
-| `web.listen` | `127.0.0.1:8765` | must be a loopback address |
+| `web.listen` | `127.0.0.1:8765` | must be a loopback address unless `auth.enabled` |
 | `web.page_size` | `50` | results per page |
+| `web.base_path` | empty | the prefix when a reverse proxy serves the page below a path, for example `/maillens`; the proxy keeps it |
+| `web.trusted_proxies` | `["127.0.0.1", "::1"]` | proxies (addresses or networks such as `10.0.0.0/8`) whose `X-Forwarded-For` is believed |
+| `web.allowed_hosts` | `[]` | with `auth.enabled`: the host names the page answers to; empty: any |
+| `web.photo_url_template` | `/api/static/hr/{ee_code}.webp` | the picture of a person, an address below the same host; empty: initials only |
+| `auth.enabled` | `false` | turns the sign-in on |
+| `auth.owner_email` | empty | the e-mail address of the mailbox owner: the active account with this address is the administrator |
+| `auth.session_hours` | `24` | how long an idle sign-in stays valid (1 to 168) |
+| `auth.password_login` | `true` | the login page asks for an account and a password |
+| `auth.dash_api_url` / `dash_api_salt` | empty | the API of the Dash application including `/api`, and its `api.salt_3`: they check passwords and find the person behind a Windows sign-in |
+| `auth.sso_server` / `sso_salt` | empty | the host of the Windows single sign-on service and its `api.salt_2`; empty: no Windows sign-in |
+| `auth.sso_require_same_ip` | `true` | a Windows sign-in only counts for the address it was started from |
+| `auth.users.host` / `port` / `database` / `user` / `password` / `sslmode` / `schema` / `table` | empty / `5432` / `Auth` / empty / empty / `disable` / empty / `T_USER_ALL` | the table of accounts, read only; an empty schema uses the search path of the connection |
+| `auth.redis.host` / `port` / `db` / `password` | empty / `6379` / `0` / empty | where the sessions are kept; an empty host keeps them in memory |
 | `search.max_candidates` | `5000` | matches ranked by relevance |
 | `log.dir` / `log.level` | `logs` / `info` | one file per day; `debug`, `info`, `warn`, `error` |
 
@@ -160,6 +192,11 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | `check` hangs at "reading a message" | Outlook shows a security prompt (programmatic access). Answer it, or see File > Options > Trust Center > Trust Center Settings > Programmatic Access. |
 | `web server: listen tcp ... bind: ...` | Another program uses the port (the Baidu Pinyin input method listens on 8765, for example). Set `web.listen` to a free port such as `127.0.0.1:8766`. |
 | `the password is wrong or missing` | Set `postgres.password` or `MAILLENS_PG_PASSWORD`. |
+| `sign-in: ...` when `serve` starts | The account table, Redis or an `auth.*` setting cannot be used; `maillens check` shows which part. |
+| the login page says "This account is not active" | The newest row of the account in `T_USER_ALL` is not activated. Ask the administrator of the Dash application. |
+| a person sees nothing, with the notice that the account has no e-mail address | Its `Email` in `T_USER_ALL` is empty. Only an e-mail address lets a person see mail. |
+| a person does not see a mail they were on | The recipients pass has not reached it yet (`maillens status`, the log lines "recipients progress"), the recipient was a name that never resolved to an SMTP address, or the mail went to a distribution list they are in (only the address of the list matches). |
+| `check`: `accounts FAILED ... no active account has the address in auth.owner_email` | Nobody would be the administrator. Set `auth.owner_email` to the address that the owner has in the account table. |
 | `the database does not exist` | Create it (Setup, step 1). |
 | `another sync is already running` | `maillens serve` or another `maillens sync` is working on the same database. |
 | `refusing to remove this many messages` | A store or folder may be missing from Outlook (a detached `.pst`?). Check with `maillens check -v`; if the removal is intended: `maillens sync -allow-mass-delete`. |
@@ -170,7 +207,7 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 
 ## Limits
 
-Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; "Open in Outlook" is a best-effort link. Full list: `docs/design.md`.
+Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; "Open in Outlook" is a best-effort link; on a page with a sign-in a person is matched to mail by e-mail address only, so mail to a distribution list that they are in is not theirs, and until the recipients pass has finished (after the update to 0.1.4) people see less mail than they will. Full list: `docs/design.md` and `docs/web.md`.
 
 ## Development
 
@@ -184,7 +221,7 @@ go test ./internal/store/pg/              # needs a SCRATCH PostgreSQL: it creat
 
 The tests against a **real Outlook** (`internal/source/outlook`, `TestOutlook...`) need `MAILLENS_TEST_OUTLOOK=1`, Outlook closed (the test starts its own, without a window, at its own privilege level), nobody starting Outlook meanwhile, and for `TestOutlookEndToEnd` also `MAILLENS_TEST_PG`. They attach a scratch `maillens-test-*.pst` with invented mail to your profile, work only with it, and remove it at the end; a crashed run's store is removed by the next run. They never write to the real mailbox (read `AGENTS.md`, 10.9, before changing them).
 
-Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/attach` (the attachment folder), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (search page), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build, release and the icon generator). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
+Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/attach` (the attachment folder), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (pages and API), `internal/auth` (sessions, sign-in, guards), `internal/access` (who sees which mail), `internal/accounts` (the table of accounts), `internal/dashapi` and `internal/pyobj` (the Dash application and Windows sign-on service), `internal/i18n` (English and Chinese texts), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build, release and the icon generator). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
 
 ---
 
@@ -192,9 +229,9 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 # MailLens
 
-在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。
+在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.1.3**（见 `VERSION`）。
+当前版本：**0.1.4**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -212,7 +249,14 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - `scripts\release.ps1`：发布包（文件夹和 zip）里有 `docs\logo.md` 和它的预览图，没有任何 `docs\logo-alternatives` 的内容；在包里发现这些就中止脚本的保险检查，在替身文件夹上试过（一个文件、一个文件夹、嵌套的文件夹）；
   - 构建出的 `maillens.exe`：图标资源里有 9 张 PNG 图像，Windows 返回了 16 到 256 px 的图像；页面在 Edge 和 Chrome 里的浅色和深色效果，由发送相同安全头的替身服务器提供，页头在两种设置下都显示了正确的标志文件，浏览器也请求了标签页图标，两个标志文件单独打开时也都画出各自的颜色。
   - 没有看过：标签页图标在真实浏览器标签页里的样子，图标在资源管理器、任务栏和快捷方式里的样子，以及页面在 Edge 和 Chrome 以外的浏览器里的样子。
-- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引的附件（这台机器的配置里还没有设置 `attachments.dir`）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；"在 Outlook 中打开"；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。
+- **0.1.4 已验证（2026-12-02）：** 带登录的网页界面、谁能看哪些邮件，以及邮件的收件人（见 [docs/web.md](docs/web.md)）：
+  - `gofmt`、`go vet` 和 `go test ./...`：没有数据库时 359 个测试通过、43 个跳过；有临时的 PostgreSQL 18.7（`MAILLENS_TEST_PG`）时 397 个通过、5 个跳过（需要真实 Outlook 的、要主动开启的测试）；数字包含子测试；
+  - 谁能看什么，对每一种人（没有登录的人、邮箱主人、普通人、没有地址或地址处是占位符的人、已停用的账号、读不出来的账号表）和每一种请求（页面、搜索、邮件、附件、文件夹、状态），在页面里用假的账号表测试，在 SQL 里对真实 PostgreSQL 测试：每一种搜索、范围之外的邮件及其附件（与不存在的邮件同样的 404）、文件夹、数量、排序的候选项、文件夹和发件人过滤（把它们的 OR 组外面的括号拿掉时，它的测试会失败）、对邮箱主人之外的任何人拒绝的索引状态、带重试的收件人阶段，以及升级 0.1.3 创建的 schema；
+  - 登录部分对替身的验证：Dash API 和单点登录服务（签名、Python 生成的应答、不跟随重定向）、会话在内存和 Redis 替身（`miniredis`）里、各种限制、来源、主机和 next 地址的检查、Windows 登录及其地址规则（隐藏客户端的代理永远得不到本机的宽容），以及单点登录应答的解码器对无限膨胀的输入的处理；
+  - **发布包里真正的 `maillens.exe`**：在登录打开的情况下启动，对着临时的 PostgreSQL 和 Dash 应用的替身（虚构的账号和邮件），通过 HTTP 驱动（37 项检查）：登录和退出登录、主人、普通人、没有地址的人、已停用的账号、登录失败的次数限制、代理头之后 Cookie 的标志、对陌生的或 `null` 来源以及跨站请求的拒绝，以及日志（里面没有地址、主题和口令）；没有登录时：回环名称能访问，其他的和格式错误的 Host 名被拒绝；
+  - 页面在 Edge 里（Playwright，对着带虚构邮件的替身服务器）：登录、搜索、一封邮件、状态对话框、导览、使用手册、手机宽度、浅色和深色、英文和中文，没有脚本错误；
+  - **另一个 agent 的审查**（`agy`，模型 neon，plan 模式，一轮：先是授权及其触及的部分，然后是登录及其客户端），逐条对照代码核实：27 条意见（9 条和 18 条）和一条备注。22 条已修复，每一条都有一个检验新行为的测试（其中六条较重要的还把修复拿掉再试了一遍，测试都失败了：文件夹和发件人过滤的括号、单点登录应答可展开的上限、重定向、代理之后的本机宽容、工号的检查、再次登录时的旧会话）；3 条部分修复，其余写入文档（迁移 3 的表锁、对任何来源都相信 `X-Forwarded-Proto`——它只会让发送者自己的 Cookie 更严格——以及一个账号的三种写法在次数限制里的计数）；1 条只解决了一部分：总是失败的那几封邮件可能让更旧的邮件进不了收件人阶段，现在它们会等 3 次运行，记在 `serve` 的内存里（审查建议的是数据库里的一列）；1 条只写入文档（HSTS 属于代理：nginx 示例里有一行可选的）。那条备注没有采纳：没有检查单点登录服务为一个结果报告的时间有多旧（令牌是随机的而且只用一次，检查只会在时钟有偏差时失败）。
+- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引的附件（这台机器的配置里还没有设置 `attachments.dir`）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；"在 Outlook 中打开"；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。0.1.4 方面：读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行，这两项需要你的 Outlook）、通讯组列表（成员不会被展开）、收件人阶段在约 48,800 封邮件的真实索引上要花多久、真实的 Dash 应用、Windows 单点登录服务和 Redis、真实的反向代理、页面在 Edge 以外的浏览器里的样子，以及有真实头像服务器时的样子。
 
 ## 要求
 
@@ -237,7 +281,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 6. 完整同步：`bin\maillens.exe sync`。大邮箱要花几个小时。可以按 Ctrl+C 停下，之后继续（会接着处理缺少的部分）；最新的邮件在最前面；邮件的文本先于它的附件变得可搜索；`sync.pause_ms` 可以放慢速度，让 Outlook 保持流畅。
 7. 日常使用：`bin\maillens.exe serve` 提供搜索页，**并且在自己的线程里让索引保持最新**，每隔 `sync.interval_minutes` 同步一次；页面会显示这个线程在做什么。要在登录时启动，请在任务计划程序里创建任务：触发器选"登录时"，选"只在用户登录时运行"，并且**不要**勾选"使用最高权限运行"。设置 `outlook.start_if_needed` 后，Outlook 没在运行时 maillens 会自己启动它（没有窗口），在 `serve` 运行期间一直保持，并随 `serve` 一起结束。
 
-打开 `http://127.0.0.1:8765/`（或 `web.listen` 里的地址）。
+打开 `http://127.0.0.1:8765/`（或 `web.listen` 里的地址）。要让其他人打开页面，请设置 `web.base_path`、反向代理和 `auth` 部分：[docs/web.md](docs/web.md)。
 
 ## 部署到另一台机器
 
@@ -249,13 +293,13 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 | 命令 | 作用 |
 |---|---|
-| `check [-v]` | 测试配置、PostgreSQL、附件文件夹、schema 所属的邮箱以及与 Outlook 的连接（读取几行和一封邮件来计时） |
+| `check [-v]` | 测试配置、PostgreSQL、登录（账号表和主人的账号、Dash API、Windows 单点登录服务、Redis；`auth.enabled` 时）、附件文件夹、schema 所属的邮箱以及与 Outlook 的连接（读取几行、一封邮件和其中几封的收件人来计时） |
 | `migrate` | 创建或更新表（`sync`、`serve`、`gc` 也会执行） |
 | `sync` | 把邮件从 Outlook 复制到 PostgreSQL 一次，先邮箱，再 `.pst` 文件，并保存附件；参数：`-limit N`（整次运行最多读 N 封，并为同样多的邮件保存附件，最新的在前）、`-store 文字`、`-folder 文字`、`-full`（完整扫描每个文件夹）、`-retry-failed`、`-dry-run`、`-allow-mass-delete` |
-| `serve` | 提供搜索页，并在后台让索引与 Outlook 保持一致，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试；`serve -no-sync` 只提供页面（不需要 Outlook） |
+| `serve` | 提供搜索页（`auth.enabled` 时在登录之后），并在后台让索引与 Outlook 保持一致，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试；`serve -no-sync` 只提供页面（不需要 Outlook） |
 | `run` | `serve` 的旧名字 |
 | `gc` | 删除没有任何邮件引用的附件文件（`serve` 每隔 `attachments.gc_interval_hours` 自己会做）；参数：`-dry-run`、`-min-age 48h`、`-allow-mass-delete` |
-| `search <查询>` | 在命令行搜索；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page` |
+| `search <查询>` | 在命令行搜索全部邮件（它在邮箱主人的电脑上运行，不需要登录）；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page` |
 | `status` | 索引里有什么（邮件、邮箱、附件），以及上次同步的情况 |
 | `version` | 打印版本 |
 
@@ -269,7 +313,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 - 主 Exchange 邮箱，以及挂载到 Outlook 的 `.pst` 文件。共享邮箱、联机存档、公共文件夹和 IMAP 缓存不索引。没有挂载到 Outlook 的 `.pst` 读不了：请在 Outlook 里挂载（文件 > 打开和导出 > 打开 Outlook 数据文件）。别的 Outlook 正打开着的共享上的 `.pst`，第二个 Outlook 打不开：它会（带警告）被跳过，直到另一个放手。
 - 所有邮件文件夹，除了已删除邮件、垃圾邮件、草稿、发件箱、系统文件夹（同步问题、RSS 源、对话历史之类）、隐藏文件夹以及 `outlook.exclude_folders` 里的文件夹。日历、联系人和任务不是邮件，会被跳过。
-- 每封邮件：文件夹、发件人、收件人（按 Outlook 显示的）、日期、大小、重要性、附件**名称**，以及纯文本正文（超过 `sync.body_max_chars` 的部分会被截断）。设置了 `attachments.dir` 时，附件本身会保存为文件（见下一节）；附件内容不索引。
+- 每封邮件：文件夹、发件人、收件人（按 Outlook 显示的，以及他们的 SMTP 地址，有登录的页面靠它决定谁能看这封邮件）、日期、大小、重要性、附件**名称**，以及纯文本正文（超过 `sync.body_max_chars` 的部分会被截断）。设置了 `attachments.dir` 时，附件本身会保存为文件（见下一节）；附件内容不索引。
 
 ## 附件
 
@@ -295,11 +339,23 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在 Outlook 中消失的邮件会从索引中删除（`sync.mirror_deletions`，默认开启）。因为"存储不见了"与"邮件被删除"看起来完全一样，所以设置了保护措施：扫描不完整的存储不会删除任何东西；一次运行如果要删除超过 `sync.mass_delete_min` 封并且超过该存储 `sync.mass_delete_percent` 的邮件，会被拒绝（`maillens sync -allow-mass-delete` 可强制执行）。把邮件移到另一个文件夹会被识别出来（按 Message-ID 和送达时间），不会重新读取；阅读或标记邮件也不会触发重新读取。关闭 `mirror_deletions` 后永远不会删除任何东西，索引就成了存档。详见 `docs/design.md`。
 
+## 网页以及谁能看什么
+
+没有 `auth` 设置时，页面只给你一个人用：它监听回环地址，只应答回环名称，显示全部邮件。
+
+设置 `auth.enabled` 后，页面可以提供给其他人，放在终结 TLS 的反向代理后面（`web.base_path`、`web.trusted_proxies`、`web.allowed_hosts`）。登录之前什么也不显示：账号加口令（由 Dash 应用检查），或 Windows 单点登录。这个人会按工号在表 `T_USER_ALL` 里找到，然后：
+
+- 邮箱地址等于 `auth.owner_email` 的**已启用**账号（邮箱的主人）是**管理员**：看到全部邮件、密送（Bcc）名单、索引的状态和"在 Outlook 中打开"；
+- 其他已启用账号只看到邮箱地址是发件人，或 To、Cc、Bcc 收件人的邮件（按地址匹配，绝不按显示名）；除了自己的地址，看不到密送名单，文件夹和数量也只涉及这些邮件；
+- 没有邮箱地址的账号、已停用的账号，以及读不出来的账号表，什么也不显示。
+
+收件人的 SMTP 地址是从 Outlook 读出来的：新邮件随邮件一起读，0.1.4 之前索引的邮件由后台的一个阶段补读（最新的在前，按 `attachments.slice_minutes` 的时间片），所以在这个阶段完成之前，人们能看到的比最终的少。通讯组列表是一个收件人：只有发给列表本身的邮件才匹配列表的地址。安装、nginx 示例、每个配置键、详细规则以及未验证的内容：[docs/web.md](docs/web.md)。
+
 ## 隐私与安全
 
-- 任何内容都不离开你的电脑。maillens 除了连接你的 PostgreSQL，不建立任何网络连接。
-- 搜索页只监听回环地址（`web.listen` 的其他取值会被拒绝），只应答发往回环名称的请求，只读，并且不设置 CORS 头。附件只作为下载发送。
-- 日志和错误信息里只有数量、文件夹路径和错误码，绝不包含主题、正文、地址或附件名。
+- 邮件文本绝不离开你的电脑。maillens 的网络连接是连到你的 PostgreSQL，以及（`auth.enabled` 时）登录用的那些：Dash 应用（人输入的账号和口令，别无他物）、Windows 单点登录服务、Redis（会话）和账号表（只读，从不读它的口令列）。
+- 没有 `auth.enabled` 时，搜索页只监听回环地址（`web.listen` 的其他取值会被拒绝），只应答发往回环名称的请求，只读，并且不设置 CORS 头。有 `auth.enabled` 时，它可以在终结 TLS 的反向代理后面监听其他地址；这时每个页面和每次调用都需要已登录的人，而一个人只能看到自己参与的邮件。附件只作为下载发送，而且只发给能看到所属邮件的人。
+- 日志和错误信息里只有数量、文件夹路径、错误码、提问者的工号和邮件的 id，绝不包含主题、正文、地址、附件名或搜索的内容。
 - **数据库里是你全部邮件的明文，附件文件夹里是你全部附件的明文。** 要像保护邮箱一样保护两者（磁盘加密、访问权限；附件文件夹不要让能读你其他文件夹的组也能读）。如果你的备份脚本覆盖了这些文件夹，请决定它们是否应该被备份。
 
 ## 配置（`config\maillens.json`）
@@ -334,8 +390,21 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `attachments.slice_minutes` | `10` | `serve` 的一次运行最多花这么久保存附件，然后去找新邮件，再接着做；`0`：不限（`maillens sync` 不受限） |
 | `attachments.gc_interval_hours` | `24` | `serve` 每隔这么久删除没人引用的文件；`0`：只用 `maillens gc` |
 | `attachments.gc_min_age_hours` | `24` | 清理时不动更新的文件 |
-| `web.listen` | `127.0.0.1:8765` | 必须是回环地址 |
+| `web.listen` | `127.0.0.1:8765` | 除非 `auth.enabled`，必须是回环地址 |
 | `web.page_size` | `50` | 每页结果数 |
+| `web.base_path` | 空 | 反向代理把页面放在某个路径之下时的前缀，例如 `/maillens`；代理要保留它 |
+| `web.trusted_proxies` | `["127.0.0.1", "::1"]` | 其 `X-Forwarded-For` 会被相信的代理（地址或 `10.0.0.0/8` 这样的网段） |
+| `web.allowed_hosts` | `[]` | `auth.enabled` 时：页面应答的主机名；空：任意 |
+| `web.photo_url_template` | `/api/static/hr/{ee_code}.webp` | 人的头像，同一主机之下的地址；空：只显示首字母 |
+| `auth.enabled` | `false` | 打开登录 |
+| `auth.owner_email` | 空 | 邮箱主人的邮箱地址：地址等于它的已启用账号是管理员 |
+| `auth.session_hours` | `24` | 空闲的登录保持有效多久（1 到 168） |
+| `auth.password_login` | `true` | 登录页要求输入账号和口令 |
+| `auth.dash_api_url` / `dash_api_salt` | 空 | Dash 应用的 API（含 `/api`）及其 `api.salt_3`：用来检查口令，以及找出 Windows 登录对应的人 |
+| `auth.sso_server` / `sso_salt` | 空 | Windows 单点登录服务的主机及其 `api.salt_2`；空：没有 Windows 登录 |
+| `auth.sso_require_same_ip` | `true` | Windows 登录只对发起它的那个地址有效 |
+| `auth.users.host` / `port` / `database` / `user` / `password` / `sslmode` / `schema` / `table` | 空 / `5432` / `Auth` / 空 / 空 / `disable` / 空 / `T_USER_ALL` | 账号表，只读；schema 为空时使用连接的 search path |
+| `auth.redis.host` / `port` / `db` / `password` | 空 / `6379` / `0` / 空 | 会话保存在哪里；host 为空时保存在内存里 |
 | `search.max_candidates` | `5000` | 按相关度排序的匹配数 |
 | `log.dir` / `log.level` | `logs` / `info` | 每天一个文件；`debug`、`info`、`warn`、`error` |
 
@@ -350,6 +419,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `check` 卡在 "reading a message" | Outlook 弹出了安全提示（编程访问）。请回答它，或查看 文件 > 选项 > 信任中心 > 信任中心设置 > 编程访问。 |
 | `web server: listen tcp ... bind: ...` | 端口被别的程序占用（例如百度拼音输入法监听 8765）。把 `web.listen` 改成空闲端口，如 `127.0.0.1:8766`。 |
 | `the password is wrong or missing` | 设置 `postgres.password` 或 `MAILLENS_PG_PASSWORD`。 |
+| `serve` 启动时出现 `sign-in: ...` | 账号表、Redis 或某个 `auth.*` 设置用不了；`maillens check` 会显示是哪一部分。 |
+| 登录页提示 "此账号未启用" | 该账号在 `T_USER_ALL` 里最新的一行没有启用。请联系 Dash 应用的管理员。 |
+| 某人什么也看不到，并提示账号没有邮箱地址 | 它在 `T_USER_ALL` 里的 `Email` 是空的。只有邮箱地址才能让一个人看到邮件。 |
+| 某人看不到自己在收件人里的邮件 | 收件人阶段还没处理到它（`maillens status`，日志里的 "recipients progress"）；收件人是一个从未解析成 SMTP 地址的名字；或者邮件发给了他所在的通讯组列表（只有列表自己的地址会匹配）。 |
+| `check`：`accounts FAILED ... no active account has the address in auth.owner_email` | 这样就没有人是管理员。把 `auth.owner_email` 设成主人在账号表里的地址。 |
 | `the database does not exist` | 创建它（安装与使用，第 1 步）。 |
 | `another sync is already running` | `maillens serve` 或另一个 `maillens sync` 正在处理同一个数据库。 |
 | `refusing to remove this many messages` | 可能是 Outlook 里缺了某个存储或文件夹（`.pst` 被卸载了？）。用 `maillens check -v` 检查；如果确实要删除：`maillens sync -allow-mass-delete`。 |
@@ -360,7 +434,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 ## 限制
 
-只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；"在 Outlook 中打开"是尽力而为的链接。完整列表见 `docs/design.md`。
+只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；"在 Outlook 中打开"是尽力而为的链接；有登录的页面只按邮箱地址把人与邮件对应起来，所以发给他所在的通讯组列表的邮件不算他的，而且在收件人阶段完成之前（升级到 0.1.4 之后），人们能看到的邮件比最终的少。完整列表见 `docs/design.md` 和 `docs/web.md`。
 
 ## 开发
 
@@ -374,4 +448,4 @@ go test ./internal/store/pg/              # 需要一个临时的 PostgreSQL：�
 
 针对**真实 Outlook** 的测试（`internal/source/outlook`，`TestOutlook...`）需要 `MAILLENS_TEST_OUTLOOK=1`、Outlook 处于关闭状态（测试会自己启动一个无窗口的，权限级别与测试相同）、期间没有人启动 Outlook；`TestOutlookEndToEnd` 还需要 `MAILLENS_TEST_PG`。它们会把一个装着虚构邮件的临时 `maillens-test-*.pst` 挂到你的配置文件上，只对它操作，结束时移除；崩溃的运行留下的存储会由下一次运行移除。它们绝不会写入真实邮箱（修改之前请先读 `AGENTS.md` 10.9）。
 
-目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/attach`（附件文件夹）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（搜索页）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建、发布和图标生成）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。
+目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/attach`（附件文件夹）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（页面和 API）、`internal/auth`（会话、登录、守卫）、`internal/access`（谁能看哪些邮件）、`internal/accounts`（账号表）、`internal/dashapi` 和 `internal/pyobj`（Dash 应用和 Windows 单点登录服务）、`internal/i18n`（中英文文字）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建、发布和图标生成）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。

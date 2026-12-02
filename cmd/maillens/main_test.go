@@ -72,3 +72,21 @@ func TestOneLineKeepsAnErrorOnALine(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestPrintResultSaysWhatBecameOfTheRecipients(t *testing.T) {
+	var out bytes.Buffer
+	printResult(&out, engine.Result{Recipients: engine.RecipientsResult{Messages: 5, Failed: 1, Gone: 2}}, false)
+	if got := out.String(); !strings.Contains(got, "recipients: 5 message(s) read, 1 failed, 2 vanished") || strings.Contains(got, "stopped early") {
+		t.Errorf("%s", got)
+	}
+	out.Reset()
+	printResult(&out, engine.Result{Recipients: engine.RecipientsResult{Failed: 10, Abandoned: 400}}, false)
+	if got := out.String(); !strings.Contains(got, "stopped early with 400 message(s) left") {
+		t.Errorf("a pass that gave up says so: %s", got)
+	}
+	out.Reset()
+	printResult(&out, engine.Result{Added: 1}, false)
+	if strings.Contains(out.String(), "recipients:") {
+		t.Errorf("a run that read no recipients says nothing about them: %s", out.String())
+	}
+}

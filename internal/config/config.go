@@ -24,6 +24,7 @@ type Config struct {
 	Sync        Sync        `json:"sync"`
 	Attachments Attachments `json:"attachments"`
 	Web         Web         `json:"web"`
+	Auth        Auth        `json:"auth"`
 	Search      Search      `json:"search"`
 	Log         Log         `json:"log"`
 
@@ -114,10 +115,25 @@ type Attachments struct {
 	GCMinAgeHours   int `json:"gc_min_age_hours"`
 }
 
-// Web is the search page. It only listens on the loopback interface: the index holds the text of all mail.
+// Web is the search page. Without the auth settings it only listens on the loopback interface: the index holds the text
+// of all mail and a page without a sign-in must not be reachable from other computers.
 type Web struct {
+	// Listen is host:port. It must be a loopback address unless auth.enabled is true.
 	Listen   string `json:"listen"`
 	PageSize int    `json:"page_size"`
+	// BasePath is the address prefix when a reverse proxy serves the page below a path, for example "/maillens". It is
+	// empty when the page is served at the root of its address. The prefix is kept by the proxy (the program answers
+	// below it).
+	BasePath string `json:"base_path"`
+	// TrustedProxies are the reverse proxies (addresses or networks) whose X-Forwarded-For header is believed. The
+	// address of the browser is taken from it only for a connection that comes from one of them.
+	TrustedProxies []string `json:"trusted_proxies"`
+	// AllowedHosts are the host names the page answers to when auth.enabled is true; empty answers to any. Without the
+	// auth settings only loopback names are accepted, whatever this says.
+	AllowedHosts []string `json:"allowed_hosts"`
+	// PhotoURLTemplate is where the pictures of people are, {ee_code} is replaced by the employee code. It must be an
+	// address below the same host (the page only loads pictures from itself). Empty shows the initials only.
+	PhotoURLTemplate string `json:"photo_url_template"`
 }
 
 // Search tunes the queries.
@@ -145,7 +161,15 @@ func Default() Config {
 		Attachments: Attachments{
 			SkipTypes: slices.Clone(DefaultSkipTypes), MinFreeMB: 2048, SliceMinutes: 10, GCIntervalHours: 24, GCMinAgeHours: 24,
 		},
-		Web:    Web{Listen: "127.0.0.1:8765", PageSize: 50},
+		Web: Web{
+			Listen: "127.0.0.1:8765", PageSize: 50,
+			TrustedProxies: []string{"127.0.0.1", "::1"}, PhotoURLTemplate: DefaultPhotoURLTemplate,
+		},
+		Auth: Auth{
+			SessionHours: 24, PasswordLogin: true, SSORequireSameIP: true,
+			Users: Users{Port: 5432, Database: "Auth", SSLMode: "disable", Table: "T_USER_ALL"},
+			Redis: Redis{Port: 6379},
+		},
 		Search: Search{MaxCandidates: 5000},
 		Log:    Log{Dir: "logs", Level: "info"},
 	}
@@ -228,6 +252,7 @@ func parse(data []byte, path string) (*Config, error) {
 	for i, t := range cfg.Attachments.SkipTypes {
 		cfg.Attachments.SkipTypes[i] = normalizeType(t)
 	}
+	cfg.normalizeWebAndAuth()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -299,11 +324,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("attachments.skip_types: %q is not a file type (letters and digits, at most 10, without the dot)", t)
 		}
 	}
-	if c.Web.PageSize < 1 || c.Web.PageSize > 200 {
-		return errors.New("web.page_size must be between 1 and 200")
+	if err := c.validateWeb(); err != nil {
+		return err
 	}
-	if err := checkLoopback(c.Web.Listen); err != nil {
-		return fmt.Errorf("web.listen: %w", err)
+	if err := c.validateAuth(); err != nil {
+		return err
 	}
 	if c.Search.MaxCandidates < 100 {
 		return errors.New("search.max_candidates must be at least 100")
@@ -316,8 +341,8 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// checkLoopback refuses an address that other computers could reach: the page shows the text of all mail and has no
-// sign-in.
+// checkLoopback refuses an address that other computers could reach: the page shows the text of all mail and, without the
+// auth settings, has no sign-in.
 func checkLoopback(listen string) error {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -332,7 +357,19 @@ func checkLoopback(listen string) error {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return fmt.Errorf("%q is not a loopback address: the page has no sign-in, so it only listens on 127.0.0.1, ::1 or localhost", host)
+	return fmt.Errorf("%q is not a loopback address: without the auth settings the page has no sign-in, so it only listens on 127.0.0.1, ::1 or localhost (auth.enabled opens it to other computers)", host)
+}
+
+// checkListen checks the shape of host:port only; the host may be any address the machine has.
+func checkListen(listen string) error {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("%q is not host:port", listen)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("port %q is not valid", port)
+	}
+	return nil
 }
 
 // DSN returns the whole database target as ONE connection string. Parse this string and nothing else: patching the

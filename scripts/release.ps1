@@ -114,6 +114,7 @@ $stay = @(Get-ChildItem -LiteralPath (Join-Path $pkg 'docs') -Recurse -Force | W
 if ($stay.Count -gt 0) { throw "the package holds something that stays in the repository: $($stay[0].FullName)" }
 $example = Get-Content -LiteralPath (Join-Path $pkg 'config\maillens.example.json') -Raw
 if ($example -notmatch '"password"\s*:\s*""') { throw 'config\maillens.example.json holds a password' }
+if ($example -match '"(password|dash_api_salt|sso_salt)"\s*:\s*"[^"]') { throw 'config\maillens.example.json holds a password or a salt' }
 
 # the zip and the checksums
 $sums = @()

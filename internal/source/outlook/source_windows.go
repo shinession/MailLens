@@ -500,7 +500,8 @@ func (s *Source) ListMeta(ctx context.Context, f source.Folder, opt source.ListO
 	})
 }
 
-// Fetch reads the body, the attachment names and the values the scan cuts (subject and recipients) of one item.
+// Fetch reads the body, the attachment names, the recipients with their SMTP addresses and the values the scan cuts
+// (subject and recipient names) of one item.
 // Reading a body can ask Outlook's security prompt for permission when no up to date antivirus program is registered;
 // "maillens check" tests for that.
 func (s *Source) Fetch(ctx context.Context, storeKey, entryID string, hasAttachments bool) (model.Content, error) {
@@ -527,6 +528,13 @@ func (s *Source) Fetch(ctx context.Context, storeKey, entryID string, hasAttachm
 		c.FullSubject, _ = item.str("Subject")
 		c.FullToNames, _ = item.str("To")
 		c.FullCcNames, _ = item.str("CC")
+		// The recipients decide who may see the message. When they cannot be read the message is stored without them and
+		// the recipients pass of the next run reads them again.
+		if rs, rerr := readRecipients(item); rerr == nil {
+			c.Recipients, c.BccNames, c.RecipientsRead = rs.List, rs.BccNames, true
+		} else {
+			s.log.Debug("the recipients are not available", "error", rerr)
+		}
 		if hasAttachments {
 			names, aerr := attachmentNames(item)
 			if aerr != nil {

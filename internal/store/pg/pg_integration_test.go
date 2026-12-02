@@ -105,7 +105,7 @@ func TestSearchRanksFiltersAndHighlights(t *testing.T) {
 		return r
 	}
 
-	r := search(model.SearchParams{Query: "invoice"})
+	r := search(model.SearchParams{Scope: model.AllMail(), Query: "invoice"})
 	if got := ids(r.Hits); len(got) != 2 || got[0] != "Invoice 4711 for November" || got[1] != "Lunch" {
 		t.Errorf("relevance: a subject match must outrank a body match, got %v", got)
 	}
@@ -116,64 +116,64 @@ func TestSearchRanksFiltersAndHighlights(t *testing.T) {
 		t.Error("two candidates are not a truncated set")
 	}
 
-	if got := ids(search(model.SearchParams{Query: "invoice", Sort: "date"}).Hits); len(got) != 2 || got[0] != "Lunch" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "invoice", Sort: "date"}).Hits); len(got) != 2 || got[0] != "Lunch" {
 		t.Errorf("date order: newest first, got %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: "attaching"}).Hits); len(got) != 1 || got[0] != "Invoice 4711 for November" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "attaching"}).Hits); len(got) != 1 || got[0] != "Invoice 4711 for November" {
 		t.Errorf("stemming: attaching must find attached, got %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: `"payment due"`}).Hits); len(got) != 1 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: `"payment due"`}).Hits); len(got) != 1 {
 		t.Errorf("phrase: got %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: "invoice -lunch"}).Hits); len(got) != 1 || got[0] != "Invoice 4711 for November" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "invoice -lunch"}).Hits); len(got) != 1 || got[0] != "Invoice 4711 for November" {
 		t.Errorf("exclusion: got %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: "invoice_4711"}).Hits); len(got) != 1 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "invoice_4711"}).Hits); len(got) != 1 {
 		t.Errorf("an attachment file name must be searchable: got %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: "jane"}).Hits); len(got) != 1 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "jane"}).Hits); len(got) != 1 {
 		t.Errorf("the sender name must be searchable: got %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: "zebra"}).Hits); len(got) != 0 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "zebra"}).Hits); len(got) != 0 {
 		t.Errorf("no match, no hits: got %v", got)
 	}
 
 	// filters, with and without a query
-	if got := ids(search(model.SearchParams{From: "JANE"}).Hits); len(got) != 1 || got[0] != "Invoice 4711 for November" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), From: "JANE"}).Hits); len(got) != 1 || got[0] != "Invoice 4711 for November" {
 		t.Errorf("from is case insensitive: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Since: day(11, 21)}).Hits); len(got) != 1 || got[0] != "Lunch" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Since: day(11, 21)}).Hits); len(got) != 1 || got[0] != "Lunch" {
 		t.Errorf("since: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Until: day(11, 21)}).Hits); len(got) != 3 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Until: day(11, 21)}).Hits); len(got) != 3 {
 		t.Errorf("until is exclusive: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Folder: `box\Inbox`}).Hits); len(got) != 2 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Folder: `box\Inbox`}).Hits); len(got) != 2 {
 		t.Errorf("a folder includes the folders below it: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Folder: `box\Inbox\Social`}).Hits); len(got) != 1 || got[0] != "Lunch" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Folder: `box\Inbox\Social`}).Hits); len(got) != 1 || got[0] != "Lunch" {
 		t.Errorf("a subfolder alone: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Folder: `box\100%_done`}).Hits); len(got) != 1 || got[0] != "Special folder" {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Folder: `box\100%_done`}).Hits); len(got) != 1 || got[0] != "Special folder" {
 		t.Errorf("LIKE characters in a folder name must be literal: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Folder: `box\100`}).Hits); len(got) != 0 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Folder: `box\100`}).Hits); len(got) != 0 {
 		t.Errorf("a name prefix is not a folder: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Attachments: true}).Hits); len(got) != 1 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Attachments: true}).Hits); len(got) != 1 {
 		t.Errorf("attachments only: %v", got)
 	}
-	if got := ids(search(model.SearchParams{Query: "invoice", Folder: `archive\Inbox`}).Hits); len(got) != 0 {
+	if got := ids(search(model.SearchParams{Scope: model.AllMail(), Query: "invoice", Folder: `archive\Inbox`}).Hits); len(got) != 0 {
 		t.Errorf("query and folder together: %v", got)
 	}
-	browse := search(model.SearchParams{})
+	browse := search(model.SearchParams{Scope: model.AllMail()})
 	if got := ids(browse.Hits); len(got) != 4 || got[0] != "Lunch" || got[3] != "Special folder" {
 		t.Errorf("browse without a query is newest first: %v", got)
 	}
 
 	// paging
-	page1 := search(model.SearchParams{Limit: 3})
-	page2 := search(model.SearchParams{Limit: 3, Offset: 3})
+	page1 := search(model.SearchParams{Scope: model.AllMail(), Limit: 3})
+	page2 := search(model.SearchParams{Scope: model.AllMail(), Limit: 3, Offset: 3})
 	if len(page1.Hits) != 3 || !page1.HasMore || len(page2.Hits) != 1 || page2.HasMore {
 		t.Errorf("paging: %d/%v and %d/%v", len(page1.Hits), page1.HasMore, len(page2.Hits), page2.HasMore)
 	}
@@ -189,14 +189,14 @@ func TestRelevanceIsBoundedAndSaysSo(t *testing.T) {
 	if err := d.Upsert(context.Background(), msgs); err != nil {
 		t.Fatal(err)
 	}
-	r, err := d.Search(context.Background(), model.SearchParams{Query: "quarterly", Limit: 200})
+	r, err := d.Search(context.Background(), model.SearchParams{Scope: model.AllMail(), Query: "quarterly", Limit: 200})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !r.Truncated || len(r.Hits) != 100 {
 		t.Errorf("relevance ranks the newest 100 only and says so: truncated=%v hits=%d", r.Truncated, len(r.Hits))
 	}
-	r, err = d.Search(context.Background(), model.SearchParams{Query: "quarterly", Sort: "date", Limit: 200})
+	r, err = d.Search(context.Background(), model.SearchParams{Scope: model.AllMail(), Query: "quarterly", Sort: "date", Limit: 200})
 	if err != nil || len(r.Hits) != 150 || r.Truncated {
 		t.Errorf("sorting by date is not bounded: hits=%d truncated=%v err=%v", len(r.Hits), r.Truncated, err)
 	}
@@ -222,7 +222,7 @@ func TestKnownMoveUpdateDelete(t *testing.T) {
 	if err := d.UpdateMeta(ctx, []model.MetaUpdate{{ID: a.ID, FolderPath: `box\Inbox`, ModifiedAt: day(12, 1), Importance: 2}}); err != nil {
 		t.Fatal(err)
 	}
-	if m, err := d.Message(ctx, a.ID); err != nil || !m.ModifiedAt.Equal(day(12, 1)) || m.Importance != 2 || m.Subject != "Invoice 4711 for November" {
+	if m, err := d.Message(ctx, a.ID, model.AllMail()); err != nil || !m.ModifiedAt.Equal(day(12, 1)) || m.Importance != 2 || m.Subject != "Invoice 4711 for November" {
 		t.Errorf("after UpdateMeta: %+v err %v", m, err)
 	}
 
@@ -233,14 +233,14 @@ func TestKnownMoveUpdateDelete(t *testing.T) {
 	if _, still := known["A"]; still || known["A2"].ID != a.ID || known["A2"].FolderPath != `box\Archive` {
 		t.Errorf("after Move: %+v", known)
 	}
-	if r, _ := d.Search(ctx, model.SearchParams{Query: "invoice", Folder: `box\Archive`, Limit: 10}); len(r.Hits) != 1 {
+	if r, _ := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: "invoice", Folder: `box\Archive`, Limit: 10}); len(r.Hits) != 1 {
 		t.Errorf("a moved message is found in its new folder: %v", ids(r.Hits))
 	}
 
 	if err := d.Delete(ctx, []int64{a.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Message(ctx, a.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := d.Message(ctx, a.ID, model.AllMail()); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a deleted message is gone, got %v", err)
 	}
 	if err := d.Delete(ctx, nil); err != nil {
@@ -261,10 +261,10 @@ func TestUpsertReplacesTheSameEntry(t *testing.T) {
 	if len(known) != 1 {
 		t.Fatalf("same store and entry id is one row, got %d", len(known))
 	}
-	if r, _ := d.Search(ctx, model.SearchParams{Query: "alpha", Limit: 10}); len(r.Hits) != 0 {
+	if r, _ := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: "alpha", Limit: 10}); len(r.Hits) != 0 {
 		t.Error("the old text must not be searchable any more")
 	}
-	if r, _ := d.Search(ctx, model.SearchParams{Query: "beta", Limit: 10}); len(r.Hits) != 1 {
+	if r, _ := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: "beta", Limit: 10}); len(r.Hits) != 1 {
 		t.Error("the new text must be searchable")
 	}
 }
@@ -288,14 +288,14 @@ func TestTextThatCouldBreakTheInsert(t *testing.T) {
 	if err := d.Upsert(ctx, []model.Message{nul, huge}); err != nil {
 		t.Fatalf("such text must be stored: %v", err)
 	}
-	if r, _ := d.Search(ctx, model.SearchParams{Query: "firstword", Limit: 10}); len(r.Hits) != 1 {
+	if r, _ := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: "firstword", Limit: 10}); len(r.Hits) != 1 {
 		t.Errorf("the start of a huge body is searchable: %v", ids(r.Hits))
 	}
-	if r, _ := d.Search(ctx, model.SearchParams{Query: "omega", Limit: 10}); len(r.Hits) != 1 {
+	if r, _ := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: "omega", Limit: 10}); len(r.Hits) != 1 {
 		t.Errorf("a NUL separates words instead of gluing them together: %v", ids(r.Hits))
 	}
 	known, _ := d.Known(ctx, testStore)
-	m, err := d.Message(ctx, known["H1"].ID)
+	m, err := d.Message(ctx, known["H1"].ID, model.AllMail())
 	if err != nil || len(m.Body) != sb.Len() {
 		t.Errorf("the whole body is stored even though only the start is indexed: %d of %d, err %v", len(m.Body), sb.Len(), err)
 	}
@@ -312,7 +312,7 @@ func TestIdentifiersInAngleBracketsAreSearchable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, word := range []string{"abc123", "ABC123", "grm155r71c104ka88d", "error", "enter", "alert", "lot77", "jane@example.com"} {
-		r, err := d.Search(ctx, model.SearchParams{Query: word, Limit: 10})
+		r, err := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: word, Limit: 10})
 		if err != nil || len(r.Hits) != 1 {
 			t.Errorf("%q must be found: %d hits, err %v", word, len(r.Hits), err)
 			continue
@@ -321,7 +321,7 @@ func TestIdentifiersInAngleBracketsAreSearchable(t *testing.T) {
 			t.Errorf("the match inside the brackets is marked in the snippet: %q", r.Hits[0].Snippet)
 		}
 	}
-	m, err := d.Message(ctx, 1)
+	m, err := d.Message(ctx, 1, model.AllMail())
 	if err != nil || !strings.Contains(m.Body, "<ABC123>") {
 		t.Errorf("the stored body keeps the brackets: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestFailedFetchIsRemembered(t *testing.T) {
 	if !known["F1"].FetchFailed {
 		t.Error("a failed fetch must be flagged, so that the next run does not read it again by accident")
 	}
-	if r, _ := d.Search(ctx, model.SearchParams{Query: "unreadable", Limit: 10}); len(r.Hits) != 1 {
+	if r, _ := d.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: "unreadable", Limit: 10}); len(r.Hits) != 1 {
 		t.Error("its subject is still searchable")
 	}
 }
@@ -367,7 +367,7 @@ func TestStatusFoldersAndRunLog(t *testing.T) {
 	seed(t, d)
 	ctx := context.Background()
 
-	st, err := d.Status(ctx)
+	st, err := d.Status(ctx, model.AllMail())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,11 +378,11 @@ func TestStatusFoldersAndRunLog(t *testing.T) {
 	if err := d.RecordRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	st, _ = d.Status(ctx)
+	st, _ = d.Status(ctx, model.AllMail())
 	if st.LastRun == nil || st.LastRun.Added != 4 || st.LastRun.Deleted != 1 || st.LastRun.Kind != "sync" || !st.LastRun.FinishedAt.Equal(run.FinishedAt) {
 		t.Errorf("last run: %+v", st.LastRun)
 	}
-	folders, err := d.Folders(ctx)
+	folders, err := d.Folders(ctx, model.AllMail())
 	if err != nil || len(folders) != 4 {
 		t.Fatalf("folders: %v err %v", folders, err)
 	}

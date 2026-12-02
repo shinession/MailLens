@@ -43,6 +43,8 @@ func cmdSearch(args []string, stdout, stderr io.Writer) int {
 	p := model.SearchParams{
 		Query: strings.Join(fs.Args(), " "), From: *from, Folder: *folder, Attachments: *attach,
 		Sort: *sortBy, Limit: max(1, min(*n, 200)), Offset: (max(1, *page) - 1) * max(1, min(*n, 200)),
+		// the command line runs on the computer of the mailbox owner, with the settings of the owner: all mail
+		Scope: model.AllMail(),
 	}
 	if p.Sort != "date" {
 		p.Sort = "relevance"
@@ -134,7 +136,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "schema %q does not exist yet: run 'maillens migrate' or 'maillens sync'\n", cfg.Postgres.Schema)
 		return 0
 	}
-	st, err := db.Status(ctx)
+	st, err := db.Status(ctx, model.AllMail())
 	if err != nil {
 		fmt.Fprintln(stderr, "maillens:", err)
 		return 1
@@ -153,6 +155,9 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "; %s message(s) with attachments still to be saved", commas(st.AttachmentsPending))
 		}
 		fmt.Fprintln(stdout)
+	}
+	if st.RecipientsPending > 0 {
+		fmt.Fprintf(stdout, "recipients: %s message(s) whose recipients are still to be read (until then people with a sign-in see less mail)\n", commas(st.RecipientsPending))
 	}
 	if r := st.LastRun; r != nil {
 		fmt.Fprintf(stdout, "last sync : %s, took %s: added %d, updated %d, moved %d, deleted %d, unreadable %d\n",

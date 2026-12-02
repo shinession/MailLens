@@ -61,7 +61,7 @@ func TestAVersionOneSchemaIsUpgradedInPlace(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].EntryID != "OLD" {
 		t.Errorf("a message stored before attachments existed is pending: %v %v", pending, err)
 	}
-	st, err := d.Status(ctx)
+	st, err := d.Status(ctx, model.AllMail())
 	if err != nil || st.Messages != 1 || st.AttachmentsPending != 1 || st.Mailbox != "" {
 		t.Errorf("%+v %v", st, err)
 	}
@@ -74,13 +74,13 @@ func TestBindMailbox(t *testing.T) {
 	if err := d.BindMailbox(ctx, "mailbox:me", false); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := d.Status(ctx); st.Mailbox != "" {
+	if st, _ := d.Status(ctx, model.AllMail()); st.Mailbox != "" {
 		t.Error("checking does not bind")
 	}
 	if err := d.BindMailbox(ctx, "mailbox:me", true); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := d.Status(ctx); st.Mailbox != "mailbox:me" {
+	if st, _ := d.Status(ctx, model.AllMail()); st.Mailbox != "mailbox:me" {
 		t.Errorf("bound to %q", st.Mailbox)
 	}
 	if err := d.BindMailbox(ctx, "mailbox:me", true); err != nil {
@@ -92,7 +92,7 @@ func TestBindMailbox(t *testing.T) {
 	if !errors.Is(err, store.ErrMailboxMismatch) || !errors.As(err, &mm) || mm.Bound != "mailbox:me" || mm.Got != "mailbox:you" {
 		t.Errorf("another mailbox is refused: %v", err)
 	}
-	if st, _ := d.Status(ctx); st.Mailbox != "mailbox:me" {
+	if st, _ := d.Status(ctx, model.AllMail()); st.Mailbox != "mailbox:me" {
 		t.Error("a refused binding changes nothing")
 	}
 }
@@ -109,7 +109,7 @@ func TestASchemaFromBeforeTheBindingBelongsToTheMailboxOfItsMessages(t *testing.
 	if err := d.BindMailbox(ctx, testStore, true); err != nil {
 		t.Errorf("the mailbox of the messages binds it: %v", err)
 	}
-	if st, _ := d.Status(ctx); st.Mailbox != testStore {
+	if st, _ := d.Status(ctx, model.AllMail()); st.Mailbox != testStore {
 		t.Errorf("bound to %q", st.Mailbox)
 	}
 }
@@ -222,7 +222,7 @@ func TestAttachmentsArePendingUntilSavedAndSharedBetweenMessages(t *testing.T) {
 		t.Errorf("both are done: %v", left)
 	}
 
-	refs, err := d.MessageAttachments(ctx, pending[0].ID)
+	refs, err := d.MessageAttachments(ctx, pending[0].ID, model.AllMail())
 	if err != nil || len(refs) != 2 || refs[0].UID != uidA || refs[0].FileName != "Report.pdf" || refs[1].UID != "" || refs[1].State != model.AttSkippedType || refs[1].Size != 99 {
 		t.Errorf("%+v %v", refs, err)
 	}
@@ -234,7 +234,7 @@ func TestAttachmentsArePendingUntilSavedAndSharedBetweenMessages(t *testing.T) {
 	if err := d.SaveAttachments(ctx, pending[0].ID, []model.AttachmentRow{rowsOf(uidB, "other.xlsx", 1)}); err != nil {
 		t.Fatal(err)
 	}
-	refs, _ = d.MessageAttachments(ctx, pending[0].ID)
+	refs, _ = d.MessageAttachments(ctx, pending[0].ID, model.AllMail())
 	if len(refs) != 1 || refs[0].UID != uidB {
 		t.Errorf("%+v", refs)
 	}
@@ -354,7 +354,7 @@ func TestDeletingAMessageLeavesTheFileRecordForTheCleanUp(t *testing.T) {
 	if err := d.Delete(ctx, []int64{p[1].ID}); err != nil { // the message that has both
 		t.Fatal(err)
 	}
-	if refs, _ := d.MessageAttachments(ctx, p[1].ID); len(refs) != 0 {
+	if refs, _ := d.MessageAttachments(ctx, p[1].ID, model.AllMail()); len(refs) != 0 {
 		t.Error("the records of a deleted message go with it")
 	}
 	orphans, err := d.Orphans(ctx, future)
@@ -392,7 +392,7 @@ func TestStatusCountsTheAttachments(t *testing.T) {
 	if err := d.SaveAttachments(ctx, p[0].ID, []model.AttachmentRow{rowsOf(uidA, "a.pdf", 1)}); err != nil {
 		t.Fatal(err)
 	}
-	st, err := d.Status(ctx)
+	st, err := d.Status(ctx, model.AllMail())
 	if err != nil || st.Attachments != 1 || st.AttachmentBytes != 10 || st.AttachmentsPending != 1 {
 		t.Errorf("%+v %v", st, err)
 	}

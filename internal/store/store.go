@@ -16,6 +16,9 @@ var (
 	ErrLocked = errors.New("another sync is already running")
 	// ErrNotFound means the message does not exist.
 	ErrNotFound = errors.New("message not found")
+	// ErrOwnerOnly means a read that only the owner of the mailbox may do (the state of the whole index) was asked for
+	// with a scope that is not all mail.
+	ErrOwnerOnly = errors.New("only the owner of the mailbox may read that")
 	// ErrMailboxMismatch means the schema belongs to another mailbox. Use errors.As with *MailboxMismatch for the names.
 	ErrMailboxMismatch = errors.New("the schema belongs to another mailbox")
 )
@@ -63,16 +66,33 @@ type Writer interface {
 	// SaveAttachments replaces the attachment records of a message and marks its attachments as done. It returns
 	// ErrNotFound when the message no longer exists.
 	SaveAttachments(ctx context.Context, messageID int64, rows []model.AttachmentRow) error
+
+	// PendingRecipients returns the stored messages of a store whose recipients were not read yet, newest first. A
+	// message that could not be read is left out: there is nothing to open.
+	PendingRecipients(ctx context.Context, storeKey string) ([]model.PendingMessage, error)
+	// SaveRecipients stores who a message is about and its Bcc list, and marks its recipients as done. It returns
+	// ErrNotFound when the message no longer exists.
+	SaveRecipients(ctx context.Context, messageID int64, u model.RecipientsUpdate) error
 }
 
-// Reader is what the web page and the command line search need.
+// Reader is what the web page and the command line search need. Everything that returns mail takes the scope of the
+// person who asks: mail outside the scope does not exist for them. The zero scope lets nothing through.
 type Reader interface {
+	// Search finds mail inside p.Scope.
 	Search(ctx context.Context, p model.SearchParams) (model.SearchResult, error)
-	Message(ctx context.Context, id int64) (model.Message, error)
-	// MessageAttachments lists the attachments of a stored message in Outlook's order.
-	MessageAttachments(ctx context.Context, id int64) ([]model.AttachmentRef, error)
-	Status(ctx context.Context) (model.Status, error)
-	Folders(ctx context.Context) ([]model.FolderCount, error)
+	// Message returns one message, or ErrNotFound when it does not exist or is outside the scope (the two cannot be told
+	// apart, so a person cannot find out which numbers are taken).
+	Message(ctx context.Context, id int64, scope model.Scope) (model.Message, error)
+	// MessageAttachments lists the attachments of a stored message in Outlook's order. A message outside the scope has
+	// none.
+	MessageAttachments(ctx context.Context, id int64, scope model.Scope) ([]model.AttachmentRef, error)
+	// Status describes the whole index. Only the owner of the mailbox may see that: any scope but all mail gets
+	// ErrOwnerOnly, so the rule does not rest on the caller alone.
+	Status(ctx context.Context, scope model.Scope) (model.Status, error)
+	// Count is the number of messages inside the scope.
+	Count(ctx context.Context, scope model.Scope) (int64, error)
+	// Folders lists the folders that hold mail inside the scope, with the number of those messages.
+	Folders(ctx context.Context, scope model.Scope) ([]model.FolderCount, error)
 }
 
 // AttachmentIndex is what the clean up of the attachment folder needs.

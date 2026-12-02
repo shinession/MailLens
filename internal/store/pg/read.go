@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,19 +12,26 @@ import (
 	"maillens/internal/store"
 )
 
-// Message returns one stored message with its whole body.
-func (d *DB) Message(ctx context.Context, id int64) (model.Message, error) {
+// Message returns one stored message with its whole body, or store.ErrNotFound when there is none with that id inside the
+// scope.
+func (d *DB) Message(ctx context.Context, id int64, scope model.Scope) (model.Message, error) {
 	var m model.Message
 	var received, modified *time.Time
 	var importance int16
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	where := whereOf("m.id = "+arg(id), scopeCond(scope, "m", arg))
 	err := d.pool.QueryRow(ctx, d.q(`
-		SELECT id, store_key, entry_id, folder_path, internet_message_id, subject, sender_name, sender_email,
-			to_names, cc_names, received_at, modified_at, size_bytes, importance, has_attachments,
-			attachment_names, body, body_truncated, fetch_error
-		FROM {s}.message WHERE id = $1`), id).Scan(
+		SELECT m.id, m.store_key, m.entry_id, m.folder_path, m.internet_message_id, m.subject, m.sender_name, m.sender_email,
+			m.to_names, m.cc_names, m.received_at, m.modified_at, m.size_bytes, m.importance, m.has_attachments,
+			m.attachment_names, m.body, m.body_truncated, m.fetch_error, m.bcc_names, m.bcc_addrs
+		FROM {s}.message m`+where), args...).Scan(
 		&m.ID, &m.StoreKey, &m.EntryID, &m.FolderPath, &m.InternetMessageID, &m.Subject, &m.SenderName, &m.SenderEmail,
 		&m.ToNames, &m.CcNames, &received, &modified, &m.SizeBytes, &importance, &m.HasAttachments,
-		&m.AttachmentNames, &m.Body, &m.BodyTruncated, &m.FetchError)
+		&m.AttachmentNames, &m.Body, &m.BodyTruncated, &m.FetchError, &m.BccNames, &m.BccAddrs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Message{}, store.ErrNotFound
 	}
@@ -40,8 +48,12 @@ func (d *DB) Message(ctx context.Context, id int64) (model.Message, error) {
 	return m, nil
 }
 
-// Status describes the index: how many messages, from when to when, how big, and the last sync run.
-func (d *DB) Status(ctx context.Context) (model.Status, error) {
+// Status describes the index: how many messages, from when to when, how big, and the last sync run. It describes the
+// whole index, so it is for the scope of all mail only; any other scope is refused (store.ErrOwnerOnly).
+func (d *DB) Status(ctx context.Context, scope model.Scope) (model.Status, error) {
+	if !scope.All {
+		return model.Status{}, store.ErrOwnerOnly
+	}
 	var s model.Status
 	var oldest, newest *time.Time
 	if err := d.pool.QueryRow(ctx, d.q(`SELECT count(*), min(received_at), max(received_at) FROM {s}.message`)).Scan(&s.Messages, &oldest, &newest); err != nil {
@@ -71,6 +83,12 @@ func (d *DB) Status(ctx context.Context) (model.Status, error) {
 			return s, err
 		}
 	}
+	if v, _ := d.SchemaVersion(ctx); v >= 3 { // who a message is about is stored from schema version 3 on
+		// the same condition as PendingRecipients: a message that could not be read has nothing to open
+		if err := d.pool.QueryRow(ctx, d.q(`SELECT count(*) FROM {s}.message WHERE recipients_done_at IS NULL AND fetch_error = ''`)).Scan(&s.RecipientsPending); err != nil {
+			return s, err
+		}
+	}
 	var r model.RunRecord
 	err := d.pool.QueryRow(ctx, d.q(`
 		SELECT started_at, finished_at, kind, added, updated, moved, deleted, failed, note
@@ -87,9 +105,28 @@ func (d *DB) Status(ctx context.Context) (model.Status, error) {
 	return s, nil
 }
 
-// Folders lists the folders of the index with their message counts.
-func (d *DB) Folders(ctx context.Context) ([]model.FolderCount, error) {
-	rows, err := d.pool.Query(ctx, d.q(`SELECT folder_path, count(*) FROM {s}.message GROUP BY folder_path ORDER BY folder_path`))
+// Count is the number of messages inside the scope.
+func (d *DB) Count(ctx context.Context, scope model.Scope) (int64, error) {
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	where := whereOf(scopeCond(scope, "m", arg))
+	var n int64
+	err := d.pool.QueryRow(ctx, d.q(`SELECT count(*) FROM {s}.message m`+where), args...).Scan(&n)
+	return n, err
+}
+
+// Folders lists the folders that hold mail inside the scope with the number of those messages.
+func (d *DB) Folders(ctx context.Context, scope model.Scope) ([]model.FolderCount, error) {
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	where := whereOf(scopeCond(scope, "m", arg))
+	rows, err := d.pool.Query(ctx, d.q(`SELECT m.folder_path, count(*) FROM {s}.message m`+where+` GROUP BY m.folder_path ORDER BY m.folder_path`), args...)
 	if err != nil {
 		return nil, err
 	}

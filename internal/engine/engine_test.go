@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -48,8 +49,14 @@ type fakeSource struct {
 	attErr   map[string]error     // Attachments fails for the item
 	attCalls []string
 
-	cancelAfter int // cancel the context after this many reads, 0 for never
-	cancel      context.CancelFunc
+	rcpts     map[string]model.Recipients // the recipients of an item, by entry id; Fetch hands them over too
+	rcptErr   map[string]error            // Recipients fails for the item
+	rcptCalls []string                    // the items whose recipients were asked for by the recipients pass
+	order     []string                    // "recipients:<entry>" and "attachments:<entry>" in the order they were asked for
+
+	cancelAfter     int // cancel the context after this many reads, 0 for never
+	cancelAfterRcpt int // the same for the recipients pass
+	cancel          context.CancelFunc
 }
 
 func (f *fakeSource) Stores(context.Context) ([]source.Store, error) { return f.stores, nil }
@@ -85,6 +92,7 @@ func (f *fakeSource) Count(_ context.Context, fo source.Folder) (int, error) {
 }
 func (f *fakeSource) Attachments(_ context.Context, _, entryID string, want func(source.Attachment) (string, bool)) ([]source.AttachmentOutcome, error) {
 	f.attCalls = append(f.attCalls, entryID)
+	f.order = append(f.order, "attachments:"+entryID)
 	if err := f.attErr[entryID]; err != nil {
 		return nil, err
 	}
@@ -113,7 +121,26 @@ func (f *fakeSource) Fetch(_ context.Context, _, entryID string, _ bool) (model.
 	if err := f.fetchErr[entryID]; err != nil {
 		return model.Content{}, err
 	}
-	return f.content[entryID], nil
+	c := f.content[entryID]
+	if rs, ok := f.rcpts[entryID]; ok { // reading an item reads its recipients too
+		c.Recipients, c.BccNames, c.RecipientsRead = rs.List, rs.BccNames, true
+	}
+	return c, nil
+}
+func (f *fakeSource) Recipients(ctx context.Context, _, entryID string) (model.Recipients, error) {
+	f.rcptCalls = append(f.rcptCalls, entryID)
+	f.order = append(f.order, "recipients:"+entryID)
+	if f.cancelAfterRcpt > 0 && len(f.rcptCalls) >= f.cancelAfterRcpt {
+		f.cancel()
+	}
+	if err := f.rcptErr[entryID]; err != nil {
+		return model.Recipients{}, err
+	}
+	rs, ok := f.rcpts[entryID]
+	if !ok {
+		return model.Recipients{}, nil // an item without recipients
+	}
+	return rs, nil
 }
 func (f *fakeSource) Close() error { return nil }
 
@@ -122,6 +149,11 @@ type fakeRow struct {
 	m       model.Message
 	attDone bool                  // the attachments were looked at
 	atts    []model.AttachmentRow // their records
+
+	rcptDone bool     // the recipients were read (with the mail, or by the recipients pass)
+	people   []string // who the message is about
+	bccAddrs []string
+	bccNames string
 }
 
 type fakeDB struct {
@@ -132,6 +164,9 @@ type fakeDB struct {
 	states  map[string]model.ScanState // storeKey|folder path
 	mailbox string                     // the bound mailbox
 	saves   int                        // how often scan states were saved
+
+	rcptSaves   int   // how often the recipients of a message were saved by the recipients pass
+	rcptSaveErr error // SaveRecipients fails with this
 }
 
 func newFakeDB() *fakeDB {
@@ -214,6 +249,39 @@ func (d *fakeDB) PendingAttachments(_ context.Context, storeKey string, retry bo
 	return out, nil
 }
 
+func (d *fakeDB) PendingRecipients(_ context.Context, storeKey string) ([]model.PendingMessage, error) {
+	var rows []*fakeRow
+	for _, r := range d.rows {
+		if r.m.StoreKey == storeKey && !r.rcptDone && r.m.FetchError == "" {
+			rows = append(rows, r)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].m.ReceivedAt.Equal(rows[j].m.ReceivedAt) {
+			return rows[i].m.ReceivedAt.After(rows[j].m.ReceivedAt)
+		}
+		return rows[i].id > rows[j].id
+	})
+	out := make([]model.PendingMessage, len(rows))
+	for i, r := range rows {
+		out[i] = model.PendingMessage{ID: r.id, EntryID: r.m.EntryID, SenderEmail: r.m.SenderEmail}
+	}
+	return out, nil
+}
+
+func (d *fakeDB) SaveRecipients(_ context.Context, id int64, u model.RecipientsUpdate) error {
+	if d.rcptSaveErr != nil {
+		return d.rcptSaveErr
+	}
+	r := d.byID(id)
+	if r == nil {
+		return store.ErrNotFound
+	}
+	r.rcptDone, r.people, r.bccAddrs, r.bccNames = true, u.People, u.BccAddrs, u.BccNames
+	d.rcptSaves++
+	return nil
+}
+
 func (d *fakeDB) SaveAttachments(_ context.Context, id int64, rows []model.AttachmentRow) error {
 	r := d.byID(id)
 	if r == nil {
@@ -255,8 +323,23 @@ func (d *fakeDB) Upsert(_ context.Context, msgs []model.Message) error {
 				r.attDone = false
 			}
 			r.m = m
+			if m.RecipientsRead { // the recipients of the last good read are the truth
+				r.rcptDone, r.people, r.bccAddrs, r.bccNames = true, m.People(), model.AddressesOf(m.SenderEmail, m.Recipients).Bcc, m.BccNames
+			} else {
+				// a failed read keeps what is known, adds the sender the message has now and waits for the pass again
+				r.rcptDone = false
+				for _, p := range m.People() {
+					if !slices.Contains(r.people, p) {
+						r.people = append(r.people, p)
+					}
+				}
+			}
 		} else {
-			d.rows[k] = &fakeRow{id: d.nextID, m: m}
+			row := &fakeRow{id: d.nextID, m: m, people: m.People()}
+			if m.RecipientsRead {
+				row.rcptDone, row.bccAddrs, row.bccNames = true, model.AddressesOf(m.SenderEmail, m.Recipients).Bcc, m.BccNames
+			}
+			d.rows[k] = row
 			d.nextID++
 		}
 	}
@@ -328,6 +411,7 @@ func newWorld() *world {
 			stores: []source.Store{st}, folders: map[string][]source.Folder{}, items: map[string][]model.Meta{},
 			content: map[string]model.Content{}, scanErr: map[string]error{}, fetchErr: map[string]error{},
 			extra: map[string]int{}, atts: map[string][]fakeAtt{}, attErr: map[string]error{},
+			rcpts: map[string]model.Recipients{}, rcptErr: map[string]error{},
 		},
 		db: newFakeDB(),
 	}

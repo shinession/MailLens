@@ -40,6 +40,10 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 	hasQuery := strings.TrimSpace(p.Query) != ""
 	tsq := ""
 	var conds []string
+	// who may see the mail comes first: it is part of every shape of the search, the candidates of the ranking included
+	if c := scopeCond(p.Scope, "m", arg); c != "" {
+		conds = append(conds, c)
+	}
 	if hasQuery {
 		tsq = "websearch_to_tsquery('english', " + arg(p.Query) + ")"
 		conds = append(conds, "m.search @@ "+tsq)
@@ -107,6 +111,9 @@ FROM ` + tbl + ` m` + where + ` ORDER BY ` + byDate + ` LIMIT ` + limit + ` OFFS
 // Search runs one search.
 func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResult, error) {
 	start := time.Now()
+	if p.Scope.Nothing() { // nothing to find, whatever is asked
+		return model.SearchResult{Took: time.Since(start)}, nil
+	}
 	if p.Limit < 1 {
 		p.Limit = 50
 	}

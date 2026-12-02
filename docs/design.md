@@ -1,6 +1,6 @@
 # English
 
-**Updated:** 2026-12-02 (maillens version 0.1.3). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/attach`, `internal/store/pg`, `internal/web` and `cmd/maillens`.
+**Updated:** 2026-12-02 (maillens version 0.1.4). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/attach`, `internal/store/pg`, `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi` and `cmd/maillens`. The sign-in and the access rules are described in more detail in [web.md](web.md).
 
 ## 1. Goal
 
@@ -19,11 +19,12 @@ internal/source/outlook  -->  internal/engine --> internal/store/pg  <--  intern
                     cmd/maillens: check, migrate, sync, serve (run), gc, search, status
 ```
 
-- `internal/source` defines `Source` (stores, folders, bulk scan, item count, read one item, save the attachments of one item). `internal/source/outlook` implements it with COM; `internal/source/outlook/convert.go` holds what needs no COM and is unit tested.
-- `internal/store` defines `Writer` (what a sync needs), `Reader` (what the page needs) and `AttachmentIndex` (what the clean up needs). `internal/store/pg` implements all three.
+- `internal/source` defines `Source` (stores, folders, bulk scan, item count, read one item, read the recipients of one item, save the attachments of one item). `internal/source/outlook` implements it with COM; `internal/source/outlook/convert.go` holds what needs no COM and is unit tested.
+- `internal/store` defines `Writer` (what a sync needs), `Reader` (what the page needs; every read takes the `model.Scope` of the person who asks) and `AttachmentIndex` (what the clean up needs). `internal/store/pg` implements all three.
 - `internal/engine` is the synchronisation. It only knows the interfaces, so it is tested with a fake source and a fake database.
 - `internal/attach` is the attachment folder: where a file goes, how it is named, how unreferenced files are removed.
-- `internal/web` is the HTTP server and the single page in `internal/web/static` (no build step, no external files).
+- `internal/web` is the HTTP server, the pages (`html/template` files in `internal/web/templates`) and the files in `internal/web/static` (no build step, no external files).
+- `internal/auth` is the sign-in: the sessions (Redis or memory), the login with an account and password or by Windows single sign-on, the limits of failed sign-ins, and the guards that put the signed-in person into the request. `internal/access` decides who may see which mail (a `model.Scope` for every request) from the table of accounts that `internal/accounts` reads. `internal/dashapi` and `internal/pyobj` talk to the Dash application (passwords, accounts) and the Windows sign-on service. `internal/i18n` holds the English and Chinese texts of the pages.
 - `cmd/maillens` holds the commands, and the background thread of `serve` (`background.go`).
 - `internal/config`, `internal/logx`, `internal/model`, `internal/version` are small support packages.
 
@@ -34,7 +35,7 @@ One schema (default `maillens`, setting `postgres.schema`) holds one mailbox and
 | Table | Purpose |
 |---|---|
 | `schema_version` | the applied migrations |
-| `message` | one row per Outlook item: where it is (`store_key`, `entry_id`, `folder_path`), who and when, the text (`body`), the attachment names, the generated `search` column, and `attachments_done_at` (NULL until the attachments of the message were looked at) |
+| `message` | one row per Outlook item: where it is (`store_key`, `entry_id`, `folder_path`), who and when, the text (`body`), the attachment names, the generated `search` column, `attachments_done_at` (NULL until the attachments of the message were looked at), the addresses of the people the message is about (`people`, `bcc_addrs`, `bcc_names`) and `recipients_done_at` (NULL until the recipients were read) |
 | `attachment` | one row per file in the attachment folder: `uid` (`<md5>.<type>`, also the file name), `md5`, `type`, `size_bytes`, `added_at` |
 | `message_attachment` | the attachments of a message: `message_id`, `position` (in Outlook's list), `file_name`, `size_bytes`, `uid` (NULL when the data was not saved) and `state` |
 | `scan_state` | per folder: the watermark, Outlook's item count, the number of messages the index held, the time of the last complete scan (section 5) |
@@ -43,9 +44,11 @@ One schema (default `maillens`, setting `postgres.schema`) holds one mailbox and
 
 `message` is unique on (`store_key`, `entry_id`). `store_key` is `mailbox:<mailbox name>` or `pst:<path of the .pst file>` in lower case. `folder_path` is Outlook's folder path without the leading `\\`, so it is unique across stores. Deleting a message deletes its `message_attachment` rows (`ON DELETE CASCADE`), not the files: an `attachment` row stays until `maillens gc` finds that no row refers to it.
 
-The `search` column is a stored generated `tsvector` of the `english` configuration with weights: subject A, sender B, recipients and attachment names C, body D. Only the first 400,000 characters of a body are indexed because a `tsvector` is limited to 1 MB; the whole body is stored. Angle brackets are turned into spaces before the text is indexed (and before the snippet is built): the parser of PostgreSQL reads `<ABC123>` as an HTML tag and drops it, together with the part number, lot number or error code that mail often puts between brackets. Indexes: GIN on `search`, B-tree on `received_at`, on `folder_path`, and on `internet_message_id`; a partial index on the messages whose attachments are pending.
+The `search` column is a stored generated `tsvector` of the `english` configuration with weights: subject A, sender B, recipients and attachment names C, body D. Only the first 400,000 characters of a body are indexed because a `tsvector` is limited to 1 MB; the whole body is stored. Angle brackets are turned into spaces before the text is indexed (and before the snippet is built): the parser of PostgreSQL reads `<ABC123>` as an HTML tag and drops it, together with the part number, lot number or error code that mail often puts between brackets. Indexes: GIN on `search`, B-tree on `received_at`, on `folder_path`, and on `internet_message_id`; a GIN index on `people`; partial indexes on the messages whose attachments are pending and on those whose recipients are pending.
 
 The tables are created by `maillens migrate` (also run by `sync`, `serve` and `gc`). Migrations are numbered and applied once, under a lock. Migration 2 (version 0.1.2) only adds: a column, four tables and indexes, and changes nothing that version 0.1.1 made. Version 0.1.1 still reads a migrated schema (checked with `status`, `search` and `migrate`) and its writes touch no new column, so a machine that has not been updated yet can share the database for a while. The messages that were stored by 0.1.1 and have attachments are pending: their attachments are saved by the first run that has `attachments.dir`.
+
+Migration 3 (version 0.1.4) also only adds: the columns `people` (the lower case SMTP addresses of the sender and of everybody in To, Cc and Bcc, each once: the only thing a person is matched against, never a display name), `bcc_addrs`, `bcc_names` and `recipients_done_at`, and the two indexes. It sets `people` of every stored message to its sender (when the sender is an address: one `@`, no space, comma or semicolon), so the mail a person sent is theirs at once; the recipients follow from the pass of the sync (section 5). The migration runs in one transaction and holds the table while it adds the columns, fills `people` and builds the two indexes: seconds for tens of thousands of messages, so run `maillens migrate` when nobody is searching.
 
 ## 4. Reading Outlook
 
@@ -82,7 +85,8 @@ One run takes the lock (a PostgreSQL advisory lock, so two programs cannot sync 
    Only a folder that was scanned completely can say that an item is gone.
 4. applies moves and updates, then reads what is new **newest first** in batches (`sync.batch_size` messages, or 8 MB of text), then deletes what is gone;
 5. remembers how far it saw (the scan states), when that is safe;
-6. saves the attachments of the messages that have none saved yet (section 6).
+6. reads the recipients of the messages whose recipients were never read: the mail indexed before 0.1.4, and the mail whose item could not be opened when it was read. Who may see a message depends on them (`internal/engine/recipients.go`, [web.md](web.md) section 5);
+7. saves the attachments of the messages that have none saved yet (section 6).
 
 ### Reading only what changed (the watermark)
 
@@ -103,8 +107,9 @@ Properties:
 
 - **Resumable without a checkpoint.** Every batch is committed; after an interruption the next run compares again and carries on with what is missing.
 - **An unreadable item** is stored with what the scan knew (subject, sender, dates) and an error text, and is not read again by accident. An item that vanished between scan and read is skipped.
-- **Partial runs** (`-limit`, `-folder`, `-store`) only look at what they were asked to; `-folder` also restricts the stored side, so folders outside the filter are never deleted. `-limit` counts over the whole run, not per store, for the messages whose text is read and, separately, for those whose attachments are saved; every selected folder is still scanned.
+- **Partial runs** (`-limit`, `-folder`, `-store`) only look at what they were asked to; `-folder` also restricts the stored side, so folders outside the filter are never deleted. `-limit` counts over the whole run, not per store, for the messages whose text is read and, separately, for those whose recipients are read and for those whose attachments are saved; every selected folder is still scanned.
 - Bodies longer than `sync.body_max_chars` are cut at a character boundary and flagged.
+- **Recipients.** The recipients of a new or changed message are read together with its text. The SMTP address of each comes from the recipient, its property `PR_SMTP_ADDRESS` or its address entry (`AGENTS.md`, 10.17); the sender and all of them, in lower case, become `people`. A message whose recipients could not be read stays pending. A message that is read again and whose recipients cannot be read this time keeps the ones that are known, gains the sender it has now and goes back into the pass (`recipients_done_at` is cleared), which replaces the list with what Outlook says: a failed read never makes somebody lose a message. A pass of 10 failures in a row ends for this run; `serve` remembers for the life of the process which messages failed and leaves them out of the next 3 runs (`engine.RetryMemory`), so that a few messages that fail for good at the front of the queue do not keep the older mail waiting.
 - `-dry-run` scans and compares but changes nothing and records no run.
 - A move and a change of flags that happen between two runs of a folder that is scanned for changes can still be missed when they cancel out in the count (one mail out and one in at the same moment); the complete scan every `sync.full_scan_hours` finds them.
 
@@ -144,7 +149,8 @@ Without a primary mailbox in `outlook.stores` there is no mailbox to bind: nothi
 - **Outlook not running** (or running at another privilege level) is a normal state: the thread logs it once (again when the text changes), the page says "waiting for Outlook", and it tries again after two minutes. The same for a schema that belongs to another mailbox ("blocked").
 - **The connection.** When `outlook.start_if_needed` is on and Outlook was not running, maillens starts it (without a window) and keeps the connection for as long as `serve` runs, so that the cycles cost a scan and not the start of Outlook. Outlook ends with `serve` (Ctrl+C, closing the window). An Outlook that a person started is only connected for the time of a run. A failed run drops a kept connection; the next run connects again. A `serve` that is killed leaves the headless Outlook for several minutes (8 in a test), until Windows notices that its client is gone; `go test` with `MAILLENS_TEST_OUTLOOK_QUIT=1` (`TestOutlookQuitHeadless`) asks it to quit.
 - **The clean up** of the attachment folder runs after a successful sync every `attachments.gc_interval_hours`.
-- **The page** shows the state (`syncing`, `idle` with the time of the last run, `waiting for Outlook` with the reason, `not syncing here`), the number of attachment files and the messages still to do.
+- **The recipients** of the mail indexed before 0.1.4 are read in slices of `attachments.slice_minutes` as well, before the attachments; while any are left the next run starts after 15 seconds. Until they are read, people other than the owner see less mail than they will. Messages that failed wait for the next 3 runs, so that a few that fail for good do not stop every run.
+- **The page** shows the state (`syncing`, `idle` with the time of the last run, `waiting for Outlook` with the reason, `not syncing here`), the number of attachment files and the messages still to do, and the messages whose recipients are still to be read (to the owner of the mailbox only).
 - `serve -no-sync` (or `sync.background: false`) only serves the page and needs no Outlook: for a machine that only searches. `maillens sync` runs once and can run while `serve` syncs: they take the same lock, and the one that comes second says so.
 
 ## 10. Search
@@ -157,22 +163,25 @@ Three shapes (`internal/store/pg/search.go`):
 - **Newest first.** Paged straight from the date index; not limited.
 - **No query.** The newest messages that fit the filters.
 
+Every query, count and folder list is limited to the **scope** of the person (section 12 and [web.md](web.md) section 4): all mail for the owner of the mailbox; for everybody else the messages whose `people` hold their address (`people && $n::text[]`, with the GIN index); nothing, without asking the database, when the person has no address. Only a text that is an address (`model.ValidAddress`: one `@` with something on both sides, no space, control character, comma, semicolon, angle bracket, quote or backslash) goes into the array, and a scope without one is `FALSE`. The candidates of the relevance ranking are taken inside the scope, so what a person cannot see never decides what they are shown. The state of the whole index (`Status`) takes the scope as well and refuses any scope but all mail (`store.ErrOwnerOnly`), so the rule that it is for the owner does not rest on the page alone.
+
 Filters: sender (part of name or address, case insensitive), received from/until (the end day included), folder (the folder and everything below it), attachments only (messages that have attachments). Snippets come from `ts_headline`; the matches are wrapped in control characters that the page turns into `<mark>` after escaping everything else.
 
 ## 11. The web page
 
-`internal/web` serves `/` and `/static/*`, a read-only JSON interface and the attachment downloads: `/api/search`, `/api/message/{id}` (with `attachment_files`: position, name, size, state, and a `url` for the files that are in the attachment folder of this machine), `/api/status` (with the attachments, the mailbox and the state of the background sync; the sync state is live, the rest is cached for 30 s), `/api/folders` (cached for 5 min) and `/attachment/{id}/{position}`. The port is opened before the address is announced and before the first sync, so that a port in use is reported at once. The page has no inline script or style (the Content-Security-Policy forbids them) and builds everything with `textContent`, except the snippet, which the server has escaped. The header shows the logo (`/static/logo.svg`, or `/static/logo-dark.svg` for a dark browser, chosen by a `<picture>` element) and the tab icon is `/static/favicon.svg`: plain drawings, images of the same origin, with their colours as attributes (a style sheet inside an image would be blocked by the policy), so the policy allows them (see [logo.md](logo.md)). The same icon is linked into `maillens.exe` as a Windows resource (`cmd/maillens/icon_windows_amd64.syso`, written by `scripts/genicon`).
+`internal/web` serves the pages (`/` the search page, `/login`, `/help` the user guide), `/static/*`, a read-only JSON interface and the attachment downloads: `/api/search`, `/api/message/{id}` (with `attachment_files`: position, name, size, state, and a `url` for the files that are in the attachment folder of this machine), `/api/status` (for the owner with the attachments, the mailbox, the recipients still to read and the state of the background sync, for anybody else only how many messages they can see; the sync state is live, the rest is cached for 30 s per scope), `/api/folders` (cached for 5 min per scope) and `/attachment/{id}/{position}`; with the sign-in also `/lang` (the language) and `/auth/*` (login, logout, Windows sign-in). All of it is below `web.base_path`. Every handler but the login page, the static files and the language switch is wrapped by `guarded`: with `auth.enabled` it puts the signed-in person (`access.Principal`, with their scope) into the request and refuses everybody else (a page redirects to the login page, the interface answers 401); without it the person is the owner and only loopback names are answered. A handler never builds the scope of a read itself, and a request that has no person is refused (fail closed). The port is opened before the address is announced and before the first sync, so that a port in use is reported at once. The page has no inline script or style (the Content-Security-Policy forbids them: the texts for the scripts are in a `<script type="application/json">` block) and builds everything with `textContent`, except the snippet, which the server has escaped. The header shows the logo (two `<img>` elements of the same drawing, `/static/logo.svg` and `/static/logo-dark.svg`, of which the style sheet shows the one that fits the theme) and the tab icon is `/static/favicon.svg`: plain drawings, images of the same origin, with their colours as attributes (a style sheet inside an image would be blocked by the policy), so the policy allows them (see [logo.md](logo.md)). The same icon is linked into `maillens.exe` as a Windows resource (`cmd/maillens/icon_windows_amd64.syso`, written by `scripts/genicon`).
 
-An attachment is only ever sent as a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` with the name made safe for a header (control characters dropped, path characters replaced; a name in another script is encoded as RFC 2231), `nosniff`, `no-store`. The file is found through the uid in the database, and a uid is only accepted in the form `<32 hex>.<type>`, so no path can be built from a request. A request answers 404 (and says why) when the attachment was not saved, or its file is not in the folder of this machine. Ranges are supported.
+An attachment is only ever sent as a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` with the name made safe for a header (control characters dropped, path characters replaced; a name in another script is encoded as RFC 2231), `nosniff`, `no-store`. The file is found through the uid in the database, and a uid is only accepted in the form `<32 hex>.<type>`, so no path can be built from a request. A request answers 404 (and says why) when the attachment was not saved, or its file is not in the folder of this machine; for a message that the person may not see it answers exactly as for a message that does not exist. Ranges are supported.
 
-"Open in Outlook" is a link `outlook:<entry id>` that Windows hands to Outlook. It is best effort: it needs the item to be in the default store and to still have that entry id (a moved item gets a new one until the next sync).
+"Open in Outlook" is a link `outlook:<entry id>` that Windows hands to Outlook; only the owner of the mailbox is sent it. It is best effort: it needs the item to be in the default store and to still have that entry id (a moved item gets a new one until the next sync).
 
 ## 12. Security and privacy
 
-- Nothing leaves the machine: no network calls other than the database connection, none to the internet.
-- `web.listen` must be a loopback address (validated at start); requests are only answered when the `Host` header is a loopback name (a web page of another site that resolves its own name to 127.0.0.1 is refused); only GET; no CORS headers; `Cache-Control: no-store`, `nosniff`, a restrictive Content-Security-Policy, `X-Frame-Options: DENY`.
+- Mail text never leaves the machine. Without the sign-in there are no network calls other than the database connection, none to the internet. With it, the sign-in talks to the Dash application (the account and password a person types, nothing of the mail), to the Windows sign-on service (for the result of a token), to Redis (the sessions) and to the PostgreSQL database of the accounts (read only; its password column is never read).
+- Without `auth.enabled`, `web.listen` must be a loopback address (validated at start) and requests are only answered when the `Host` header is a loopback name (a web page of another site that resolves its own name to 127.0.0.1 is refused). With `auth.enabled` the page may listen on any address, behind a reverse proxy that ends TLS: every page and call needs a session, `web.allowed_hosts` limits the names, a session is a random 32 byte identifier in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS), failed sign-ins are limited per address and per account, and the sign-in routes need the header `X-Requested-With` and refuse requests that are cross-site (an `Origin` that is not an http(s) address with a host, such as `null`, included). The address to go to after the sign-in is checked as written and as the browser reads it (`%2e%2e`), the Host header is read strictly (`auth.HostOf`), the Dash API and the sign-on service are asked without following redirects (the password would go with them), and what the sign-on service sends is read as data into at most 10,000 values. A new sign-in ends the session that the browser held. In both cases the page only reads (the sign-in routes are the only POSTs), sets no CORS headers, and sends `Cache-Control: no-store`, `nosniff`, a restrictive Content-Security-Policy, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`.
+- **Who sees which mail is decided in one place** (`access.Resolver`, once for every request, from the newest row of the account in the table; the table is remembered for 60 seconds) and **applied in SQL** by every read of the store. The result fails closed: no person, no address, an account that is not active and a table that cannot be read all mean no mail. A message outside the scope is answered exactly like a message that does not exist. The Bcc list, "Open in Outlook", the state of the index and the totals are for the owner only. A text in the account table that is not an address (a placeholder) counts as no address. [web.md](web.md), section 4.
 - Errors shown in the browser say only that something failed; the details go to the log.
-- Logs never contain subjects, bodies, addresses or attachment names; they contain counts, folder paths and error texts. `maillens check` prints counts and timings only.
+- Logs never contain subjects, bodies, addresses, attachment names or what was searched for; they contain counts, folder paths, error texts, the employee code of the person who asked and the id of a message. `maillens check` prints counts and timings only.
 - Connection errors are scrubbed of the password. The password may live in the environment variable `MAILLENS_PG_PASSWORD` instead of the file.
 - The database holds the text of all mail in clear, and the attachment folder holds the files of all attachments in clear: protect both like the mailbox (disk encryption, access rights; the folder should be readable by you only, and not by the groups that can read your other folders). Attachments are files that came in mail: a macro workbook is one too, and nothing here opens it; the page sends it as a download. If your backup scripts cover these folders, decide whether they belong in them.
 - Programs and scripts are not saved by default (`attachments.skip_types`), so that nothing runnable lies in the folder and antivirus programs do not delete files from it.
@@ -214,6 +223,8 @@ COM answers one call at a time. A complete scan is what a version without a wate
 - Attachment contents are not indexed (names only); meeting requests and other non-mail items are not indexed. The attachments inside an attached mail are inside its `.msg` file and not saved on their own.
 - A hidden attachment (a picture that the mail shows inside its text) is not saved or listed. Outlook decides what is hidden; maillens could not create one in a test (Outlook recomputes the flag when it saves), so this rule was checked by reading the code and not against a mail made for the purpose.
 - One schema holds one mailbox (section 8).
+- On a page with a sign-in a person is matched to mail by SMTP address only: a recipient that Outlook never resolved to one cannot be matched, and the members of a distribution list are not expanded (only the address of the list matches). Until the recipients of the mail indexed before 0.1.4 have been read (section 5), people other than the owner see less than they will, and a message whose item cannot be opened is seen by its sender and the owner only. The folder list of a person shows the names of the folders that hold mail they may see.
+- With a sign-in the page depends on the table of accounts: when it cannot be read nobody, not even the owner, is let in. Reading the recipient addresses of a real Exchange mailbox, and how long the pass takes on a large one, have not been verified ([web.md](web.md), section 9).
 - HTML mail is indexed as the plain text Outlook produces for it.
 - The first run, and a run after Outlook's cache changed a lot, can take hours; so can the first run that saves the attachments of an index that is already full.
 
@@ -221,7 +232,7 @@ COM answers one call at a time. A complete scan is what a version without a wate
 
 # 中文
 
-**更新日期：** 2026-12-02（maillens 版本 0.1.3）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/attach`、`internal/store/pg`、`internal/web` 和 `cmd/maillens` 的当前代码。
+**更新日期：** 2026-12-02（maillens 版本 0.1.4）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/attach`、`internal/store/pg`、`internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi` 和 `cmd/maillens` 的当前代码。登录和访问规则在 [web.md](web.md) 里有更详细的描述。
 
 ## 1. 目标
 
@@ -240,11 +251,12 @@ internal/source/outlook  -->  internal/engine --> internal/store/pg  <--  intern
                     cmd/maillens: check, migrate, sync, serve (run), gc, search, status
 ```
 
-- `internal/source` 定义 `Source`（存储、文件夹、批量扫描、条目数、读取单封邮件、保存单封邮件的附件）。`internal/source/outlook` 用 COM 实现它；`internal/source/outlook/convert.go` 放不需要 COM 的部分，有单元测试。
-- `internal/store` 定义 `Writer`（同步需要的）、`Reader`（网页需要的）和 `AttachmentIndex`（清理需要的）。`internal/store/pg` 三者都实现。
+- `internal/source` 定义 `Source`（存储、文件夹、批量扫描、条目数、读取单封邮件、读取单封邮件的收件人、保存单封邮件的附件）。`internal/source/outlook` 用 COM 实现它；`internal/source/outlook/convert.go` 放不需要 COM 的部分，有单元测试。
+- `internal/store` 定义 `Writer`（同步需要的）、`Reader`（网页需要的；每个读取都带着提问者的 `model.Scope`）和 `AttachmentIndex`（清理需要的）。`internal/store/pg` 三者都实现。
 - `internal/engine` 是同步逻辑。它只认识这些接口，所以用假数据源和假数据库测试。
 - `internal/attach` 是附件文件夹：文件放哪里、怎么命名、怎样删除没人引用的文件。
-- `internal/web` 是 HTTP 服务和 `internal/web/static` 里的单页（无需构建，无外部文件）。
+- `internal/web` 是 HTTP 服务、页面（`internal/web/templates` 里的 `html/template` 文件）和 `internal/web/static` 里的文件（无需构建，无外部文件）。
+- `internal/auth` 是登录：会话（Redis 或内存）、用账号和口令或 Windows 单点登录来登录、登录失败次数的限制，以及把已登录的人放进请求的守卫。`internal/access` 根据 `internal/accounts` 读取的账号表，决定谁能看哪些邮件（每个请求一个 `model.Scope`）。`internal/dashapi` 和 `internal/pyobj` 与 Dash 应用（口令、账号）和 Windows 单点登录服务通信。`internal/i18n` 放页面的中英文文字。
 - `cmd/maillens` 是各命令，以及 `serve` 的后台线程（`background.go`）。
 - `internal/config`、`internal/logx`、`internal/model`、`internal/version` 是小的辅助包。
 
@@ -255,7 +267,7 @@ internal/source/outlook  -->  internal/engine --> internal/store/pg  <--  intern
 | 表 | 用途 |
 |---|---|
 | `schema_version` | 已应用的迁移 |
-| `message` | 每个 Outlook 项目一行：位置（`store_key`、`entry_id`、`folder_path`）、发件人和时间、文本（`body`）、附件名、生成列 `search`，以及 `attachments_done_at`（该邮件的附件被处理之前为 NULL） |
+| `message` | 每个 Outlook 项目一行：位置（`store_key`、`entry_id`、`folder_path`）、发件人和时间、文本（`body`）、附件名、生成列 `search`、`attachments_done_at`（该邮件的附件被处理之前为 NULL）、邮件涉及的人的地址（`people`、`bcc_addrs`、`bcc_names`），以及 `recipients_done_at`（收件人被读取之前为 NULL） |
 | `attachment` | 附件文件夹里每个文件一行：`uid`（`<md5>.<类型>`，同时也是文件名）、`md5`、`type`、`size_bytes`、`added_at` |
 | `message_attachment` | 一封邮件的附件：`message_id`、`position`（在 Outlook 列表中的位置）、`file_name`、`size_bytes`、`uid`（数据没有保存时为 NULL）和 `state` |
 | `scan_state` | 每个文件夹一行：水位线、Outlook 的条目数、索引里该文件夹的邮件数、上次完整扫描的时间（第 5 节） |
@@ -264,9 +276,11 @@ internal/source/outlook  -->  internal/engine --> internal/store/pg  <--  intern
 
 `message` 在（`store_key`，`entry_id`）上唯一。`store_key` 是小写的 `mailbox:<邮箱名>` 或 `pst:<.pst 文件路径>`。`folder_path` 是去掉开头 `\\` 的 Outlook 文件夹路径，所以在各存储之间唯一。删除一封邮件会删除它的 `message_attachment` 行（`ON DELETE CASCADE`），但不删文件：`attachment` 行会一直保留，直到 `maillens gc` 发现没有任何行引用它。
 
-`search` 列是 `english` 配置的存储型生成 `tsvector`，带权重：主题 A，发件人 B，收件人和附件名 C，正文 D。正文只对前 400,000 个字符建索引，因为 `tsvector` 限制为 1 MB；完整正文仍会保存。建索引之前（以及生成摘要之前）会把尖括号换成空格：PostgreSQL 的解析器会把 `<ABC123>` 当成 HTML 标签丢掉，连同邮件里常放在尖括号中的型号、批号或错误代码一起丢掉。索引：`search` 上的 GIN，`received_at`、`folder_path`、`internet_message_id` 上的 B-tree；以及附件待处理邮件上的部分索引。
+`search` 列是 `english` 配置的存储型生成 `tsvector`，带权重：主题 A，发件人 B，收件人和附件名 C，正文 D。正文只对前 400,000 个字符建索引，因为 `tsvector` 限制为 1 MB；完整正文仍会保存。建索引之前（以及生成摘要之前）会把尖括号换成空格：PostgreSQL 的解析器会把 `<ABC123>` 当成 HTML 标签丢掉，连同邮件里常放在尖括号中的型号、批号或错误代码一起丢掉。索引：`search` 上的 GIN，`received_at`、`folder_path`、`internet_message_id` 上的 B-tree；`people` 上的 GIN 索引；以及附件待处理的邮件和收件人待处理的邮件上的部分索引。
 
 表由 `maillens migrate` 创建（`sync`、`serve`、`gc` 也会执行）。迁移带编号，加锁后只应用一次。迁移 2（版本 0.1.2）只做添加：一列、四张表和索引，不改动 0.1.1 创建的任何东西。0.1.1 仍能读取已迁移的 schema（用 `status`、`search` 和 `migrate` 检查过），它的写入也不碰新增的列，所以还没升级的机器可以暂时共用这个数据库。0.1.1 存下来且有附件的邮件处于"待处理"：第一次设置了 `attachments.dir` 的运行会保存它们的附件。
+
+迁移 3（版本 0.1.4）同样只做添加：列 `people`（发件人以及每个 To、Cc、Bcc 的人的小写 SMTP 地址，各出现一次：一个人只用它来匹配，绝不用显示名）、`bcc_addrs`、`bcc_names` 和 `recipients_done_at`，以及两个索引。它把每封已存邮件的 `people` 设为它的发件人（发件人是地址时：一个 `@`，不含空格、逗号或分号），所以一个人发出的邮件马上就是他的；收件人随后由同步的这个阶段补上（第 5 节）。迁移在一个事务里进行，添加列、填写 `people` 和建两个索引期间表会被锁住：几万封邮件需要几秒钟，所以请在没有人搜索时运行 `maillens migrate`。
 
 ## 4. 读取 Outlook
 
@@ -303,7 +317,8 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
    只有被完整扫描过的文件夹才能判断邮件"已消失"。
 4. 先应用移动和更新，再按**最新的在前**分批读取新邮件（每批 `sync.batch_size` 封，或 8 MB 文本），最后删除已消失的；
 5. 在安全时记住看到了哪里（扫描状态）；
-6. 保存还没有保存附件的邮件的附件（第 6 节）。
+6. 读取收件人从未读过的邮件的收件人：0.1.4 之前索引的邮件，以及读取时打不开邮件项的邮件。谁能看一封邮件取决于它们（`internal/engine/recipients.go`，[web.md](web.md) 第 5 节）；
+7. 保存还没有保存附件的邮件的附件（第 6 节）。
 
 ### 只读变化的部分（水位线）
 
@@ -324,8 +339,9 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 
 - **无需检查点即可续传。** 每一批都已提交；中断之后，下一次运行重新比较，继续处理缺少的部分。
 - **读不了的邮件**会连同扫描得到的信息（主题、发件人、日期）和一段错误文字一起保存，不会被意外地再读一遍。在扫描和读取之间消失的邮件会被跳过。
-- **局部运行**（`-limit`、`-folder`、`-store`）只看被要求的范围；`-folder` 同时限制已存储的一侧，所以过滤范围之外的文件夹绝不会被删除。`-limit` 按整次运行计数，不是每个存储各算一次，分别用于读取文本的邮件和保存附件的邮件；选中的文件夹仍会全部扫描。
+- **局部运行**（`-limit`、`-folder`、`-store`）只看被要求的范围；`-folder` 同时限制已存储的一侧，所以过滤范围之外的文件夹绝不会被删除。`-limit` 按整次运行计数，不是每个存储各算一次，分别用于读取文本的邮件、读取收件人的邮件和保存附件的邮件；选中的文件夹仍会全部扫描。
 - 超过 `sync.body_max_chars` 的正文会在字符边界处截断并做标记。
+- **收件人。** 新邮件或有变化的邮件的收件人，和正文一起读取。每个收件人的 SMTP 地址来自收件人本身、它的属性 `PR_SMTP_ADDRESS` 或它的地址条目（`AGENTS.md` 10.17）；发件人和所有收件人（小写）成为 `people`。收件人没读到的邮件保持待处理。一封邮件被再次读取，而这次读不到它的收件人时，会保留已知的收件人，加上它现在的发件人，并回到这个阶段里（`recipients_done_at` 被清除），由这个阶段用 Outlook 说的内容替换名单：读取失败绝不会让任何人失去一封邮件。这个阶段连续 10 次失败，就结束本次运行中的这个阶段；`serve` 在进程存活期间记住哪些邮件失败了，并在接下来的 3 次运行里把它们排除在外（`engine.RetryMemory`），这样队伍最前面那几封永远失败的邮件就不会让更旧的邮件一直等下去。
 - `-dry-run` 只扫描和比较，不改动任何东西，也不记录运行。
 - 在一个按"只看变化"扫描的文件夹里，两次运行之间发生的一次移动加一次标记变化，如果在数量上互相抵消（同一时刻一封移出、一封移入），仍可能被漏掉；每隔 `sync.full_scan_hours` 的完整扫描会发现它们。
 
@@ -365,7 +381,8 @@ Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判
 - **Outlook 没在运行**（或运行在另一个权限级别）是正常状态：线程只记录一次（文字变了才再记录），页面显示"waiting for Outlook"，两分钟后再试。schema 属于另一个邮箱时也一样（"blocked"）。
 - **连接。** `outlook.start_if_needed` 开启而且 Outlook 没在运行时，maillens 会启动它（没有窗口），并在 `serve` 运行期间一直保持连接，这样每个周期只花一次扫描的时间，而不是启动 Outlook 的时间。Outlook 随 `serve` 结束（Ctrl+C，关闭窗口）。人启动的 Outlook 只在运行期间连接。失败的运行会丢弃保持着的连接；下一次运行重新连接。被杀掉的 `serve` 会让无窗口的 Outlook 留下几分钟（测试中是 8 分钟），直到 Windows 发现它的客户端没了；带 `MAILLENS_TEST_OUTLOOK_QUIT=1` 运行 `go test`（`TestOutlookQuitHeadless`）可以让它退出。
 - 附件文件夹的**清理**在成功的同步之后每隔 `attachments.gc_interval_hours` 运行一次。
-- **页面**显示状态（`syncing`、带上次运行时间的 `idle`、带原因的 `waiting for Outlook`、`not syncing here`），以及附件文件数和还没处理完的邮件数。
+- 0.1.4 之前索引的邮件的**收件人**也按 `attachments.slice_minutes` 的时间片读取，在附件之前；还有剩余时，下一次运行在 15 秒后开始。在读完之前，邮箱主人之外的人看到的邮件比最终的少。失败过的邮件会等接下来的 3 次运行，这样几封永远失败的邮件就不会让每一次运行都停下来。
+- **页面**显示状态（`syncing`、带上次运行时间的 `idle`、带原因的 `waiting for Outlook`、`not syncing here`）、附件文件数和还没处理完的邮件数，以及收件人尚未读取的邮件数（只给邮箱主人看）。
 - `serve -no-sync`（或 `sync.background: false`）只提供页面，不需要 Outlook：用于只搜索的机器。`maillens sync` 运行一次，可以在 `serve` 同步时运行：它们取同一把锁，后到的会说明这一点。
 
 ## 10. 搜索
@@ -378,22 +395,25 @@ Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判
 - **最新的在前。** 直接用日期索引分页，不受限制。
 - **无查询。** 符合过滤条件的最新邮件。
 
+每一次查询、计数和文件夹列表都限制在提问者的**范围**之内（第 12 节和 [web.md](web.md) 第 4 节）：邮箱主人是全部邮件；其他人是 `people` 里有他们地址的邮件（`people && $n::text[]`，用 GIN 索引）；没有邮箱地址的人什么也没有，也不会去查数据库。只有是地址的文本（`model.ValidAddress`：一个 `@`、两边都有内容，不含空格、控制字符、逗号、分号、尖括号、引号或反斜杠）才会放进数组，没有这样的地址的范围是 `FALSE`。相关度排序的候选项是在范围之内取的，所以一个人看不到的东西绝不会影响显示给他的内容。整个索引的状态（`Status`）同样带着范围，并拒绝全部邮件之外的任何范围（`store.ErrOwnerOnly`），所以"它只给邮箱主人"这条规则不只靠页面。
+
 过滤：发件人（姓名或地址的一部分，不区分大小写）、收到日期的起止（包含结束那天）、文件夹（该文件夹及其下的所有文件夹）、仅含附件（有附件的邮件）。摘要来自 `ts_headline`；匹配处被包在控制字符里，网页在转义其余所有内容之后把它们换成 `<mark>`。
 
 ## 11. 网页
 
-`internal/web` 提供 `/`、`/static/*`、只读的 JSON 接口和附件下载：`/api/search`、`/api/message/{id}`（带 `attachment_files`：位置、名字、大小、状态，以及这台机器的附件文件夹里有的文件的 `url`）、`/api/status`（带附件、邮箱和后台同步的状态；同步状态是实时的，其余缓存 30 秒）、`/api/folders`（缓存 5 分钟）和 `/attachment/{id}/{position}`。先打开端口再公布地址，并且先于第一次同步，这样端口被占用时会立即报告。页面没有内联脚本和样式（Content-Security-Policy 禁止），除服务器已转义的摘要之外，所有内容都用 `textContent` 构建。页头显示标志（`/static/logo.svg`，深色浏览器用 `/static/logo-dark.svg`，由 `<picture>` 元素选择），标签页图标是 `/static/favicon.svg`：它们是普通图形，是同源的图像，颜色写在属性里（图像里的样式表会被策略拦截），所以策略允许（见 [logo.md](logo.md)）。同一个图标还作为 Windows 资源链接进了 `maillens.exe`（`cmd/maillens/icon_windows_amd64.syso`，由 `scripts/genicon` 写出）。
+`internal/web` 提供页面（`/` 搜索页、`/login`、`/help` 使用手册）、`/static/*`、只读的 JSON 接口和附件下载：`/api/search`、`/api/message/{id}`（带 `attachment_files`：位置、名字、大小、状态，以及这台机器的附件文件夹里有的文件的 `url`）、`/api/status`（对邮箱主人带附件、邮箱、尚未读取的收件人和后台同步的状态，对其他人只说明他们能看到多少封邮件；同步状态是实时的，其余按范围分别缓存 30 秒）、`/api/folders`（按范围分别缓存 5 分钟）和 `/attachment/{id}/{position}`；有登录时还有 `/lang`（语言）和 `/auth/*`（登录、退出、Windows 登录）。这一切都在 `web.base_path` 之下。除登录页、静态文件和语言切换之外，每个处理函数都被 `guarded` 包着：有 `auth.enabled` 时，它把已登录的人（`access.Principal`，带着他的范围）放进请求，并拒绝其他所有人（页面重定向到登录页，接口回答 401）；没有时，这个人就是邮箱主人，并且只应答回环名称。处理函数自己绝不构造读取的范围，没有人的请求会被拒绝（默认拒绝）。先打开端口再公布地址，并且先于第一次同步，这样端口被占用时会立即报告。页面没有内联脚本和样式（Content-Security-Policy 禁止：给脚本用的文字放在 `<script type="application/json">` 块里），除服务器已转义的摘要之外，所有内容都用 `textContent` 构建。页头显示标志（同一幅图画的两个 `<img>` 元素，`/static/logo.svg` 和 `/static/logo-dark.svg`，样式表显示适合当前主题的那一个），标签页图标是 `/static/favicon.svg`：它们是普通图形，是同源的图像，颜色写在属性里（图像里的样式表会被策略拦截），所以策略允许（见 [logo.md](logo.md)）。同一个图标还作为 Windows 资源链接进了 `maillens.exe`（`cmd/maillens/icon_windows_amd64.syso`，由 `scripts/genicon` 写出）。
 
-附件永远只以下载方式发送：`Content-Type: application/octet-stream`，`Content-Disposition: attachment`，文件名已处理成适合放进响应头（去掉控制字符，替换路径字符；其他文字的名字按 RFC 2231 编码），`nosniff`，`no-store`。文件通过数据库里的 uid 找到，uid 只接受 `<32 位十六进制>.<类型>` 的形式，所以无法用请求构造出路径。附件没有保存、或它的文件不在这台机器的文件夹里时，请求返回 404（并说明原因）。支持 Range。
+附件永远只以下载方式发送：`Content-Type: application/octet-stream`，`Content-Disposition: attachment`，文件名已处理成适合放进响应头（去掉控制字符，替换路径字符；其他文字的名字按 RFC 2231 编码），`nosniff`，`no-store`。文件通过数据库里的 uid 找到，uid 只接受 `<32 位十六进制>.<类型>` 的形式，所以无法用请求构造出路径。附件没有保存、或它的文件不在这台机器的文件夹里时，请求返回 404（并说明原因）；对这个人不该看到的邮件，回答与不存在的邮件完全一样。支持 Range。
 
-"在 Outlook 中打开"是一个 `outlook:<entry id>` 链接，由 Windows 交给 Outlook。这是尽力而为：邮件需要在默认存储中，并且还要有这个 entry id（被移动过的邮件在下次同步之前有的是新 id）。
+"在 Outlook 中打开"是一个 `outlook:<entry id>` 链接，由 Windows 交给 Outlook；只发给邮箱主人。这是尽力而为：邮件需要在默认存储中，并且还要有这个 entry id（被移动过的邮件在下次同步之前有的是新 id）。
 
 ## 12. 安全与隐私
 
-- 任何内容都不离开本机：除数据库连接外没有其他网络调用，更没有访问互联网。
-- `web.listen` 必须是回环地址（启动时校验）；只有 `Host` 头是回环名称的请求才会被应答（别的网站把自己的域名解析到 127.0.0.1 的网页会被拒绝）；只接受 GET；没有 CORS 头；`Cache-Control: no-store`、`nosniff`、严格的 Content-Security-Policy、`X-Frame-Options: DENY`。
+- 邮件文本绝不离开本机。没有登录时，除数据库连接外没有其他网络调用，更没有访问互联网。有登录时，登录会与 Dash 应用（人输入的账号和口令，没有任何邮件内容）、Windows 单点登录服务（查询某个令牌的结果）、Redis（会话）以及账号所在的 PostgreSQL 数据库（只读；从不读它的口令列）通信。
+- 没有 `auth.enabled` 时，`web.listen` 必须是回环地址（启动时校验），并且只有 `Host` 头是回环名称的请求才会被应答（别的网站把自己的域名解析到 127.0.0.1 的网页会被拒绝）。有 `auth.enabled` 时，页面可以在终结 TLS 的反向代理后面监听任意地址：每个页面和调用都需要会话，`web.allowed_hosts` 限制名称，会话是放在 `HttpOnly`、`SameSite=Lax` 的 Cookie（HTTPS 下带 `Secure`）里的随机 32 字节标识，登录失败按地址和按账号限制次数，登录相关的路由需要 `X-Requested-With` 头并拒绝跨站的请求（不是带主机的 http(s) 地址的 `Origin`，例如 `null`，也包括在内）。登录之后要去的地址，按文字写法和按浏览器的理解都要检查（`%2e%2e`），Host 头按严格的方式解读（`auth.HostOf`），向 Dash API 和单点登录服务发请求时不跟随重定向（口令会跟着去），单点登录服务发来的内容只当作数据读成最多 10,000 个值。再次登录会结束浏览器原来持有的会话。两种情况下页面都只读（登录相关的路由是仅有的 POST），不设置 CORS 头，并发送 `Cache-Control: no-store`、`nosniff`、严格的 Content-Security-Policy、`Referrer-Policy: no-referrer` 和 `X-Frame-Options: DENY`。
+- **谁能看哪些邮件只在一个地方决定**（`access.Resolver`，每个请求一次，依据账号在表里最新的一行；表的内容会被记住 60 秒），并且**由存储的每一个读取在 SQL 里应用**。结果是默认拒绝：没有人、没有地址、账号未启用、账号表读不出来，都意味着看不到邮件。范围之外的邮件得到的回答，与不存在的邮件完全一样。密送名单、"在 Outlook 中打开"、索引的状态和总数只给邮箱主人。账号表里不是地址的内容（占位符）视为没有地址。见 [web.md](web.md) 第 4 节。
 - 浏览器里显示的错误只说明出了问题；细节写进日志。
-- 日志里绝不包含主题、正文、地址或附件名；只有数量、文件夹路径和错误文字。`maillens check` 只输出数量和耗时。
+- 日志里绝不包含主题、正文、地址、附件名或搜索的内容；只有数量、文件夹路径、错误文字、提问者的工号和邮件的 id。`maillens check` 只输出数量和耗时。
 - 连接错误会去掉密码。密码可以放在环境变量 `MAILLENS_PG_PASSWORD` 里，而不是文件里。
 - 数据库里是全部邮件的明文，附件文件夹里是全部附件文件的明文：要像保护邮箱一样保护两者（磁盘加密、访问权限；这个文件夹应该只有你能读，不要让能读你其他文件夹的组也能读）。附件是随邮件来的文件：带宏的工作簿也是，这里没有任何东西会打开它；页面把它作为下载发出。如果你的备份脚本覆盖了这些文件夹，请决定它们是否应该被备份。
 - 程序和脚本默认不保存（`attachments.skip_types`），这样文件夹里不会躺着能运行的东西，杀毒软件也不会从里面删除文件。
@@ -435,5 +455,7 @@ COM 一次只回答一个调用。完整扫描是没有水位线的版本每次�
 - 不索引附件内容（只有文件名）；会议请求和其他非邮件项目不索引。作为项目附加的邮件，其中的附件在它的 `.msg` 文件里，不会单独保存。
 - 隐藏附件（邮件正文里显示的图片）不保存也不列出。什么算隐藏由 Outlook 决定；maillens 在测试里没法造出一个（Outlook 保存时会重新计算这个标志），所以这条规则是读代码核对的，没有用专门做的邮件验证。
 - 一个 schema 只放一个邮箱（第 8 节）。
+- 在有登录的页面上，一个人只按 SMTP 地址与邮件对应：Outlook 从未解析成 SMTP 地址的收件人无法匹配，通讯组列表的成员不会被展开（只有列表自己的地址会匹配）。在 0.1.4 之前索引的邮件的收件人读完之前（第 5 节），邮箱主人之外的人看到的比最终的少；打不开邮件项的邮件，只有它的发件人和邮箱主人看得到。一个人的文件夹列表会显示含有他能看到的邮件的文件夹的名字。
+- 有登录时，页面依赖账号表：读不出来时没有人（连邮箱主人也不行）能进来。读取真实 Exchange 邮箱里收件人的地址，以及这个阶段在大邮箱上要花多久，都没有验证过（[web.md](web.md) 第 9 节）。
 - HTML 邮件按 Outlook 为它生成的纯文本建索引。
 - 第一次运行，以及 Outlook 缓存大量变化之后的运行，可能要花几个小时；对一个已经建满的索引第一次保存附件的运行也一样。

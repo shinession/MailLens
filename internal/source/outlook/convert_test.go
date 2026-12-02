@@ -3,6 +3,8 @@ package outlook
 import (
 	"testing"
 	"time"
+
+	"maillens/internal/model"
 )
 
 func row(over map[int]interface{}) []interface{} {
@@ -204,5 +206,72 @@ func TestIsInlineImageName(t *testing.T) {
 		if got := IsInlineImageName(name); got != want {
 			t.Errorf("IsInlineImageName(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestSMTPAddressAcceptsTheFormsAnAddressComesIn(t *testing.T) {
+	for in, want := range map[string]string{
+		"jane.doe@example.com":               "jane.doe@example.com",
+		"  Jane.Doe@Example.COM  ":           "jane.doe@example.com",
+		`"Doe, Jane" <Jane.Doe@Example.com>`: "jane.doe@example.com",
+		"Jane Doe <jane@example.com>":        "jane@example.com",
+		"SMTP:jane@example.com":              "jane@example.com",
+		"smtp:Jane@Example.com":              "jane@example.com",
+		"jane+tag@mail.example.co.uk":        "jane+tag@mail.example.co.uk",
+		"o'brien@example.com":                "o'brien@example.com",
+		"李雷@例子.中国":                           "李雷@例子.中国",
+		"user@localhost":                     "user@localhost",
+		"jane@example.com>":                  "",
+	} {
+		got := SMTPAddress(in)
+		if got != want {
+			t.Errorf("SMTPAddress(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSMTPAddressRefusesWhatIsNoAddress(t *testing.T) {
+	for _, in := range []string{
+		"", "   ", "Jane Doe", "jane", "@example.com", "jane@", "jane@@example.com", "a@b@example.com", "jane@.example.com", "jane@example.com.",
+		"jane doe@example.com", "jane@exa mple.com", "jane@example.com;ben@example.com", "jane@example.com, ben@example.com",
+		// an Exchange distinguished name, which is what Outlook gives for a person of the company
+		"/O=EXCHANGELABS/OU=EXCHANGE ADMINISTRATIVE GROUP (FYDIBOHF23SPDLT)/CN=RECIPIENTS/CN=0123456789abcdef-jane",
+		"/o=corp/ou=first/cn=recipients/cn=jane@example.com",
+		"EX:/o=corp/cn=jane",
+		`jane"@example.com`, "(jane)@example.com",
+	} {
+		if got := SMTPAddress(in); got != "" {
+			t.Errorf("SMTPAddress(%q) = %q, want none", in, got)
+		}
+	}
+}
+
+func TestRecipientFromValues(t *testing.T) {
+	r, ok := RecipientFromValues(2, "  Ben Roe ", "Ben.Roe@Example.com")
+	if !ok || r.Kind != model.RcptCc || r.Name != "Ben Roe" || r.Address != "ben.roe@example.com" {
+		t.Errorf("%+v %v", r, ok)
+	}
+	// a name that never resolved is kept, without an address: nobody can be matched to it
+	r, ok = RecipientFromValues(1, "Somebody", "/O=CORP/CN=RECIPIENTS/CN=SOMEBODY")
+	if !ok || r.Name != "Somebody" || r.Address != "" {
+		t.Errorf("%+v %v", r, ok)
+	}
+	for _, kind := range []int64{0, 4, -1, 99} {
+		if _, ok := RecipientFromValues(kind, "X", "x@example.com"); ok {
+			t.Errorf("kind %d is none of To, Cc and Bcc", kind)
+		}
+	}
+}
+
+func TestBccNamesAreTheNamesOfTheBccRecipientsOnly(t *testing.T) {
+	rs := []model.Recipient{
+		{Kind: model.RcptTo, Name: "Una"}, {Kind: model.RcptBcc, Name: "Cleo"}, {Kind: model.RcptCc, Name: "Ben"},
+		{Kind: model.RcptBcc, Name: ""}, {Kind: model.RcptBcc, Name: "Dan"},
+	}
+	if got := BccNames(rs); got != "Cleo; Dan" {
+		t.Errorf("%q", got)
+	}
+	if BccNames(nil) != "" {
+		t.Error("no recipients, no Bcc list")
 	}
 }

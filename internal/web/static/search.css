@@ -1,0 +1,67 @@
+/* The search page: the search bar, the results, the viewer of one message and the details of the index. The colours, the
+   buttons and the frame come from shell.css. */
+
+.ml-page { max-width: 980px; margin: 0 auto; padding: 0 1.2rem 2.5rem; }
+
+/* the search bar sticks to the bottom edge of the header */
+.ml-searchbar { position: sticky; top: var(--ml-header-h, 3.5rem); z-index: 20; margin: 0 -1.2rem; padding: .9rem 1.2rem .6rem; background: var(--bg); }
+.ml-search { padding: .8rem .9rem; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.ml-search-row { display: flex; gap: .6rem; }
+.ml-search-row .ml-btn { padding-left: 1.4rem; padding-right: 1.4rem; }
+
+input[type="search"], input[type="text"], input[type="date"], select {
+  font: inherit; color: var(--text); background: var(--field);
+  border: 1px solid var(--line); border-radius: 8px; padding: .5rem .7rem;
+}
+input[type="search"] { flex: 1; min-width: 0; font-size: 1.05rem; }
+input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+
+.ml-filters { margin-top: .6rem; }
+.ml-filters summary { cursor: pointer; color: var(--muted); width: max-content; }
+.ml-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .7rem 1rem; margin-top: .7rem; }
+.ml-filter-grid label { display: flex; flex-direction: column; gap: .2rem; font-size: .82rem; color: var(--muted); }
+.ml-filter-grid label.check { flex-direction: row; align-items: center; gap: .45rem; align-self: end; padding-bottom: .5rem; }
+
+.ml-notice { margin: .8rem 0 0; }
+
+/* the answer: a line of text, the results, the pager */
+.ml-answer { min-height: 8rem; padding-top: .4rem; }
+.ml-summary { margin: .4rem 0 .7rem; min-height: 1.4em; }
+.ml-results { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
+.ml-result { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: .65rem .9rem; }
+.ml-result .subject { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.ml-result .subject:hover { text-decoration: underline; }
+.ml-result .line { color: var(--muted); font-size: .85rem; margin-top: .1rem; overflow-wrap: anywhere; }
+.ml-result .snippet { margin: .4rem 0 0; overflow-wrap: anywhere; }
+
+.ml-pager { display: flex; align-items: center; justify-content: center; gap: .9rem; margin-top: 1rem; }
+
+/* one message, in a panel that slides in from the right */
+.ml-viewer {
+  position: fixed; inset: 0 0 0 auto; z-index: 45; width: min(760px, 100%);
+  background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, .22);
+  padding: .9rem 1.2rem calc(var(--ml-footer-h, 2.35rem) + 1rem); overflow: auto;
+}
+.ml-viewer[hidden] { display: none; }
+.ml-viewer-bar { display: flex; justify-content: space-between; gap: .6rem; }
+.ml-viewer h2 { margin: .9rem 0 .5rem; font-size: 1.2rem; overflow-wrap: anywhere; }
+
+.ml-meta { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .8rem; margin: 0 0 .7rem; font-size: .88rem; }
+.ml-meta dt { color: var(--muted); }
+.ml-meta dd { margin: 0; overflow-wrap: anywhere; }
+.ml-attachments { list-style: none; margin: 0; padding: 0; }
+.ml-attachments li { margin: 0 0 .15rem; }
+.ml-body {
+  white-space: pre-wrap; overflow-wrap: anywhere; font: .86rem/1.55 var(--mono);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; margin: 0;
+}
+
+/* the details of the index (the owner of the mailbox) */
+.ml-status-list { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; margin: 0; font-size: .92rem; }
+.ml-status-list dt { color: var(--muted); }
+.ml-status-list dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .ml-search-row { flex-wrap: wrap; }
+  .ml-search-row .ml-btn { width: 100%; }
+}

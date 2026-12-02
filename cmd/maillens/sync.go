@@ -17,6 +17,7 @@ import (
 	"maillens/internal/source/outlook"
 	"maillens/internal/store"
 	"maillens/internal/store/pg"
+	"maillens/internal/version"
 	"maillens/internal/web"
 )
 
@@ -119,6 +120,13 @@ func printResult(w io.Writer, r engine.Result, dry bool) {
 	fmt.Fprintln(w)
 	if r.FullFolders+r.ChangeFolders > 0 {
 		fmt.Fprintf(w, "folders: %d scanned completely, %d for changes only\n", r.FullFolders, r.ChangeFolders)
+	}
+	if c := r.Recipients; c.Messages+c.Failed+c.Gone+c.Abandoned > 0 {
+		fmt.Fprintf(w, "recipients: %d message(s) read, %d failed, %d vanished", c.Messages, c.Failed, c.Gone)
+		if c.Abandoned > 0 {
+			fmt.Fprintf(w, "; stopped early with %d message(s) left: too many in a row could not be read (see the log)", c.Abandoned)
+		}
+		fmt.Fprintln(w)
 	}
 	if a := r.Attachments; a.Messages+a.Failed+a.Gone > 0 {
 		fmt.Fprintf(w, "attachments: %d message(s), %s new file(s) (%s), %s already stored, %d skipped, %d failed\n",
@@ -289,28 +297,53 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "maillens: web server:", err)
 		return 1
 	}
-	srv := web.New(db, log, cfg.Web.PageSize)
+	opt := web.Options{
+		Reader: db, Log: log, PageSize: cfg.Web.PageSize, Version: version.Version, BasePath: cfg.Web.BasePath,
+		AllowedHosts: cfg.Web.AllowedHosts, PhotoURLTemplate: cfg.Web.PhotoURLTemplate,
+	}
+	if cfg.Auth.Enabled {
+		stack, err := openAuth(ctx, cfg, log)
+		if err != nil {
+			_ = ln.Close()
+			fmt.Fprintln(stderr, "maillens: sign-in:", err)
+			return 1
+		}
+		defer stack.Close()
+		opt.Auth = stack.Service
+	}
 	if cfg.Attachments.Dir != "" {
 		if dir, err := attach.Open(cfg.Attachments.Dir); err != nil {
 			log.Warn("the attachment folder cannot be used: attachments cannot be downloaded", "error", err)
 		} else {
-			srv.WithAttachments(dir)
+			opt.Files = dir
 		}
 	}
 	var bg *background
 	if cfg.Sync.Background && !*noSync {
 		bg = newBackground(cfg, db, log)
-		srv.WithActivity(bg.Activity)
+		opt.Activity = bg.Activity
 	} else {
-		srv.WithActivity(func() model.SyncActivity { return model.SyncActivity{} })
+		opt.Activity = func() model.SyncActivity { return model.SyncActivity{} }
+	}
+	srv, err := web.New(opt)
+	if err != nil {
+		_ = ln.Close()
+		fmt.Fprintln(stderr, "maillens: web server:", err)
+		return 1
 	}
 
 	webDone := make(chan error, 1)
 	go func() { webDone <- web.Serve(ctx, ln, srv.Handler(), log) }()
-	if bg != nil {
-		fmt.Fprintf(stdout, "search page: http://%s/   syncing with Outlook every %d minute(s)   (Ctrl+C stops)\n", cfg.Web.Listen, cfg.Sync.IntervalMinutes)
+	where := "http://" + cfg.Web.Listen + cfg.Web.BasePath + "/"
+	if cfg.Auth.Enabled {
+		where += "   sign-in is on"
 	} else {
-		fmt.Fprintf(stdout, "search page: http://%s/   not syncing: this process only searches   (Ctrl+C stops)\n", cfg.Web.Listen)
+		where += "   no sign-in: only this computer can open it"
+	}
+	if bg != nil {
+		fmt.Fprintf(stdout, "search page: %s   syncing with Outlook every %d minute(s)   (Ctrl+C stops)\n", where, cfg.Sync.IntervalMinutes)
+	} else {
+		fmt.Fprintf(stdout, "search page: %s   not syncing: this process only searches   (Ctrl+C stops)\n", where)
 	}
 	var bgDone chan struct{}
 	if bg != nil {

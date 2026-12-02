@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -276,7 +277,14 @@ const markerSuffix = "@maillens.test>"
 type mailSpec struct {
 	subject, body, messageID string
 	files                    []string
-	embedded                 []string // the subjects of the mails to attach
+	embedded                 []string   // the subjects of the mails to attach
+	recipients               []rcptSpec // the people of the mail: SMTP addresses that are typed in, never real people
+}
+
+// rcptSpec is one recipient of an invented mail: model.RcptTo, RcptCc or RcptBcc, and an address on example.com.
+type rcptSpec struct {
+	kind int
+	addr string
 }
 
 func (sc *scratch) mail(folder, subject, body, messageID string, attachments ...string) string {
@@ -306,6 +314,27 @@ func (sc *scratch) mailFull(folder string, spec mailSpec) string {
 		}
 		if err := put(item, "Body", body); err != nil {
 			return err
+		}
+		if len(spec.recipients) > 0 {
+			rcpts, err := item.child("Recipients")
+			if err != nil {
+				return err
+			}
+			defer rcpts.release()
+			for _, r := range spec.recipients {
+				rc, err := rcpts.callChild("Add", r.addr)
+				if err != nil {
+					return fmt.Errorf("add a recipient: %w", err)
+				}
+				err = put(rc, "Type", r.kind)
+				rc.release()
+				if err != nil {
+					return fmt.Errorf("set the type of a recipient: %w", err)
+				}
+			}
+			if v, err := rcpts.call("ResolveAll"); err == nil { // typed-in SMTP addresses resolve without a directory
+				_ = v.Clear()
+			}
 		}
 		pa, err := item.child("PropertyAccessor")
 		if err != nil {
@@ -659,6 +688,80 @@ func TestOutlookWhatChangesAnItem(t *testing.T) {
 	if n, _ := sc.src.Count(sc.ctx, dst); n != 1 {
 		t.Errorf("a deleted mail is gone from its folder: %d", n)
 	}
+}
+
+// The recipients decide who may see a message on the web page, so the addresses must be the SMTP addresses, in lower
+// case, with the right role. Only addresses that are typed in can be made in a scratch store: an Exchange recipient (a
+// distinguished name that Outlook resolves through the directory) cannot be invented, which is what "maillens check"
+// reads on the real mailbox (numbers only).
+func TestOutlookRecipients(t *testing.T) {
+	sc := newScratch(t)
+	id := sc.mailFull("Rcpt", mailSpec{
+		subject: "who is on it", body: "text", messageID: "<rcpt@maillens.test>",
+		recipients: []rcptSpec{
+			{model.RcptTo, "Una.Example@Example.com"}, {model.RcptTo, "ben@example.com"},
+			{model.RcptCc, "cleo@example.com"}, {model.RcptBcc, "dan@example.com"},
+		},
+	})
+
+	got, err := sc.src.Recipients(sc.ctx, sc.key, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type role struct {
+		kind int
+		addr string
+	}
+	var have []role
+	for _, r := range got.List {
+		have = append(have, role{r.Kind, r.Address})
+	}
+	want := []role{
+		{model.RcptTo, "una.example@example.com"}, {model.RcptTo, "ben@example.com"},
+		{model.RcptCc, "cleo@example.com"}, {model.RcptBcc, "dan@example.com"},
+	}
+	if len(have) != len(want) {
+		t.Fatalf("recipients: got %v, want %v", have, want)
+	}
+	for i := range want {
+		if have[i] != want[i] {
+			t.Errorf("recipient %d: got %v, want %v", i, have[i], want[i])
+		}
+	}
+	if got.BccNames == "" || strings.Contains(got.BccNames, "@maillens") {
+		t.Errorf("the Bcc list is shown by name: %q", got.BccNames)
+	}
+
+	// reading the item for its text reads the recipients with it
+	c, err := sc.src.Fetch(sc.ctx, sc.key, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.RecipientsRead || len(c.Recipients) != 4 || c.BccNames != got.BccNames {
+		t.Errorf("Fetch hands the recipients over: read=%v n=%d bcc=%q", c.RecipientsRead, len(c.Recipients), c.BccNames)
+	}
+
+	// a mail without recipients (a note to oneself) is fine too
+	bare := sc.mail("Rcpt", "nobody", "text", "<bare@maillens.test>")
+	if rs, err := sc.src.Recipients(sc.ctx, sc.key, bare); err != nil || len(rs.List) != 0 {
+		t.Errorf("a mail without recipients: %v %v", rs.List, err)
+	}
+
+	// an item that was deleted
+	if err := sc.item(id, func(it *obj) error {
+		v, err := it.call("Delete")
+		if err == nil {
+			_ = v.Clear()
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = sc.src.Recipients(sc.ctx, sc.key, id)
+	if err == nil {
+		t.Error("a deleted item has no recipients to read")
+	}
+	t.Logf("the error for a deleted item is ErrGone: %v (%v)", errors.Is(err, source.ErrGone), err)
 }
 
 // TestOutlookQuitHeadless ends an Outlook without a window that a program of this project started and left behind (a

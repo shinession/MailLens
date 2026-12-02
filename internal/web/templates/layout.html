@@ -1,0 +1,72 @@
+{{define "layout"}}<!doctype html>
+<html lang="{{.Lang}}" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="ml-base" content="{{.Base}}">
+  <meta name="ml-photo" content="{{.PhotoTemplate}}">
+  <title>{{.Title}}</title>
+  <link rel="icon" type="image/svg+xml" href="{{.Base}}/static/favicon.svg">
+  <script src="{{.Base}}/static/theme-init.js?v={{.AssetVer}}"></script>
+  <link rel="stylesheet" href="{{.Base}}/static/shell.css?v={{.AssetVer}}">
+  {{range .Styles}}<link rel="stylesheet" href="{{.}}?v={{$.AssetVer}}">
+  {{end}}<script type="application/json" id="ml-i18n">{{.I18n}}</script>
+  <script src="{{.Base}}/static/shell.js?v={{.AssetVer}}" defer></script>
+  {{if .Guide}}<script src="{{.Base}}/static/tour.js?v={{.AssetVer}}" defer></script>
+  {{end}}{{range .Scripts}}<script src="{{.}}?v={{$.AssetVer}}" defer></script>
+  {{end}}</head>
+<body class="ml">
+{{template "header" .}}
+{{template "content" .}}
+{{template "footer" .}}
+</body>
+</html>
+{{end}}
+
+{{define "icon"}}<svg class="ml-icon" aria-hidden="true" focusable="false"><use href="{{.Base}}/static/icons.svg#{{.Name}}"></use></svg>{{end}}
+
+{{/* The logo is two pictures of the same drawing, one for each theme: the style sheet shows the one that fits the theme, which the person can change with the button of the header. */}}
+{{define "logo_mark"}}<img class="ml-logo ml-logo-light" src="{{.Base}}/static/logo.svg" alt="" width="34" height="34"><img class="ml-logo ml-logo-dark" src="{{.Base}}/static/logo-dark.svg" alt="" width="34" height="34">{{end}}
+{{define "logo"}}{{template "logo_mark" .}}<span class="ml-wordmark"><i>Mail</i><b>Lens</b></span>{{end}}
+
+{{/* The bar of every page: the logo, the theme button, the language switch, the documentation and guide buttons, and the person who is signed in. */}}
+{{define "header"}}<header class="ml-header" id="ml-header">
+  <div class="ml-header-inner">
+    <a class="ml-brand" href="{{.Base}}/" title="{{.T "ui.home"}}">{{template "logo" .}}</a>
+    <div class="ml-tools">
+      <button type="button" class="ml-iconbtn" data-theme-toggle title="{{.T "ui.theme_toggle"}}" aria-label="{{.T "ui.theme_toggle"}}"{{.Tour "tour.theme"}}>
+        <span class="ml-theme-sun">{{template "icon" (.Icon "sun")}}</span><span class="ml-theme-moon">{{template "icon" (.Icon "moon")}}</span>
+      </button>
+      <div class="ml-lang" role="group" aria-label="{{.T "ui.lang_label"}}"{{.Tour "tour.lang"}}>
+        <a class="ml-lang-link{{if not .IsZh}} is-active{{end}}" lang="en" href="{{.LangHref "en"}}">EN</a>
+        <a class="ml-lang-link{{if .IsZh}} is-active{{end}}" lang="zh" href="{{.LangHref "zh"}}">中文</a>
+      </div>
+      {{if or .HelpHref .Guide}}
+      <div class="ml-helptools"{{.Tour "tour.help"}}>
+        {{if .HelpHref}}<a class="ml-iconbtn" href="{{.HelpHref}}" target="_blank" rel="noopener" title="{{.T "ui.docs_title"}}" aria-label="{{.T "ui.docs_title"}}">{{template "icon" (.Icon "book")}}</a>{{end}}
+        {{if .Guide}}<button type="button" class="ml-iconbtn" data-tour-start{{if .TourAutoKey}} data-tour-auto="{{.TourAutoKey}}"{{end}} title="{{.T "ui.guide_title"}}" aria-label="{{.T "ui.guide_title"}}">{{template "icon" (.Icon "explore")}}</button>{{end}}
+      </div>
+      {{end}}
+      {{if .User}}
+      <div class="ml-userbox"{{.Tour "tour.account"}}>
+        <span class="ml-user" title="{{.User.Name}} ({{.User.EE}})"><span class="avatar" data-photo-for="{{.User.EE}}" data-name="{{.User.Name}}">{{.User.Initials}}</span><span class="ml-user-name">{{.User.Name}}</span></span>
+        <button type="button" class="ml-iconbtn" data-logout title="{{.T "ui.sign_out"}}" aria-label="{{.T "ui.sign_out"}}">{{template "icon" (.Icon "logout")}}</button>
+      </div>
+      {{end}}
+    </div>
+  </div>
+</header>{{end}}
+
+{{/* The fixed bar at the bottom of every page: what the page says about the index (a page can fill the block), the copyright with the version, the full-screen toggle and the scroll shortcuts. */}}
+{{define "footer"}}<footer class="ml-footer" id="ml-footer">
+  <div class="ml-footer-inner">
+    {{block "footer_status" .}}{{end}}
+    <span class="ml-footer-copy">{{.T "ui.footer_copy" "years" .FooterYears "version" .AssetVer}}</span>
+    <div class="ml-footer-actions">
+      <button type="button" class="ml-footer-btn" data-fullscreen-toggle aria-pressed="false">{{.T "ui.footer_fullscreen"}}</button>
+      <button type="button" class="ml-footer-btn" data-scroll-top>{{.T "ui.footer_scroll_top"}}</button>
+      <button type="button" class="ml-footer-btn" data-scroll-bottom>{{.T "ui.footer_scroll_bottom"}}</button>
+    </div>
+  </div>
+</footer>{{end}}

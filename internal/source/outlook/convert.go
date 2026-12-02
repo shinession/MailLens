@@ -184,6 +184,49 @@ func asTime(v interface{}) time.Time {
 // admaxOLE is the OLE automation date of the year 4000, from which a date means "none".
 const admaxOLE = 745000
 
+// ---- recipients ----
+
+// SMTPAddress returns the lower case SMTP address that Outlook gives for a person, or "" when the text is no such
+// address: an Exchange distinguished name (/o=.../cn=...), a name that never resolved, or anything with spaces in it. It
+// accepts the forms an address comes in: bare, in angle brackets after a name, or as a proxy address (SMTP:jane@x).
+func SMTPAddress(s string) string {
+	s = strings.TrimSpace(s)
+	if i, j := strings.LastIndex(s, "<"), strings.LastIndex(s, ">"); i >= 0 && j > i {
+		s = strings.TrimSpace(s[i+1 : j])
+	}
+	s = strings.ToLower(s)
+	s = strings.TrimPrefix(s, "smtp:")
+	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, " \t\r\n,;\"<>()[]\\") || strings.Count(s, "@") != 1 {
+		return ""
+	}
+	local, domain, _ := strings.Cut(s, "@")
+	if local == "" || domain == "" || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
+		return ""
+	}
+	return s
+}
+
+// RecipientFromValues builds a recipient from what Outlook says about one entry of the recipient list: its type (1 To,
+// 2 Cc, 3 Bcc), its display name and the address that was found for it. ok is false for an entry that is none of the three
+// kinds. The address is empty when it is no SMTP address, which means nobody can be matched to it.
+func RecipientFromValues(kind int64, name, address string) (model.Recipient, bool) {
+	if kind < model.RcptTo || kind > model.RcptBcc {
+		return model.Recipient{}, false
+	}
+	return model.Recipient{Kind: int(kind), Name: strings.TrimSpace(name), Address: SMTPAddress(address)}, true
+}
+
+// BccNames joins the display names of the Bcc recipients with "; ", the way Outlook shows a list.
+func BccNames(rs []model.Recipient) string {
+	var names []string
+	for _, r := range rs {
+		if r.Kind == model.RcptBcc && r.Name != "" {
+			names = append(names, r.Name)
+		}
+	}
+	return strings.Join(names, "; ")
+}
+
 // ---- stores ----
 
 // ClassifyStore decides whether a store is indexed and what kind it is. exchangeType is Outlook's

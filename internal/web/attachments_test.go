@@ -16,7 +16,8 @@ import (
 	"maillens/internal/model"
 )
 
-func attachmentServer(t *testing.T, r *fakeReader, content string) (http.Handler, string) {
+// attachmentFolder makes an attachment folder with one stored file and returns it with the name of the file.
+func attachmentFolder(t *testing.T, content string) (*attach.Dir, string) {
 	t.Helper()
 	dir, err := attach.Open(filepath.Join(t.TempDir(), "attachments"))
 	if err != nil {
@@ -30,31 +31,36 @@ func attachmentServer(t *testing.T, r *fakeReader, content string) (http.Handler
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(r, nil, 25).WithAttachments(dir).Handler(), st.UID
+	return dir, st.UID
 }
 
+// withFiles gives the page an attachment folder.
+func withFiles(f AttachmentOpener) func(*Options) { return func(o *Options) { o.Files = f } }
+
 func TestTheMessageListsItsAttachmentsAndOffersTheFilesThatAreThere(t *testing.T) {
-	r := &fakeReader{msg: model.Message{ID: 9, Meta: model.Meta{HasAttachments: true}, Content: model.Content{Body: "x", AttachmentNames: "Report.pdf; setup.exe; gone.pdf"}}}
-	h, uid := attachmentServer(t, r, "%PDF content")
-	r.atts = []model.AttachmentRef{
+	dir, uid := attachmentFolder(t, "%PDF content")
+	m := msg9()
+	m.AttachmentNames = "Report.pdf; setup.exe; gone.pdf"
+	r := &fakeReader{msgs: map[int64]model.Message{9: m}, atts: map[int64][]model.AttachmentRef{9: {
 		{Position: 1, FileName: "Report.pdf", Size: 12, UID: uid, State: model.AttSaved},
 		{Position: 2, FileName: "setup.exe", Size: 99, State: model.AttSkippedType},
 		{Position: 3, FileName: "gone.pdf", Size: 5, UID: strings.Repeat("a", 32) + ".pdf", State: model.AttSaved}, // not on this disk
-	}
-	var m messageDTO
-	if err := json.Unmarshal(get(t, h, local, "/api/message/9").Body.Bytes(), &m); err != nil {
+	}}}
+	h := newLocal(t, r, withFiles(dir))
+	var out messageDTO
+	if err := json.Unmarshal(get(t, h, local, "/api/message/9").Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.AttachmentFiles) != 3 {
-		t.Fatalf("%+v", m.AttachmentFiles)
+	if len(out.AttachmentFiles) != 3 {
+		t.Fatalf("%+v", out.AttachmentFiles)
 	}
-	if a := m.AttachmentFiles[0]; a.URL != "/attachment/9/1" || a.Name != "Report.pdf" || a.State != "saved" || a.SizeBytes != 12 {
+	if a := out.AttachmentFiles[0]; a.URL != "/attachment/9/1" || a.Name != "Report.pdf" || a.State != "saved" || a.SizeBytes != 12 {
 		t.Errorf("a saved file that is here can be downloaded: %+v", a)
 	}
-	if a := m.AttachmentFiles[1]; a.URL != "" || a.State != "skipped_type" {
+	if a := out.AttachmentFiles[1]; a.URL != "" || a.State != "skipped_type" {
 		t.Errorf("a skipped attachment has no link: %+v", a)
 	}
-	if a := m.AttachmentFiles[2]; a.URL != "" || a.State != "saved" {
+	if a := out.AttachmentFiles[2]; a.URL != "" || a.State != "saved" {
 		t.Errorf("a file that is not in the folder of this machine has no link either: %+v", a)
 	}
 
@@ -63,23 +69,39 @@ func TestTheMessageListsItsAttachmentsAndOffersTheFilesThatAreThere(t *testing.T
 		t.Errorf("a failure to read the attachments does not fail the message: %d", rec.Code)
 	}
 
-	r.msg.HasAttachments = false
 	r.attsErr = nil
-	m = messageDTO{}
-	_ = json.Unmarshal(get(t, h, local, "/api/message/9").Body.Bytes(), &m)
-	if m.AttachmentFiles == nil || len(m.AttachmentFiles) != 0 {
-		t.Errorf("a message without attachments has an empty list, not null: %+v", m.AttachmentFiles)
+	plain := msg9()
+	plain.HasAttachments = false
+	r.msgs[9] = plain
+	out = messageDTO{}
+	_ = json.Unmarshal(get(t, h, local, "/api/message/9").Body.Bytes(), &out)
+	if out.AttachmentFiles == nil || len(out.AttachmentFiles) != 0 {
+		t.Errorf("a message without attachments has an empty list, not null: %+v", out.AttachmentFiles)
+	}
+}
+
+func TestTheAddressOfAFileCarriesTheBasePath(t *testing.T) {
+	dir, uid := attachmentFolder(t, "x")
+	r := &fakeReader{msgs: map[int64]model.Message{9: msg9()}, atts: map[int64][]model.AttachmentRef{9: {{Position: 1, FileName: "a.pdf", UID: uid, State: model.AttSaved}}}}
+	h := newLocal(t, r, withFiles(dir), func(o *Options) { o.BasePath = "/maillens/" })
+	var out messageDTO
+	_ = json.Unmarshal(get(t, h, local, "/maillens/api/message/9").Body.Bytes(), &out)
+	if len(out.AttachmentFiles) != 1 || out.AttachmentFiles[0].URL != "/maillens/attachment/9/1" {
+		t.Errorf("%+v", out.AttachmentFiles)
+	}
+	if rec := get(t, h, local, out.AttachmentFiles[0].URL); rec.Code != 200 {
+		t.Errorf("the address works: %d", rec.Code)
 	}
 }
 
 func TestAnAttachmentIsOnlyEverSentAsADownload(t *testing.T) {
-	r := &fakeReader{}
-	h, uid := attachmentServer(t, r, "%PDF the content")
-	r.atts = []model.AttachmentRef{
+	dir, uid := attachmentFolder(t, "%PDF the content")
+	r := &fakeReader{msgs: map[int64]model.Message{7: msg9()}, atts: map[int64][]model.AttachmentRef{7: {
 		{Position: 1, FileName: "Quarterly report: Q3/Q4 \"final\".pdf", Size: 16, UID: uid, State: model.AttSaved},
 		{Position: 2, FileName: "報告書.pdf", Size: 16, UID: uid, State: model.AttSaved},
 		{Position: 3, FileName: "../../evil\r\nX-Injected: 1.html", Size: 16, UID: uid, State: model.AttSaved},
-	}
+	}}}
+	h := newLocal(t, r, withFiles(dir))
 	rec := get(t, h, local, "/attachment/7/1")
 	if rec.Code != 200 || rec.Body.String() != "%PDF the content" {
 		t.Fatalf("%d %q", rec.Code, rec.Body)
@@ -111,18 +133,19 @@ func TestAnAttachmentIsOnlyEverSentAsADownload(t *testing.T) {
 }
 
 func TestAnAttachmentThatCannotBeSentSaysWhy(t *testing.T) {
-	r := &fakeReader{}
-	h, uid := attachmentServer(t, r, "x")
-	r.atts = []model.AttachmentRef{
+	dir, uid := attachmentFolder(t, "x")
+	r := &fakeReader{msgs: map[int64]model.Message{7: msg9()}, atts: map[int64][]model.AttachmentRef{7: {
 		{Position: 1, FileName: "a.pdf", UID: uid, State: model.AttSaved},
 		{Position: 2, FileName: "b.exe", State: model.AttSkippedType},
 		{Position: 3, FileName: "c.pdf", UID: strings.Repeat("b", 32) + ".pdf", State: model.AttSaved},
-	}
+	}}}
+	h := newLocal(t, r, withFiles(dir))
 	cases := map[string]int{
 		"/attachment/7/1":   200,
 		"/attachment/7/2":   404, // not saved
 		"/attachment/7/3":   404, // not on this disk
 		"/attachment/7/9":   404, // no such attachment
+		"/attachment/8/1":   404, // no such message
 		"/attachment/abc/1": 400,
 		"/attachment/0/1":   400,
 		"/attachment/7/0":   400,
@@ -138,7 +161,7 @@ func TestAnAttachmentThatCannotBeSentSaysWhy(t *testing.T) {
 	}
 
 	// a page without an attachment folder cannot hand anything out
-	if rec := get(t, newServer(r), local, "/attachment/7/1"); rec.Code != http.StatusNotFound {
+	if rec := get(t, newLocal(t, r), local, "/attachment/7/1"); rec.Code != http.StatusNotFound {
 		t.Errorf("no attachments.dir: %d", rec.Code)
 	}
 	r.attsErr = errors.New(`pq: password authentication failed for user "mailuser42"`)
@@ -148,7 +171,8 @@ func TestAnAttachmentThatCannotBeSentSaysWhy(t *testing.T) {
 }
 
 func TestOnlyReadingIsAllowedForAttachmentsToo(t *testing.T) {
-	h, _ := attachmentServer(t, &fakeReader{}, "x")
+	dir, _ := attachmentFolder(t, "x")
+	h := newLocal(t, &fakeReader{}, withFiles(dir))
 	post := httptest.NewRequest(http.MethodPost, "/attachment/1/1", nil)
 	post.Host = local
 	rec := httptest.NewRecorder()
@@ -161,7 +185,7 @@ func TestOnlyReadingIsAllowedForAttachmentsToo(t *testing.T) {
 func TestTheStatusSaysWhatTheBackgroundSyncIsDoing(t *testing.T) {
 	r := &fakeReader{status: model.Status{Messages: 5, Attachments: 3, AttachmentBytes: 1234, AttachmentsPending: 2, Mailbox: "mailbox:me"}}
 	act := model.SyncActivity{Enabled: true, State: "waiting for Outlook", Detail: "cannot connect", Since: time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)}
-	h := New(r, nil, 25).WithActivity(func() model.SyncActivity { return act }).Handler()
+	h := newLocal(t, r, func(o *Options) { o.Activity = func() model.SyncActivity { return act } })
 	var st statusDTO
 	_ = json.Unmarshal(get(t, h, local, "/api/status").Body.Bytes(), &st)
 	if st.Sync == nil || !st.Sync.Enabled || st.Sync.State != "waiting for Outlook" || st.Sync.Detail != "cannot connect" || st.Sync.Since != "2026-12-02T08:00:00Z" {
@@ -178,7 +202,7 @@ func TestTheStatusSaysWhatTheBackgroundSyncIsDoing(t *testing.T) {
 	}
 
 	var plain statusDTO
-	_ = json.Unmarshal(get(t, newServer(&fakeReader{}), local, "/api/status").Body.Bytes(), &plain)
+	_ = json.Unmarshal(get(t, newLocal(t, &fakeReader{}), local, "/api/status").Body.Bytes(), &plain)
 	if plain.Sync != nil {
 		t.Errorf("a page that does not know a sync says nothing: %+v", plain.Sync)
 	}

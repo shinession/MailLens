@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -76,11 +77,17 @@ func (d *DB) SaveAttachments(ctx context.Context, messageID int64, rows []model.
 	return tx.Commit(ctx)
 }
 
-// MessageAttachments lists the attachments of a stored message in Outlook's order.
-func (d *DB) MessageAttachments(ctx context.Context, id int64) ([]model.AttachmentRef, error) {
+// MessageAttachments lists the attachments of a stored message in Outlook's order. A message outside the scope has none.
+func (d *DB) MessageAttachments(ctx context.Context, id int64, scope model.Scope) ([]model.AttachmentRef, error) {
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	where := whereOf("ma.message_id = "+arg(id), scopeCond(scope, "m", arg))
 	rows, err := d.pool.Query(ctx, d.q(`
-		SELECT position, file_name, size_bytes, coalesce(uid, ''), state
-		FROM {s}.message_attachment WHERE message_id = $1 ORDER BY position`), id)
+		SELECT ma.position, ma.file_name, ma.size_bytes, coalesce(ma.uid, ''), ma.state
+		FROM {s}.message_attachment ma JOIN {s}.message m ON m.id = ma.message_id`+where+` ORDER BY ma.position`), args...)
 	if err != nil {
 		return nil, err
 	}

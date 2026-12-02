@@ -1,0 +1,443 @@
+# English
+
+# The web page, the sign-in and who sees what
+
+**Updated:** 2026-12-02 (maillens version 0.1.4). This describes `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi`, and the recipients part of `internal/engine`, `internal/source/outlook` and `internal/store/pg`. The rest of the program is in [design.md](design.md).
+
+## 1. Two ways to run the page
+
+| | without `auth.enabled` (the default) | with `auth.enabled` |
+|---|---|---|
+| Listens on | a loopback address only (`web.listen` is refused otherwise) | any address: `web.listen` |
+| Answers | requests for a loopback host name only | every host name, or those in `web.allowed_hosts` |
+| Sign-in | none: the person at this computer is the owner of the mailbox | required for every page and every call; open are only the login page, the files it needs (`/static/`) and the language switch |
+| Shows | all mail | by the rules of section 4 |
+| Sessions | none | in Redis (`auth.redis`) or in the memory of the program |
+
+The page only reads in both ways. It sets no CORS headers, and every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a Content-Security-Policy (`default-src 'self'`, no inline script or style).
+
+## 2. Setup behind a reverse proxy
+
+TLS is ended by a reverse proxy (nginx) in front of maillens; maillens itself speaks plain HTTP and should listen on `127.0.0.1` when the proxy runs on the same machine.
+
+### 2.1 The settings
+
+All settings are in `config\maillens.json` (never in a database). The example file `config\maillens.example.json` has every key, empty or with its default. A filled-in example, with placeholders:
+
+```json
+{
+  "web": {
+    "listen": "127.0.0.1:8765",
+    "base_path": "/maillens",
+    "trusted_proxies": ["127.0.0.1", "::1"],
+    "allowed_hosts": ["mail.example.com"],
+    "photo_url_template": "/api/static/hr/{ee_code}.webp"
+  },
+  "auth": {
+    "enabled": true,
+    "owner_email": "jane.doe@example.com",
+    "session_hours": 24,
+    "password_login": true,
+    "dash_api_url": "http://dash-server/api",
+    "dash_api_salt": "<api.salt_3 of the Dash application>",
+    "sso_server": "sso-server",
+    "sso_salt": "<api.salt_2 of the Dash application>",
+    "sso_require_same_ip": true,
+    "users": { "host": "db-server", "port": 5432, "database": "Auth", "user": "<a user that may read the table>", "password": "<its password>", "sslmode": "disable", "schema": "", "table": "T_USER_ALL" },
+    "redis": { "host": "redis-server", "port": 6379, "db": 0, "password": "" }
+  }
+}
+```
+
+| Key | Meaning and rules |
+|---|---|
+| `web.listen` | `host:port`. Without `auth.enabled` it must be a loopback address. |
+| `web.base_path` | The prefix when the proxy serves the page below a path, such as `/maillens`: letters, digits and `- . _ ~` between slashes, no trailing slash. Empty serves at the root. Everything lives below it: the pages, `/static/`, `/api/`, `/attachment/`, `/auth/` and the cookies. An address outside it is a 404, and `/maillens` is redirected to `/maillens/`. **The proxy keeps the prefix** (section 2.2). |
+| `web.trusted_proxies` | Addresses or networks (`10.0.0.0/8`) of the proxies whose `X-Forwarded-For` is believed. The address of the browser is the nearest address in that header that is not a trusted proxy, and only for a connection that comes from one. Without a match the address of the connection is used. Default: `127.0.0.1` and `::1`. |
+| `web.allowed_hosts` | The host names the page answers to when `auth.enabled` (case and port do not count); empty answers to any. Without `auth.enabled` only loopback names are answered, whatever this says. |
+| `web.photo_url_template` | Where the picture of a person is, with `{ee_code}` replaced by the employee code. It is an address on the **same host** and is **not** prefixed with `web.base_path`: the proxy has to send it to wherever the pictures are (the place the Dash application serves them from). Empty shows the initials only. |
+| `auth.enabled` | Turns the sign-in on. |
+| `auth.owner_email` | The e-mail address of the owner of the mailbox. The active account whose address in the account table is this one is the administrator (section 4). |
+| `auth.session_hours` | How long a session stays valid without a request, 1 to 168. Every request starts the time again. |
+| `auth.password_login` | The login page asks for an account and a password. With it off, `auth.sso_server` must be set. |
+| `auth.dash_api_url`, `auth.dash_api_salt` | The API of the Dash application, including `/api`, and its `api.salt_3`. They check passwords and find the person behind a Windows sign-in. |
+| `auth.sso_server`, `auth.sso_salt` | The host of the Windows single sign-on service (`host`, `host:port` or `http(s)://host[:port]`) and the `api.salt_2` of its result endpoint. Empty: no Windows sign-in. |
+| `auth.sso_require_same_ip` | A Windows sign-in only counts for the address it was started from (3.2). |
+| `auth.users.*` | The PostgreSQL database and table of the accounts of the Dash application (`T_USER_ALL`). Use a user that can only read it. An empty `schema` uses the search path of the connection. |
+| `auth.redis.*` | Where the sessions are kept. Without a `host` they are kept in the memory of the program: a restart signs everybody out and only one program can serve the page. |
+
+### 2.2 nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name mail.example.com;
+    # ssl_certificate and ssl_certificate_key as usual
+
+    location /maillens/ {
+        # No path after the address: nginx passes the URI as it came, so the prefix is kept.
+        proxy_pass         http://127.0.0.1:8765;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+
+    # the pictures of people, wherever they are served from (the address in web.photo_url_template)
+    # location /api/static/hr/ { proxy_pass http://dash-server; }
+}
+```
+
+Optional: `add_header Strict-Transport-Security "max-age=31536000" always;` in the `server` block makes browsers use HTTPS for this name only. maillens does not send it itself: it applies to the whole host name, other applications under the name included, and a browser keeps it for a year, so it is a decision for whoever runs the proxy.
+
+What the proxy has to do:
+
+- **Keep the prefix.** maillens routes by `web.base_path`; a proxy that strips it gets 404s.
+- **Pass the original `Host`** (`$host`). The sign-in compares the host of the `Origin` header of the browser with it, and `web.allowed_hosts` is checked against it. With nginx's default `Host 127.0.0.1:8765` every sign-in is refused.
+- **Send `X-Forwarded-For`** and list the proxy in `web.trusted_proxies`. Without that maillens sees the address of the proxy as the address of every browser. `X-Forwarded-Proto: https` only decides the `Secure` flag of the cookies (with several proxies in a row the first value of the header, the browser's, counts). A request that shows any sign of a proxy (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via`) is never taken for a browser on the same computer (3.2).
+- **End TLS.** A session cookie is sent in clear over plain HTTP.
+
+### 2.3 Check it
+
+1. `maillens check`: with `auth.enabled` it adds the rows `sign-in`, `accounts`, `Dash API`, `Windows SSO` and `Redis`. `accounts` fails when no active account has the address in `auth.owner_email` (nobody would be the administrator) and warns when several have it (all of them are administrators). `Dash API` asks a question that reads and changes nothing and reports a wrong `dash_api_salt`. `Windows SSO` asks the service for the result of a token that was never issued. None of the rows prints an address or a password.
+2. `maillens serve`: it prints the address and whether the sign-in is on. A problem with the sign-in (the account database or Redis cannot be reached, a setting is wrong) stops it at the start with `sign-in: ...`, so that a mistake is seen at once; when `serve` is started at log on by the Task Scheduler, let the task restart after a failure, for the case that the network is not there yet.
+3. Open `https://mail.example.com/maillens/`: the login page appears.
+
+## 3. Signing in
+
+### 3.1 Account and password
+
+The login page asks for an account (employee code, name or e-mail address) and a password. maillens sends them to the Dash application (function `verify_user`) and to nobody else; the Dash application answers the same way for an unknown account, a wrong password and a deactivated account, so the page cannot be used to find out which accounts exist. The profile of the account (`hc_user_processes`) gives the employee code and the name. The password is not logged, not kept and not put in the session. After that the table of accounts decides (section 4): an account that is not active there has no access.
+
+### 3.2 Windows single sign-on
+
+With `auth.sso_server` the login page also offers the Windows sign-in. maillens makes up a token, opens the sign-on page of the service for it in a window of its own, and asks for the result; the service tells the employee code of the Windows account and the address of the browser. Only a token that maillens itself issued is accepted, a result is used once, a flow lasts 5 minutes, and at most 5 flows per address wait at the same time.
+
+With `auth.sso_require_same_ip` (the default) the address the service recorded for the browser must be the address maillens took for the browser when the sign-in started. They differ when a proxy hides the browser. The log then says `started_from` (the address maillens took) and `sso_address`:
+
+- `started_from` is the address of the proxy: the proxy must send `X-Forwarded-For` and be listed in `web.trusted_proxies`;
+- `started_from` is `127.0.0.1` or `::1`: the page was opened on the computer that runs maillens, or the proxy passes no address. When `sso_address` is another address of the same computer, that is accepted **only if the browser talks to maillens itself** (the page was opened as `localhost`, with no proxy in between; `::1` and `127.0.0.1` count as one address). A request that shows a proxy never gets that, because a proxy on this computer that does not pass the address of its client makes every client look like `127.0.0.1`, and somebody far away could then start a sign-in that the person at this computer completes. So open the page by the name that other computers use, and the browser has the same address for the proxy and for the sign-on service. The log then says `never taken for a local one`. When `sso_address` is the address of another computer, the proxy does not send `X-Forwarded-For`.
+
+The employee code that the service reports must be the code of the account that the Dash application finds for it. The Dash application also finds people by name and by e-mail address, which is right for somebody who types one, but a Windows account that happens to be another person's name is not that person: a profile with another code is refused. When the service or the account database cannot be asked after the result was read, the flow ends and the person starts the sign-in again (the service forgets a result once it has been read).
+
+### 3.3 Sessions
+
+A sign-in creates a session: a random identifier (32 bytes) in the cookie `maillens_session` (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS, `Path` is the base path) and, on the server, the employee code and the name of the person under that identifier, in Redis (`maillens:session:<identifier>`) or in memory. Nothing else is kept: not the password and not the e-mail address. The session lasts `auth.session_hours` after the last request. **Signing out** (the button next to the name in the header) deletes it, and a new sign-in ends the session that the browser still holds.
+
+At every request the program asks the table of accounts again who the person is (3.4). So a person who is deactivated, or whose address changes, is treated differently from the next request on, after at most one minute (the accounts are remembered for 60 seconds), and a deactivated person's session is deleted.
+
+### 3.4 Limits and protections
+
+- Failed password sign-ins are limited to 5 per client address and 10 per account in 10 minutes; then the page says how long to wait. The limits are in Redis, or in memory without it. The Dash application finds an account by employee code, name or e-mail address (the part before the `@` of an address counts as the name), so one account is counted under up to three spellings: somebody who spreads guesses over them gets up to three times the limit of the account, but never more than 5 per client address.
+- The sign-in routes (`POST /auth/login`, `/auth/logout`, `/auth/sso/start`, `/auth/sso/poll`) only accept a request with the header `X-Requested-With: maillens` that the script of the page sends, and refuse one that the browser marks as cross-site or whose `Origin` names another host (an `Origin` that is not an http(s) address with a host, such as `null`, counts as another host). The pages and the API only answer GET; any other method has to pass the same lock.
+- The address to go to after the sign-in (`next`) must be an address below the base path, as it is written and as the browser reads it (`%2e%2e` is `..`); anything else becomes the start page.
+- The language switch (`/lang`) does nothing when the browser marks the request as cross-site: a link or an image on another site cannot change the language of a person.
+- The Host header is read strictly: a port that is not a number, brackets around a name, an `@` or a slash in the name give a Host that no allowed name and no loopback rule accepts.
+- What maillens sends to the Dash application and to the sign-on service goes where `auth.dash_api_url` and `auth.sso_server` say, and **a redirect is not followed**: it would repeat the request, password included, at another address. The sign-in fails with a message that names the setting to correct.
+- What the sign-on service sends is read as data and never run: an answer that is not plain data, or that expands into more than 10,000 values (a few kilobytes can describe a tree of any size), is refused.
+
+## 4. Who sees what
+
+### 4.1 The rule
+
+At every request, `access.Resolver` looks the person up in the table of accounts by employee code (the newest row of the code decides) and makes a scope that every read of the database must apply:
+
+| Person | Sees |
+|---|---|
+| nobody signed in | the login page only |
+| the **administrator**: an active account whose e-mail address is `auth.owner_email` (case and spaces do not count) | all mail, the Bcc lists, the state of the index, and "Open in Outlook" |
+| any other active account **with** an e-mail address | the mail in which that address is the sender or a To, Cc or Bcc recipient |
+| an active account **without** an e-mail address | nothing (the page says why), and the database is not asked |
+| an account that is not active, or not in the table | nothing: the session ends (`401`, code `no_access`) |
+| the table cannot be read | nothing: `503`, code `unavailable`, not even for the administrator |
+
+Only the administrator is decided by the address; for everybody else the address says which mail it is. The address in the table can only be changed by an administrator of the Dash application. A text in that column that is not an address (a placeholder such as `-` or `n/a`, two addresses in one field) counts as no address.
+
+### 4.2 What somebody who is not the administrator does not get
+
+- **Not the Bcc list.** They see their own address in it when they were in it, and nobody else's. The `bcc` of a message they were not in is empty.
+- **No "Open in Outlook"**, no entry id of Outlook.
+- **No state of the index.** The status says only how many messages they can see; the database size, the mailbox, the totals, the attachment statistics, the sync and the errors are for the administrator. A message whose text could not be read says only that it is not available, not why.
+- **Folders and counts of their own mail only.** The folder list holds the folders that hold at least one message they can see, with their count of those messages. This shows them the **names of those folders** in the mailbox of the owner (and the `folder` filter can only be used with such names).
+- **Attachments follow the message.** The files of a message they cannot see do not exist for them (`404`).
+- **A message they may not see does not exist.** The answer is exactly the one for a message id that does not exist, so ids cannot be probed.
+
+### 4.3 How a message is matched to a person
+
+Matching is by **e-mail address**, never by display name. At the sync, the SMTP addresses of the sender and of every To, Cc and Bcc recipient are written in lower case to `messages.people`; a person is matched with `people && {their address}`. The Bcc addresses are also kept separately, to show a person their own address. A recipient that Outlook never resolved to an SMTP address has none and cannot be matched. Only a text that can be an address is stored and matched: exactly one `@` with something on both sides, valid UTF-8, and no space, control character, comma, semicolon, angle bracket, quote or backslash.
+
+A **distribution list** is one recipient: its members are not expanded, so only mail addressed to the list itself matches the address of the list. People who are on a list do not see mail that was sent to it, unless they were on it by their own address too. This is a limit, not a feature.
+
+### 4.4 Caching
+
+The page remembers answers briefly: the status 30 seconds, the folder list 5 minutes and the count 30 seconds, **per person's scope**, so the answer for one person is never given to another. The messages and the search results are not cached.
+
+## 5. The recipients of the mail
+
+The sender alone decides at first who sees a message that was indexed by 0.1.3. The recipients of old mail are read from Outlook by a pass of the sync (before the attachments): newest first, a message is done when its people are saved, and the pass runs in time slices of `attachments.slice_minutes` in `serve` (the same limit as for the attachments), so new mail is still picked up in between and an interrupted run carries on where it stopped. New mail has its recipients read together with the text.
+
+- **Until the pass has finished, people see less mail than they will.** `maillens status` shows how many messages still wait (`recipients: N message(s) ...`), and so does the status of the page for the administrator. The log has the lines `reading recipients` and `recipients progress` with a per-second rate and an estimate. How long it takes depends on Outlook (reading the recipients of a message needs several calls for each person); it was **not measured** on a real mailbox of this size. For orientation: 48,800 messages at 10 per second take about 80 minutes; at 2 per second about 7 hours.
+- A message whose item cannot be opened stays without recipients (and is visible to its sender and the administrator only). 10 failures in a row end the pass for this run (Outlook is probably not answering); the rest is tried again in the next run.
+- A message that is read again (it was changed) and whose recipients cannot be read this time keeps the recipients that are known, gains the sender it has now, and goes back into the pass, which then replaces the list with what Outlook says. Nobody is taken off a message by a read that failed.
+- Messages that cannot be read for good do not hold the pass back. `serve` remembers for the life of the process which messages failed and leaves them out of the next 3 runs, so that the same few messages at the front of the queue (10 in a row end a run) do not keep the older mail waiting for ever. The log says `messages whose recipients could not be read in an earlier run wait for their turn`, and the line `sync finished` has `recipients_waiting`. A restart tries them again; a single `maillens sync` has no such memory.
+- `maillens check` reads the recipients of a few messages and says how many of those recipients have an SMTP address and how long that took (the `recipients` row): multiply that by the number of messages for an estimate of the pass.
+- Reading the recipients costs several COM calls for each person, and it is part of reading a message from now on, so the first sync of an empty index takes longer than it did with 0.1.3 (not measured).
+- `maillens sync -limit N` also limits this pass to the recipients of N messages in the whole run, like the messages and the attachments.
+
+## 6. The page
+
+- **Header:** the logo with the name (a link to the start page); on the right a button for the theme (light or dark; until it has been used the page follows the system), the language switch (EN, 中文), the user guide (`/help`, opens in a new tab), the guide of the page (a short tour that starts by itself on the first visit of a page), and the person: the picture (from `web.photo_url_template`, the initials when there is none), the name (the employee code is in the tooltip) and the **sign-out** button. There is no link to other applications.
+- **Footer:** at the bottom of every page. On the search page it starts with a line about the index: for the administrator the number of indexed messages and what the sync is doing (a button that opens the status dialog), for anybody else the number of messages they can see. Then the copyright with the years and the version, and buttons for full screen and for the top and the bottom of the page.
+- **Language:** the cookie `maillens_lang` (`en` or `zh`) or, without it, the `Accept-Language` of the browser; English when neither is known. Every text of the page, the errors and the guide are in both languages.
+- **Theme:** `localStorage` key `maillens.theme`; without a choice the page follows the system. The logo is two images, one for each theme.
+- **For the administrator:** the status dialog (the index, the sync, the attachments, the recipients that are still to read) and "Open in Outlook" in a message.
+
+## 7. Logs
+
+A line about a request says what was asked for (`what=search`, `message`, `attachment`, `status`, ...), the employee code of the person (`ee`) and, for a message, its id. Never what was searched for, never an address, a subject, a name or an attachment name. A failed sign-in is logged with a short hash of the account that was typed (a password may be typed into that field), the address of the client and the reason. The line of a Windows sign-in has the employee code of the person who signed in and the address of the client, never the name of the Windows account (it can be a person's name or address); what the service sent as an employee code is only written as a short hash (`acct`) unless it is the code of an account.
+
+## 8. Troubleshooting
+
+| Symptom | Cause and remedy |
+|---|---|
+| every sign-in is refused (`403`) | The proxy does not pass the original `Host`, or the page is opened by another name than the `Origin` says (2.2). |
+| the page answers `403` for every request | `web.allowed_hosts` does not list the name in the address bar, or (without `auth.enabled`) the name is not a loopback name. |
+| `404` for every address | The proxy strips the prefix, or the page is opened below another path than `web.base_path`. |
+| the sign-in is refused with the address hint in the log | 3.2. |
+| the login page says the account is not active | The newest row of the account in the table is not activated. |
+| everybody except the owner sees nothing | The recipients pass has not run yet (section 5), or `auth.owner_email` is not the address in the table, so even the owner is a person. |
+| the owner is a person | The address in `auth.owner_email` is not the address of an active account (`maillens check`). |
+| a person misses a mail | 4.3 and section 5: no SMTP address for that recipient, a distribution list, or the pass has not reached it. |
+| the Windows sign-in is refused (`address_mismatch`, `never taken for a local one`) when the page is opened on the computer that runs maillens, through nginx | A request that shows a proxy is never taken for a browser on the same computer (3.2). Open the page by the name that other computers use. |
+| `answered with a redirect` in the log | Set `auth.dash_api_url` (or `auth.sso_server`) to the address the redirect points to: a redirect is never followed. |
+| `503` and "the user accounts cannot be reached" | The table of accounts cannot be read; nobody is let in until it can. |
+| everybody is signed out after a restart | `auth.redis.host` is empty: the sessions are in memory. |
+
+## 9. Verified and not verified
+
+Verified by tests (no real Outlook, Dash application, Redis or reverse proxy is involved in them): the access matrix of section 4 for every kind of request, with a fake table of accounts (`internal/web`); the same rules in SQL against a real PostgreSQL: every kind of search, a message and its attachments outside the scope, the folders and counts, the ranking, the recipients pass and the upgrade of a schema made by 0.1.3 (`internal/store/pg`); the newest-row rule of the account table against a real PostgreSQL (`internal/accounts`); the sessions in a Redis stand-in (`miniredis`) and in memory; the Dash API and the sign-on service against stand-ins that check the signatures, with answers that Python made; the pages (no inline script or style, no address outside the base path, every text in both languages, the guide); and the recipients pass of the engine with a fake source. The pages were also looked at in Edge (driven by Playwright, against a stand-in server with invented mail and a made-up sign-in): login, search, a message, the status dialog, the tour, the user guide, a phone-sized window, light and dark, English and Chinese, with no script error and no blocked request; that is how the "Open in Outlook" button that stayed visible for other people was found and fixed. The real `maillens.exe` was also started with the sign-in on, against a scratch PostgreSQL and a stand-in of the Dash application (invented accounts and mail), and driven over HTTP: the sign-in and the sign-out, the owner, a person, a person without an address, a deactivated account, the limit of failed sign-ins, the flags of the cookie behind a proxy header, the page without a sign-in with a foreign Host name, and the log, which holds no address and no subject. A review of the authorization and of the sign-in by another agent (agy) was checked finding by finding against the code; what was real was fixed, each with a test of the new behaviour (for six of the more important ones the fix was taken out again and the test failed).
+
+**Not verified:** reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in test `TestOutlookRecipients` and the `recipients` row of `maillens check`), distribution lists, how long the pass takes on a large mailbox, the real Dash application, sign-on service and Redis, a real reverse proxy, and the pages in browsers other than Edge, and with a real picture server (the stand-in had none: the initials were shown).
+
+---
+
+# 中文
+
+# 网页、登录以及谁能看什么
+
+**更新日期：** 2026-12-02（maillens 版本 0.1.4）。本文描述 `internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi`，以及 `internal/engine`、`internal/source/outlook` 和 `internal/store/pg` 中与收件人有关的部分。程序的其余部分见 [design.md](design.md)。
+
+## 1. 运行页面的两种方式
+
+| | 没有 `auth.enabled`（默认） | 有 `auth.enabled` |
+|---|---|---|
+| 监听 | 只监听回环地址（否则 `web.listen` 会被拒绝） | 任意地址：`web.listen` |
+| 应答 | 只应答发往回环主机名的请求 | 所有主机名，或 `web.allowed_hosts` 里的 |
+| 登录 | 没有：坐在这台电脑前的人就是邮箱的主人 | 每个页面和每次调用都需要登录；开放的只有登录页、它需要的文件（`/static/`）和语言切换 |
+| 显示 | 全部邮件 | 按第 4 节的规则 |
+| 会话 | 没有 | 在 Redis（`auth.redis`）或程序的内存里 |
+
+两种方式下页面都只读。它不设置 CORS 头，每个应答都带有 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY` 和 Content-Security-Policy（`default-src 'self'`，没有内联脚本和样式）。
+
+## 2. 在反向代理后面安装
+
+TLS 由 maillens 前面的反向代理（nginx）终结；maillens 自己说的是明文 HTTP，代理在同一台机器上时应让它监听 `127.0.0.1`。
+
+### 2.1 设置
+
+所有设置都在 `config\maillens.json` 里（绝不放进数据库）。示例文件 `config\maillens.example.json` 里有每一个键，为空或是默认值。下面是填好的示例（用占位符）：
+
+```json
+{
+  "web": {
+    "listen": "127.0.0.1:8765",
+    "base_path": "/maillens",
+    "trusted_proxies": ["127.0.0.1", "::1"],
+    "allowed_hosts": ["mail.example.com"],
+    "photo_url_template": "/api/static/hr/{ee_code}.webp"
+  },
+  "auth": {
+    "enabled": true,
+    "owner_email": "jane.doe@example.com",
+    "session_hours": 24,
+    "password_login": true,
+    "dash_api_url": "http://dash-server/api",
+    "dash_api_salt": "<Dash 应用的 api.salt_3>",
+    "sso_server": "sso-server",
+    "sso_salt": "<Dash 应用的 api.salt_2>",
+    "sso_require_same_ip": true,
+    "users": { "host": "db-server", "port": 5432, "database": "Auth", "user": "<能读这张表的用户>", "password": "<它的口令>", "sslmode": "disable", "schema": "", "table": "T_USER_ALL" },
+    "redis": { "host": "redis-server", "port": 6379, "db": 0, "password": "" }
+  }
+}
+```
+
+| 键 | 含义与规则 |
+|---|---|
+| `web.listen` | `host:port`。没有 `auth.enabled` 时必须是回环地址。 |
+| `web.base_path` | 代理把页面放在某个路径之下时的前缀，例如 `/maillens`：斜杠之间只能是字母、数字和 `- . _ ~`，末尾不带斜杠。为空表示放在根下。一切都在它之下：页面、`/static/`、`/api/`、`/attachment/`、`/auth/` 和 Cookie。它之外的地址是 404，`/maillens` 会被重定向到 `/maillens/`。**代理要保留这个前缀**（2.2）。 |
+| `web.trusted_proxies` | 其 `X-Forwarded-For` 会被相信的代理的地址或网段（`10.0.0.0/8`）。浏览器的地址是这个头里最近的、不属于可信代理的地址，并且只对来自可信代理的连接才这样取。没有匹配时用连接的地址。默认：`127.0.0.1` 和 `::1`。 |
+| `web.allowed_hosts` | 有 `auth.enabled` 时页面应答的主机名（大小写和端口不计）；为空则应答任意主机名。没有 `auth.enabled` 时只应答回环名称，不管这里写什么。 |
+| `web.photo_url_template` | 人的头像在哪里，`{ee_code}` 会被替换成工号。它是**同一主机**上的地址，**不会**加上 `web.base_path` 前缀：代理要把它转发到头像所在的地方（Dash 应用提供头像的地方）。为空则只显示首字母。 |
+| `auth.enabled` | 打开登录。 |
+| `auth.owner_email` | 邮箱主人的邮箱地址。账号表中地址等于它的已启用账号是管理员（第 4 节）。 |
+| `auth.session_hours` | 一个会话在没有请求的情况下保持有效多久，1 到 168。每个请求都会让计时重新开始。 |
+| `auth.password_login` | 登录页要求输入账号和口令。关闭它时必须设置 `auth.sso_server`。 |
+| `auth.dash_api_url`、`auth.dash_api_salt` | Dash 应用的 API（含 `/api`）及其 `api.salt_3`。用来检查口令，以及找出 Windows 登录对应的人。 |
+| `auth.sso_server`、`auth.sso_salt` | Windows 单点登录服务的主机（`host`、`host:port` 或 `http(s)://host[:port]`）和它的结果接口的 `api.salt_2`。为空：没有 Windows 登录。 |
+| `auth.sso_require_same_ip` | Windows 登录只对发起它的那个地址有效（3.2）。 |
+| `auth.users.*` | Dash 应用的账号所在的 PostgreSQL 数据库和表（`T_USER_ALL`）。请使用只能读这张表的用户。`schema` 为空时使用连接的 search path。 |
+| `auth.redis.*` | 会话保存在哪里。没有 `host` 时保存在程序的内存里：重启会让所有人退出登录，而且只有一个程序能提供这个页面。 |
+
+### 2.2 nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name mail.example.com;
+    # ssl_certificate 和 ssl_certificate_key 照常设置
+
+    location /maillens/ {
+        # 地址后面不带路径：nginx 原样传递 URI，所以前缀会保留。
+        proxy_pass         http://127.0.0.1:8765;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+
+    # 人的头像，从它们实际所在的地方提供（web.photo_url_template 里的地址）
+    # location /api/static/hr/ { proxy_pass http://dash-server; }
+}
+```
+
+可选：在 `server` 块里加上 `add_header Strict-Transport-Security "max-age=31536000" always;`，浏览器就只对这个名字使用 HTTPS。maillens 自己不发送它：它作用于整个主机名，同一名字下的其他应用也包括在内，浏览器会记一年，所以这应由运行代理的人来决定。
+
+代理必须做到：
+
+- **保留前缀。** maillens 按 `web.base_path` 路由；把前缀去掉的代理会得到 404。
+- **传递原始的 `Host`**（`$host`）。登录时会拿浏览器 `Origin` 头里的主机与它比较，`web.allowed_hosts` 也是对着它检查的。nginx 默认的 `Host 127.0.0.1:8765` 会让每一次登录都被拒绝。
+- **发送 `X-Forwarded-For`**，并把代理列入 `web.trusted_proxies`。否则 maillens 会把代理的地址当成每个浏览器的地址。`X-Forwarded-Proto: https` 只决定 Cookie 的 `Secure` 标志（有多个代理串联时，取这个头里的第一个值，也就是浏览器的那个）。带有任何代理痕迹（`X-Forwarded-*`、`X-Real-IP`、`Forwarded`、`Via`）的请求，绝不会被当成同一台电脑上的浏览器（3.2）。
+- **终结 TLS。** 通过明文 HTTP 发送的会话 Cookie 是明文的。
+
+### 2.3 检查
+
+1. `maillens check`：有 `auth.enabled` 时会多出 `sign-in`、`accounts`、`Dash API`、`Windows SSO` 和 `Redis` 几行。没有任何已启用账号的地址等于 `auth.owner_email` 时 `accounts` 失败（这样就没有人是管理员），有多个账号时给出警告（它们都是管理员）。`Dash API` 问的是一个只读、不改变任何东西的问题，并会指出 `dash_api_salt` 错误。`Windows SSO` 向服务询问一个从未签发过的令牌的结果。这些行都不会打印地址或口令。
+2. `maillens serve`：它会打印地址以及登录是否打开。登录有问题时（账号库或 Redis 连不上、某个设置有误），它在启动时就以 `sign-in: ...` 停下，这样错误马上就能看到；如果 `serve` 是由任务计划程序在登录时启动的，请让任务在失败后重新启动，以防网络还没有就绪。
+3. 打开 `https://mail.example.com/maillens/`：出现登录页。
+
+## 3. 登录
+
+### 3.1 账号和口令
+
+登录页要求输入账号（工号、姓名或邮箱地址）和口令。maillens 把它们发给 Dash 应用（函数 `verify_user`），不发给别处；对于不存在的账号、错误的口令和已停用的账号，Dash 应用的回答都一样，所以不能用这个页面去探测有哪些账号。账号的资料（`hc_user_processes`）给出工号和姓名。口令不写日志、不保存、也不放进会话。之后由账号表来决定（第 4 节）：在那里没有启用的账号没有访问权限。
+
+### 3.2 Windows 单点登录
+
+设置了 `auth.sso_server` 时，登录页还会提供 Windows 登录。maillens 编出一个令牌，在单独的窗口里为它打开服务的登录页，然后询问结果；服务会告知 Windows 账号的工号和浏览器的地址。只有 maillens 自己签发的令牌才会被接受，一个结果只能用一次，一次登录流程最长 5 分钟，同一个地址同时最多有 5 个流程在等待。
+
+使用 `auth.sso_require_same_ip`（默认）时，服务为浏览器记录的地址，必须与登录开始时 maillens 认定的浏览器地址相同。当代理把浏览器隐藏起来时，两者会不同。这时日志里会写出 `started_from`（maillens 认定的地址）和 `sso_address`：
+
+- `started_from` 是代理的地址：代理必须发送 `X-Forwarded-For`，并列入 `web.trusted_proxies`；
+- `started_from` 是 `127.0.0.1` 或 `::1`：页面是在运行 maillens 的电脑上打开的，或者代理没有传递地址。当 `sso_address` 是同一台电脑的另一个地址时，**只有浏览器直接与 maillens 通信**才会被接受（页面是以 `localhost` 打开的，中间没有代理；`::1` 和 `127.0.0.1` 算同一个地址）。带有代理痕迹的请求绝不会得到这个宽容，因为这台电脑上的代理如果不传递它的客户端的地址，就会让每个客户端都像是 `127.0.0.1`，远方的某个人就可以发起一次登录，由坐在这台电脑前的人来完成它。所以请用其他电脑使用的名字来打开页面，这样浏览器对代理和对单点登录服务就有同一个地址。这时日志里会写 `never taken for a local one`。当 `sso_address` 是另一台电脑的地址时，说明代理没有发送 `X-Forwarded-For`。
+
+服务报告的工号，必须是 Dash 应用为它找到的那个账号的工号。Dash 应用也能按姓名和邮箱地址找人，这对手工输入的人是对的，但一个碰巧与别人的姓名相同的 Windows 账号并不是那个人：工号不同的资料会被拒绝。结果读出之后，如果服务或账号库问不到，这次流程就结束，由这个人重新登录（服务在结果被读过一次之后就忘掉它）。
+
+### 3.3 会话
+
+登录会创建一个会话：随机标识（32 字节）放在 Cookie `maillens_session` 里（`HttpOnly`、`SameSite=Lax`、HTTPS 下带 `Secure`、`Path` 是 base path），服务器上则在 Redis（`maillens:session:<标识>`）或内存里，以该标识保存这个人的工号和姓名。别的什么也不保存：不保存口令，也不保存邮箱地址。会话在最后一次请求之后持续 `auth.session_hours`。**退出登录**（页头里名字旁边的按钮）会删除它，而再次登录会结束浏览器仍然持有的那个会话。
+
+每个请求，程序都会重新向账号表询问这个人是谁（3.4）。所以被停用的人，或地址变了的人，从下一个请求起就会被区别对待，最多一分钟之后（账号会被记住 60 秒），被停用的人的会话也会被删除。
+
+### 3.4 限制与保护
+
+- 口令登录失败的次数限制为：每个客户端地址 10 分钟内 5 次，每个账号 10 分钟内 10 次；之后页面会说明要等多久。限制保存在 Redis 里，没有 Redis 时在内存里。Dash 应用按工号、姓名或邮箱地址找账号（地址里 `@` 之前的部分算作姓名），所以一个账号最多按三种写法计数：把猜测分散到它们上的人，最多得到该账号限制的三倍，但每个客户端地址仍然不超过 5 次。
+- 登录相关的路由（`POST /auth/login`、`/auth/logout`、`/auth/sso/start`、`/auth/sso/poll`）只接受带有页面脚本发送的 `X-Requested-With: maillens` 头的请求，并拒绝浏览器标记为跨站的请求，或 `Origin` 指向另一个主机的请求（不是带主机的 http(s) 地址的 `Origin`，例如 `null`，也算另一个主机）。页面和 API 只应答 GET；其他任何方法都要通过同样的检查。
+- 登录之后要去的地址（`next`）必须是 base path 之下的地址，无论按文字写法还是按浏览器的理解（`%2e%2e` 就是 `..`）；其他的一律变成首页。
+- 语言切换（`/lang`）在浏览器把请求标记为跨站时什么也不做：别的网站上的链接或图片不能改变一个人的语言。
+- Host 头按严格的方式解读：不是数字的端口、名字外面的方括号、名字里的 `@` 或斜杠，得到的 Host 不会被任何允许的名字或回环规则接受。
+- maillens 发给 Dash 应用和单点登录服务的东西，只发到 `auth.dash_api_url` 和 `auth.sso_server` 指定的地方，而且**不跟随重定向**：那会把请求（包括口令）重复发到另一个地址。登录会失败，并给出指明要改哪个设置的信息。
+- 单点登录服务发来的内容只当作数据读取，绝不运行：不是纯数据，或者展开后超过 10,000 个值的应答（几千字节就能描述任意大小的树）会被拒绝。
+
+## 4. 谁能看什么
+
+### 4.1 规则
+
+每个请求，`access.Resolver` 都会按工号到账号表里查这个人（该工号最新的一行说了算），并生成一个范围，数据库的每一个读取都必须应用它：
+
+| 人 | 看到 |
+|---|---|
+| 没有登录的人 | 只有登录页 |
+| **管理员**：邮箱地址等于 `auth.owner_email` 的已启用账号（大小写和空格不计） | 全部邮件、密送（Bcc）名单、索引的状态和"在 Outlook 中打开" |
+| 其他**有**邮箱地址的已启用账号 | 该地址是发件人，或 To、Cc、Bcc 收件人的邮件 |
+| **没有**邮箱地址的已启用账号 | 什么也没有（页面会说明原因），也不会去查数据库 |
+| 未启用的账号，或不在表里的账号 | 什么也没有：会话结束（`401`，代码 `no_access`） |
+| 账号表读不出来 | 什么也没有：`503`，代码 `unavailable`，管理员也一样 |
+
+只有管理员是由地址决定的；对其他所有人，地址决定的是哪些邮件属于他们。表里的地址只有 Dash 应用的管理员能改。该列里不是地址的内容（占位符如 `-` 或 `n/a`，或一个字段里有两个地址）视为没有地址。
+
+### 4.2 不是管理员的人得不到什么
+
+- **看不到密送名单。** 他们曾在名单里时，能看到自己的地址，看不到别人的。他们不在其中的邮件，`bcc` 是空的。
+- **没有"在 Outlook 中打开"**，也没有 Outlook 的 entry id。
+- **看不到索引的状态。** 状态只会告诉他们能看到多少封邮件；数据库大小、邮箱、总数、附件统计、同步和错误都只给管理员。正文读不出来的邮件，只说明它不可用，不说原因。
+- **文件夹和数量只涉及他们自己的邮件。** 文件夹列表里是至少含有一封他们能看到的邮件的文件夹，以及其中他们能看到的邮件的数量。这会让他们看到邮箱主人那些文件夹的**名字**（`folder` 过滤也只能用这样的名字）。
+- **附件跟随邮件。** 看不到的邮件的文件，对他们不存在（`404`）。
+- **不该看的邮件对他们不存在。** 应答与一个不存在的邮件 id 完全一样，所以不能靠试 id 来探测。
+
+### 4.3 邮件如何对应到人
+
+对应靠的是**邮箱地址**，绝不是显示名。同步时，发件人以及每个 To、Cc、Bcc 收件人的 SMTP 地址会以小写写入 `messages.people`；一个人用 `people && {他的地址}` 来匹配。Bcc 地址还单独保存，用来给一个人看他自己的地址。Outlook 从未解析成 SMTP 地址的收件人没有地址，无法被匹配。只有可能是地址的文本才会被保存和匹配：恰好一个 `@` 且两边都有内容、是有效的 UTF-8，并且不含空格、控制字符、逗号、分号、尖括号、引号或反斜杠。
+
+**通讯组列表**是一个收件人：它的成员不会被展开，所以只有发给列表本身的邮件才匹配列表的地址。在列表里的人看不到发给列表的邮件，除非他们本人的地址也在收件人里。这是一个限制，不是功能。
+
+### 4.4 缓存
+
+页面会短暂地记住一些应答：状态 30 秒，文件夹列表 5 分钟，数量 30 秒，**按每个人的范围分开**，所以一个人的应答绝不会给另一个人。邮件和搜索结果不缓存。
+
+## 5. 邮件的收件人
+
+在 0.1.3 里索引的邮件，起初只由发件人决定谁能看到它。旧邮件的收件人由同步的一个阶段（在附件之前）从 Outlook 读出来：最新的在前，一封邮件的人保存下来才算完成；在 `serve` 里这个阶段按 `attachments.slice_minutes` 的时间片进行（与附件的限制相同），所以中间仍会收新邮件，被中断的运行会从停下的地方继续。新邮件的收件人随正文一起读取。
+
+- **在这个阶段完成之前，人们能看到的邮件比最终的少。** `maillens status` 会显示还有多少封邮件在等待（`recipients: N message(s) ...`），页面上管理员的状态也会显示。日志里有 `reading recipients` 和 `recipients progress` 行，带每秒速度和预计时间。要花多久取决于 Outlook（读一封邮件的收件人，每个人都要好几次调用）；在这么大的真实邮箱上**没有测量过**。仅供参考：48,800 封邮件，每秒 10 封约 80 分钟；每秒 2 封约 7 小时。
+- 打不开邮件项的邮件仍没有收件人（只有它的发件人和管理员看得到）。连续 10 次失败会结束本次运行的这个阶段（Outlook 大概没在应答）；其余的在下一次运行再试。
+- 一封邮件被再次读取（它被改过），而这次读不到它的收件人时，会保留已知的收件人，加上它现在的发件人，并回到这个阶段里，由这个阶段用 Outlook 说的内容替换名单。读取失败不会让任何人失去一封邮件。
+- 永远读不了的邮件不会拖住这个阶段。`serve` 在进程存活期间记住哪些邮件失败了，并在接下来的 3 次运行里把它们排除在外，这样队伍最前面的那几封（连续 10 次失败会结束一次运行）就不会让更旧的邮件永远等下去。日志里会写 `messages whose recipients could not be read in an earlier run wait for their turn`，`sync finished` 那一行里有 `recipients_waiting`。重启后会重新尝试；单独运行一次 `maillens sync` 没有这种记忆。
+- `maillens check` 会读几封邮件的收件人，并说明这些收件人里有多少有 SMTP 地址，以及花了多长时间（`recipients` 行）：用它乘以邮件数，就是这个阶段耗时的估计。
+- 读取收件人时，每个人都要好几次 COM 调用，而且从现在起它是读取一封邮件的一部分，所以对空索引的第一次同步会比 0.1.3 更慢（没有测量）。
+- `maillens sync -limit N` 也把这个阶段限制在整次运行最多 N 封邮件的收件人，与邮件和附件一样。
+
+## 6. 页面
+
+- **页头：** 带名字的标志（链接到首页）；右侧是主题按钮（浅色或深色；用过之前页面跟随系统）、语言切换（EN、中文）、使用手册（`/help`，在新标签页打开）、本页的导览（一个简短的引导，第一次访问某个页面时会自动开始），以及这个人：头像（来自 `web.photo_url_template`，没有时显示首字母）、姓名（工号在提示文字里）和**退出登录**按钮。没有指向其他应用的链接。
+- **页脚：** 在每个页面的底部。在搜索页上它以一行关于索引的文字开头：管理员看到已索引邮件的数量和同步在做什么（一个打开状态对话框的按钮），其他人看到他们能看到的邮件数量。然后是带年份和版本的版权信息，以及全屏、回到页面顶部和底部的按钮。
+- **语言：** Cookie `maillens_lang`（`en` 或 `zh`），没有它时用浏览器的 `Accept-Language`；两者都不明时用英文。页面上的每一段文字、错误信息和手册都有两种语言。
+- **主题：** `localStorage` 的键 `maillens.theme`；没有选择时页面跟随系统。标志是两张图片，每个主题一张。
+- **管理员专有：** 状态对话框（索引、同步、附件、尚未读取的收件人）和邮件里的"在 Outlook 中打开"。
+
+## 7. 日志
+
+关于一个请求的日志行会写明问的是什么（`what=search`、`message`、`attachment`、`status` 等）、这个人的工号（`ee`），以及邮件的 id（如果有）。绝不写搜索的内容，绝不写地址、主题、姓名或附件名。登录失败时记录输入的账号的短哈希（口令可能被误输入到这个字段里）、客户端的地址和原因。Windows 登录的日志行里有登录成功者的工号和客户端的地址，绝不写 Windows 账号名（它可能是一个人的姓名或地址）；服务发来的、被当作工号的内容，除非它是某个账号的工号，否则只以短哈希（`acct`）的形式写出。
+
+## 8. 故障排除
+
+| 现象 | 原因与处理 |
+|---|---|
+| 每次登录都被拒绝（`403`） | 代理没有传递原始的 `Host`，或者打开页面用的名字与 `Origin` 里的不一致（2.2）。 |
+| 页面对每个请求都回答 `403` | `web.allowed_hosts` 里没有地址栏里的名字，或者（没有 `auth.enabled` 时）这个名字不是回环名称。 |
+| 每个地址都是 `404` | 代理去掉了前缀，或者打开页面时用的路径与 `web.base_path` 不同。 |
+| 登录被拒绝，日志里有地址提示 | 3.2。 |
+| 登录页提示账号未启用 | 账号在表里最新的一行没有启用。 |
+| 除了主人，所有人都什么也看不到 | 收件人阶段还没有运行（第 5 节），或者 `auth.owner_email` 不是表里的地址，所以连主人也成了普通人。 |
+| 主人成了普通人 | `auth.owner_email` 里的地址不是任何已启用账号的地址（`maillens check`）。 |
+| 某人看不到一封邮件 | 4.3 和第 5 节：那个收件人没有 SMTP 地址、通讯组列表，或者这个阶段还没处理到它。 |
+| 在运行 maillens 的电脑上通过 nginx 打开页面时，Windows 登录被拒绝（`address_mismatch`、`never taken for a local one`） | 带有代理痕迹的请求绝不会被当成同一台电脑上的浏览器（3.2）。请用其他电脑使用的名字来打开页面。 |
+| 日志里有 `answered with a redirect` | 把 `auth.dash_api_url`（或 `auth.sso_server`）改成重定向指向的地址：重定向永远不会被跟随。 |
+| `503` 和"现在连接不到用户账号服务" | 账号表读不出来；读出来之前不放任何人进来。 |
+| 重启之后所有人都退出了登录 | `auth.redis.host` 为空：会话在内存里。 |
+
+## 9. 已验证与未验证
+
+由测试验证的（这些测试里没有真实的 Outlook、Dash 应用、Redis 或反向代理）：第 4 节对每一种请求的访问矩阵，用一个假的账号表（`internal/web`）；同样的规则在 SQL 里对真实 PostgreSQL 的验证：每一种搜索、范围之外的邮件及其附件、文件夹和数量、排序、收件人阶段，以及升级 0.1.3 创建的 schema（`internal/store/pg`）；账号表"最新一行说了算"的规则对真实 PostgreSQL 的验证（`internal/accounts`）；会话在 Redis 替身（`miniredis`）和内存里；Dash API 和单点登录服务对会检查签名的替身，应答是 Python 生成的；页面（没有内联脚本和样式、没有 base path 之外的地址、每段文字都有两种语言、手册）；以及引擎里用假数据源做的收件人阶段。页面还在 Edge 里看过（由 Playwright 驱动，对着一个带虚构邮件和模拟登录的替身服务器）：登录、搜索、一封邮件、状态对话框、导览、使用手册、手机大小的窗口、浅色和深色、英文和中文，没有脚本错误，也没有被拦截的请求；"在 Outlook 中打开"按钮对其他人仍然显示的问题就是这样发现并修好的。真正的 `maillens.exe` 还在登录打开的情况下启动过，对着一个临时的 PostgreSQL 和一个 Dash 应用的替身（虚构的账号和邮件），并通过 HTTP 驱动：登录和退出登录、主人、一个普通人、一个没有地址的人、一个已停用的账号、登录失败的次数限制、代理头之后 Cookie 的标志、没有登录时用陌生 Host 名访问的页面，以及日志（里面没有地址，也没有主题）。另一个 agent（agy）对授权和登录的审查，逐条对照代码核实过；属实的都已修复，每一条都有一个检验新行为的测试（其中六条较重要的还把修复拿掉再试了一遍，测试都失败了）。
+
+**未验证：** 读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的测试 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行）、通讯组列表、这个阶段在大邮箱上要花多久、真实的 Dash 应用、单点登录服务和 Redis、真实的反向代理，以及页面在 Edge 以外的浏览器里的样子，和有真实头像服务器时的样子（替身没有：显示的是首字母）。

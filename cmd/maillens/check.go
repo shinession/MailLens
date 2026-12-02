@@ -65,6 +65,9 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	if !checkPostgres(ctx, cfg, row) {
 		failed = true
 	}
+	if !checkAuth(ctx, cfg, row) {
+		failed = true
+	}
 	checkAttachments(cfg, row)
 	if !checkOutlook(ctx, cfg, *verbose, stdout, row) {
 		failed = true
@@ -72,7 +75,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	if failed {
 		return 1
 	}
-	fmt.Fprintln(stdout, "everything needed for 'maillens sync' is in place")
+	fmt.Fprintln(stdout, "everything needed for 'maillens serve' and 'maillens sync' is in place")
 	return 0
 }
 
@@ -96,7 +99,7 @@ func checkPostgres(ctx context.Context, cfg *config.Config, row func(label, stat
 	case v < pg.LatestSchemaVersion():
 		row("PostgreSQL", "ok", where+fmt.Sprintf("; schema %q is at version %d, 'maillens migrate' brings it to %d", p.Schema, v, pg.LatestSchemaVersion()))
 	default:
-		st, err := db.Status(ctx)
+		st, err := db.Status(ctx, model.AllMail())
 		if err != nil {
 			row("PostgreSQL", "FAILED", where+": "+err.Error())
 			return false
@@ -196,9 +199,55 @@ func readTest(ctx context.Context, src *outlook.Source, folders []source.Folder,
 		}
 		row("read test", "ok", fmt.Sprintf("%d rows scanned in %d ms; one message read in %d ms (%s characters)",
 			len(metas), scan.Milliseconds(), time.Since(start).Milliseconds(), commas(int64(len([]rune(c.Body))))))
-		return true
+		return checkRecipients(ctx, src, f.StoreKey, metas, row)
 	}
 	row("read test", "warn", "the first folders are empty, nothing was read")
+	return true
+}
+
+// checkRecipients reads the recipients of some of the scanned messages and says how many of them came with an SMTP
+// address. Who may see a message depends on those addresses: a recipient without one cannot be matched to a person. It
+// prints numbers only, never a name or an address.
+func checkRecipients(ctx context.Context, src *outlook.Source, storeKey string, metas []model.Meta, row func(label, status, detail string)) bool {
+	var messages, recipients, withAddress, bcc int
+	start := time.Now()
+	for _, m := range metas[:min(len(metas), 20)] {
+		rs, err := withTimeout(20*time.Second, "reading the recipients of a message", func() (model.Recipients, error) {
+			return src.Recipients(ctx, storeKey, m.EntryID)
+		})
+		if errors.Is(err, source.ErrGone) {
+			continue
+		}
+		if err != nil {
+			row("recipients", "FAILED", err.Error())
+			return false
+		}
+		messages++
+		for _, r := range rs.List {
+			recipients++
+			if r.Address != "" {
+				withAddress++
+			}
+			if r.Kind == model.RcptBcc {
+				bcc++
+			}
+		}
+	}
+	took := time.Since(start).Milliseconds()
+	switch {
+	case messages == 0:
+		row("recipients", "warn", "none of the first messages could be read again")
+	case recipients == 0:
+		row("recipients", "ok", fmt.Sprintf("%d messages read in %d ms, none has a recipient (drafts or notes)", messages, took))
+	case withAddress == 0:
+		row("recipients", "FAILED", fmt.Sprintf("none of %d recipients of %d messages has an SMTP address: the web page could not tell who a message is about", recipients, messages))
+		return false
+	case withAddress < recipients:
+		row("recipients", "warn", fmt.Sprintf("%d of %d recipients of %d messages have an SMTP address; the others (names that never resolved, ...) cannot be matched to a person (%d ms)",
+			withAddress, recipients, messages, took))
+	default:
+		row("recipients", "ok", fmt.Sprintf("all %d recipients of %d messages have an SMTP address (%d in Bcc lists), read in %d ms", recipients, messages, bcc, took))
+	}
 	return true
 }
 

@@ -77,6 +77,10 @@ type Source interface {
 	// Attachments lists the attachments of one item and saves those that want accepts: want returns the file to save to
 	// and true, or false to leave the attachment alone. It returns ErrGone when the item no longer exists.
 	Attachments(ctx context.Context, storeKey, entryID string, want func(Attachment) (dest string, save bool)) ([]AttachmentOutcome, error)
+	// Recipients reads the recipients of one item with their SMTP addresses, and the Bcc list as names. It is what
+	// decides who may see a message: it returns ErrGone when the item no longer exists, and an error rather than a
+	// shorter list when a recipient cannot be read.
+	Recipients(ctx context.Context, storeKey, entryID string) (model.Recipients, error)
 	// Close releases the connection.
 	Close() error
 }

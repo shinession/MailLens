@@ -1,0 +1,31 @@
+{{define "content"}}
+<main class="ml-main">
+<section class="ml-login">
+  <div class="ml-card ml-login-card">
+    <div class="ml-login-brand">{{template "logo" .}}</div>
+    <h1>{{.T "login.heading"}}</h1>
+    <p class="muted">{{.T "login.subtitle"}}</p>
+    {{with .Data.Notice}}<div class="ml-alert {{.Kind}}" role="alert">{{.Text}}</div>{{end}}
+    {{if .Data.Password}}
+    <form class="ml-form" id="login-form" method="post" data-next="{{.Data.Next}}" novalidate>
+      <label class="ml-field"><span>{{.T "login.account"}}</span>
+        <input name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus></label>
+      <label class="ml-field"><span>{{.T "login.password"}}</span>
+        <input type="password" name="password" autocomplete="current-password" required></label>
+      <div class="ml-alert hidden" id="login-error" role="alert"></div>
+      <button class="ml-btn ml-btn-primary" type="submit" id="login-submit">{{.T "login.submit"}}</button>
+    </form>
+    {{end}}
+    {{if .Data.SSO}}
+    {{if .Data.Password}}<div class="ml-or"><span>{{.T "login.or"}}</span></div>{{end}}
+    <div id="sso-box" data-next="{{.Data.Next}}">
+      <button class="ml-btn" type="button" id="sso-login">{{template "icon" (.Icon "user")}} {{.T "login.sso"}}</button>
+      <div class="ml-alert hidden" id="sso-status" role="status"></div>
+    </div>
+    {{end}}
+    {{if not .Data.Any}}<div class="ml-alert warn">{{.T "login.none"}}</div>{{end}}
+    <p class="muted small">{{.T "login.hint"}}</p>
+  </div>
+</section>
+</main>
+{{end}}

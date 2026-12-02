@@ -77,7 +77,7 @@ func TestOutlookEndToEnd(t *testing.T) {
 	}
 	find := func(word string) model.Hit {
 		t.Helper()
-		res, err := db.Search(ctx, model.SearchParams{Query: word, Sort: "date", Limit: 10})
+		res, err := db.Search(ctx, model.SearchParams{Scope: model.AllMail(), Query: word, Sort: "date", Limit: 10})
 		if err != nil || len(res.Hits) != 1 {
 			t.Fatalf("search %q: %d hits, %v", word, len(res.Hits), err)
 		}
@@ -117,18 +117,18 @@ func TestOutlookEndToEnd(t *testing.T) {
 		t.Errorf("three files saved, one shared by two mails, one skipped by its type: %+v", r.Attachments)
 	}
 	alpha, bravo := find("alpha"), find("bravo")
-	refs, err := db.MessageAttachments(ctx, alpha.ID)
+	refs, err := db.MessageAttachments(ctx, alpha.ID, model.AllMail())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(refs) != 4 || refs[0].State != model.AttSaved || refs[1].State != model.AttSaved || refs[2].State != model.AttSkippedType || refs[2].UID != "" || refs[3].State != model.AttSaved {
 		t.Fatalf("alpha lists a.txt, b.xlsx, bundle.zip (skipped) and logo.png; image001.png is a signature picture and not listed: %+v", refs)
 	}
-	bravoRefs, _ := db.MessageAttachments(ctx, bravo.ID)
+	bravoRefs, _ := db.MessageAttachments(ctx, bravo.ID, model.AllMail())
 	if len(bravoRefs) != 1 || bravoRefs[0].UID != refs[0].UID || bravoRefs[0].FileName != "a-copy.txt" {
 		t.Errorf("a copy with another name is the same file: %+v vs %+v", bravoRefs, refs[0])
 	}
-	if m, err := db.Message(ctx, alpha.ID); err != nil || m.AttachmentNames != "a.txt; b.xlsx; bundle.zip; logo.png" {
+	if m, err := db.Message(ctx, alpha.ID, model.AllMail()); err != nil || m.AttachmentNames != "a.txt; b.xlsx; bundle.zip; logo.png" {
 		t.Errorf("the names of the attachments (image001.png is not one): %q %v", m.AttachmentNames, err)
 	}
 	f, err := files.File(refs[0].UID)
@@ -140,7 +140,7 @@ func TestOutlookEndToEnd(t *testing.T) {
 	if string(buf) != "shared content" || !strings.HasSuffix(refs[0].UID, ".txt") {
 		t.Errorf("the saved file holds what the attachment holds: %q (%s)", buf, refs[0].UID)
 	}
-	if st, _ := db.Status(ctx); st.Attachments != 3 || st.AttachmentsPending != 0 {
+	if st, _ := db.Status(ctx, model.AllMail()); st.Attachments != 3 || st.AttachmentsPending != 0 {
 		t.Errorf("%+v", st)
 	}
 
@@ -158,7 +158,7 @@ func TestOutlookEndToEnd(t *testing.T) {
 		t.Errorf("a new mail: %+v", r)
 	}
 	delta := find("delta")
-	dRefs, _ := db.MessageAttachments(ctx, delta.ID)
+	dRefs, _ := db.MessageAttachments(ctx, delta.ID, model.AllMail())
 	if len(dRefs) != 2 || dRefs[0].UID != refs[1].UID || dRefs[1].State != model.AttSaved || !strings.HasSuffix(dRefs[1].UID, ".msg") {
 		t.Errorf("delta: b.xlsx is the file alpha has, and the mail inside is stored as .msg: %+v", dRefs)
 	}
@@ -207,10 +207,10 @@ func TestOutlookEndToEnd(t *testing.T) {
 	if r.Moved != 1 || r.Added != 0 || r.Deleted != 0 || r.Attachments.Messages != 0 {
 		t.Errorf("the move is followed, nothing is read again: %+v", r)
 	}
-	if again, _ := db.MessageAttachments(ctx, bravo.ID); len(again) != 1 || again[0].UID != refs[0].UID {
+	if again, _ := db.MessageAttachments(ctx, bravo.ID, model.AllMail()); len(again) != 1 || again[0].UID != refs[0].UID {
 		t.Errorf("the attachments of the moved message are still there: %+v", again)
 	}
-	if m, _ := db.Message(ctx, bravo.ID); !strings.HasSuffix(m.FolderPath, `\Archive2`) {
+	if m, _ := db.Message(ctx, bravo.ID, model.AllMail()); !strings.HasSuffix(m.FolderPath, `\Archive2`) {
 		t.Errorf("bravo is in %q", m.FolderPath)
 	}
 

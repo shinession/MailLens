@@ -107,6 +107,26 @@ var migrations = [][]string{
 			bound_at    timestamptz NOT NULL DEFAULT now()
 		)`,
 	},
+	{ // 3: who a message is about, so that a person can be shown the mail they are part of
+		// people: the lower case SMTP addresses of the sender and of everybody in To, Cc and Bcc, each once. It is the only
+		// thing a person is matched against; display names are never used for that. bcc_names and bcc_addrs are the Bcc list,
+		// which only the owner of the mailbox is shown. recipients_done_at is NULL until the recipients were read from
+		// Outlook (the messages indexed before this version, and the ones that could not be read).
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS bcc_names text NOT NULL DEFAULT ''`,
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS bcc_addrs text[] NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS people text[] NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS recipients_done_at timestamptz`,
+		// The sender is known for every message already, so the mail a person sent is theirs at once; the recipients follow
+		// as the background pass reads them. Only a text that can be an address goes in (one @ with something on both
+		// sides, no space, comma, semicolon, angle bracket, quote or backslash: model.ValidAddress), trimmed of spaces,
+		// tabs and line breaks.
+		`UPDATE {s}.message SET people = ARRAY[lower(btrim(sender_email, E' \t\r\n'))]
+			WHERE people = '{}' AND lower(btrim(sender_email, E' \t\r\n')) ~ '^[^@[:space:],;<>"\\]+@[^@[:space:],;<>"\\]+$'`,
+		`CREATE INDEX IF NOT EXISTS message_people_idx ON {s}.message USING gin (people)`,
+		// the messages whose recipients still have to be read (the same shape as the index of the attachment pass)
+		`CREATE INDEX IF NOT EXISTS message_rcpt_pending_idx ON {s}.message (store_key, received_at DESC NULLS LAST, id DESC)
+			WHERE recipients_done_at IS NULL AND fetch_error = ''`,
+	},
 }
 
 // Migrate creates the schema and the tables, or brings them up to date. It is safe to run again and to run from
