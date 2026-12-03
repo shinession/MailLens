@@ -108,6 +108,7 @@ func (d *DB) Orphans(ctx context.Context, addedBefore time.Time) ([]model.Stored
 	rows, err := d.pool.Query(ctx, d.q(`
 		SELECT a.uid, a.size_bytes FROM {s}.attachment a
 		WHERE a.added_at < $1 AND NOT EXISTS (SELECT 1 FROM {s}.message_attachment m WHERE m.uid = a.uid)
+		  AND NOT EXISTS (SELECT 1 FROM {s}.message_inline i WHERE i.uid = a.uid)
 		ORDER BY a.added_at, a.uid`), addedBefore.UTC())
 	if err != nil {
 		return nil, err
@@ -135,7 +136,8 @@ func (d *DB) AttachmentTotal(ctx context.Context) (int64, error) {
 func (d *DB) ForgetAttachment(ctx context.Context, uid string) (bool, error) {
 	tag, err := d.pool.Exec(ctx, d.q(`
 		DELETE FROM {s}.attachment a WHERE a.uid = $1
-		  AND NOT EXISTS (SELECT 1 FROM {s}.message_attachment m WHERE m.uid = a.uid)`), uid)
+		  AND NOT EXISTS (SELECT 1 FROM {s}.message_attachment m WHERE m.uid = a.uid)
+		  AND NOT EXISTS (SELECT 1 FROM {s}.message_inline i WHERE i.uid = a.uid)`), uid)
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23503" { // a message started to refer to it meanwhile
 		return false, nil

@@ -39,6 +39,8 @@ func (e *env) pagesOfAllKinds() map[string]string {
 
 var (
 	inlineScript = regexp.MustCompile(`(?is)<script\b([^>]*)>`)
+	iframeTag    = regexp.MustCompile(`(?is)<iframe\b([^>]*)>`)
+	frameSource  = regexp.MustCompile(`(?i)\ssrc(doc)?\s*=`)
 	attrRe       = regexp.MustCompile(`(?i)\b(?:src|href)="([^"]*)"`)
 )
 
@@ -55,9 +57,23 @@ func TestNoPageUsesInlineScriptOrStyleOrAnotherSite(t *testing.T) {
 				t.Errorf("%s: a script that is not a file or data: <script%s>", name, attrs)
 			}
 		}
-		for _, bad := range []string{"<style", " style=", "javascript:", "<iframe", "<object", "<embed", "<base "} {
+		for _, bad := range []string{"<style", " style=", "javascript:", "<object", "<embed", "<base "} {
 			if strings.Contains(strings.ToLower(html), bad) {
 				t.Errorf("%s contains %s", name, bad)
+			}
+		}
+		// The one frame there is, on the search page, is the one that shows a message as it looked in Outlook. It is
+		// sandboxed (no script, no origin of its own), is given its address by the script when a message is opened, and
+		// no other page has a frame at all.
+		frames := iframeTag.FindAllStringSubmatch(html, -1)
+		if strings.HasPrefix(name, "search") != (len(frames) == 1) || (!strings.HasPrefix(name, "search") && len(frames) != 0) {
+			t.Errorf("%s: %d frames", name, len(frames))
+		}
+		for _, f := range frames {
+			attrs := f[1]
+			if !strings.Contains(attrs, ` sandbox="allow-popups allow-popups-to-escape-sandbox"`) || strings.Contains(attrs, "allow-scripts") ||
+				strings.Contains(attrs, "allow-same-origin") || frameSource.MatchString(attrs) || !strings.Contains(attrs, "hidden") {
+				t.Errorf("%s: a frame that is not sandboxed, hidden and empty: <iframe%s>", name, attrs)
 			}
 		}
 		if regexp.MustCompile(`(?i)\son[a-z]+\s*=`).MatchString(html) {
@@ -397,5 +413,65 @@ func TestAnElementWithTheHiddenAttributeStaysHidden(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?m)^\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}`).Match(b) {
 		t.Error("shell.css has no rule that keeps [hidden] elements hidden")
+	}
+}
+
+// The search and its filters are in a column on the left of the results. The filters end with the button that clears them
+// all (for everybody) and the one for unread mail (for the owner of the mailbox only: the read state is the owner's). There
+// is no choice of Outlook folder.
+func TestTheFiltersAreOnTheLeftAndOnlyTheOwnerHasTheUnreadButton(t *testing.T) {
+	e := newEnv(t, inbox())
+	pages := e.pagesOfAllKinds()
+	for _, lang := range []string{"en", "zh"} {
+		owner, person := pages["search owner/"+lang], pages["search person/"+lang]
+		for who, html := range map[string]string{"owner": owner, "person": person} {
+			side, answer := strings.Index(html, `class="ml-side"`), strings.Index(html, `class="ml-answer"`)
+			form, results := strings.Index(html, `id="search-form"`), strings.Index(html, `id="results"`)
+			if side < 0 || answer < side || form < side || form > answer || results < answer {
+				t.Errorf("%s %s: the search and the filters come before the results, in a column of their own", lang, who)
+			}
+			for _, want := range []string{`id="q"`, `id="from"`, `id="since"`, `id="until"`, `id="sort"`, `id="attach"`, `id="clear"`} {
+				if i := strings.Index(html, want); i < side || i > answer {
+					t.Errorf("%s %s: %s is not in the column on the left", lang, who, want)
+				}
+			}
+			for _, bad := range []string{`id="folder"`, "<select id=\"folder\"", "All folders", "所有文件夹", "<details"} {
+				if strings.Contains(html, bad) {
+					t.Errorf("%s %s: the page still has %s", lang, who, bad)
+				}
+			}
+			if strings.Contains(html, `class="ml-viewer"`) && strings.Index(html, `class="ml-viewer"`) < answer {
+				t.Errorf("%s %s: the viewer comes after the results", lang, who)
+			}
+		}
+		if !strings.Contains(owner, `id="unread"`) || !strings.Contains(owner, `ml-toggle" aria-pressed="false"`) {
+			t.Errorf("%s: the owner has the button for unread mail", lang)
+		}
+		if strings.Contains(person, `id="unread"`) || strings.Contains(person, "ml-toggle") {
+			t.Errorf("%s: somebody else has no button for unread mail", lang)
+		}
+	}
+}
+
+// The viewer is below the header and above the footer, so it never covers the bar at the top.
+func TestTheViewerStaysBelowTheHeaderAndAboveTheFooter(t *testing.T) {
+	css, err := embedded.ReadFile("static/search.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := regexp.MustCompile(`(?s)\.ml-viewer\s*\{([^}]*)\}`).FindStringSubmatch(string(css))
+	if rule == nil {
+		t.Fatal("no rule for the viewer")
+	}
+	for _, want := range []string{"position: fixed", "top: var(--ml-header-h", "bottom: var(--ml-footer-h"} {
+		if !strings.Contains(rule[1], want) {
+			t.Errorf("the viewer lacks %q: %s", want, rule[1])
+		}
+	}
+	z := regexp.MustCompile(`z-index:\s*(\d+)`).FindStringSubmatch(rule[1])
+	shell, _ := embedded.ReadFile("static/shell.css")
+	header := regexp.MustCompile(`\.ml-header\s*\{[^}]*z-index:\s*(\d+)`).FindStringSubmatch(string(shell))
+	if z == nil || header == nil || len(z[1]) > len(header[1]) || (len(z[1]) == len(header[1]) && z[1] >= header[1]) {
+		t.Errorf("the viewer is under the header: %v / %v", z, header)
 	}
 }

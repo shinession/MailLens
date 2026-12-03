@@ -66,12 +66,15 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 	if p.Attachments {
 		conds = append(conds, "m.has_attachments")
 	}
+	if p.Unread {
+		conds = append(conds, "m.unread")
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
-	const cols = `m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id`
+	const cols = `m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id, m.unread`
 	const byDate = `m.received_at DESC NULLS LAST, m.id DESC`
 	limit := arg(p.Limit + 1) // one more than the page, to know whether there is a next page
 	offset := arg(p.Offset)
@@ -134,7 +137,7 @@ func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResu
 		var received *time.Time
 		var rank float32
 		if err := rows.Scan(&h.ID, &h.Subject, &h.SenderName, &h.SenderEmail, &received, &h.FolderPath,
-			&h.HasAttachments, &h.SizeBytes, &h.EntryID, &h.Snippet, &rank, &candidates); err != nil {
+			&h.HasAttachments, &h.SizeBytes, &h.EntryID, &h.Unread, &h.Snippet, &rank, &candidates); err != nil {
 			return model.SearchResult{}, err
 		}
 		if received != nil {

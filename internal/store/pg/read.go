@@ -18,6 +18,7 @@ func (d *DB) Message(ctx context.Context, id int64, scope model.Scope) (model.Me
 	var m model.Message
 	var received, modified *time.Time
 	var importance int16
+	var recipients []byte
 	var args []any
 	arg := func(v any) string {
 		args = append(args, v)
@@ -27,11 +28,11 @@ func (d *DB) Message(ctx context.Context, id int64, scope model.Scope) (model.Me
 	err := d.pool.QueryRow(ctx, d.q(`
 		SELECT m.id, m.store_key, m.entry_id, m.folder_path, m.internet_message_id, m.subject, m.sender_name, m.sender_email,
 			m.to_names, m.cc_names, m.received_at, m.modified_at, m.size_bytes, m.importance, m.has_attachments,
-			m.attachment_names, m.body, m.body_truncated, m.fetch_error, m.bcc_names, m.bcc_addrs
+			m.attachment_names, m.body, m.body_truncated, m.fetch_error, m.bcc_names, m.bcc_addrs, m.unread, m.body_html <> '', m.recipients
 		FROM {s}.message m`+where), args...).Scan(
 		&m.ID, &m.StoreKey, &m.EntryID, &m.FolderPath, &m.InternetMessageID, &m.Subject, &m.SenderName, &m.SenderEmail,
 		&m.ToNames, &m.CcNames, &received, &modified, &m.SizeBytes, &importance, &m.HasAttachments,
-		&m.AttachmentNames, &m.Body, &m.BodyTruncated, &m.FetchError, &m.BccNames, &m.BccAddrs)
+		&m.AttachmentNames, &m.Body, &m.BodyTruncated, &m.FetchError, &m.BccNames, &m.BccAddrs, &m.Unread, &m.HasHTML, &recipients)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Message{}, store.ErrNotFound
 	}
@@ -45,6 +46,7 @@ func (d *DB) Message(ctx context.Context, id int64, scope model.Scope) (model.Me
 		m.ModifiedAt = modified.UTC()
 	}
 	m.Importance = int(importance)
+	m.RecipientList = model.DecodeRecipients(recipients)
 	return m, nil
 }
 
@@ -86,6 +88,12 @@ func (d *DB) Status(ctx context.Context, scope model.Scope) (model.Status, error
 	if v, _ := d.SchemaVersion(ctx); v >= 3 { // who a message is about is stored from schema version 3 on
 		// the same condition as PendingRecipients: a message that could not be read has nothing to open
 		if err := d.pool.QueryRow(ctx, d.q(`SELECT count(*) FROM {s}.message WHERE recipients_done_at IS NULL AND fetch_error = ''`)).Scan(&s.RecipientsPending); err != nil {
+			return s, err
+		}
+	}
+	if v, _ := d.SchemaVersion(ctx); v >= 4 { // the HTML of a message and its pictures are stored from schema version 4 on
+		// the same condition as PendingContent
+		if err := d.pool.QueryRow(ctx, d.q(`SELECT count(*) FROM {s}.message WHERE content_done_at IS NULL AND fetch_error = ''`)).Scan(&s.ContentPending); err != nil {
 			return s, err
 		}
 	}

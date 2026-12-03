@@ -132,6 +132,17 @@ func printResult(w io.Writer, r engine.Result, dry bool) {
 		fmt.Fprintf(w, "attachments: %d message(s), %s new file(s) (%s), %s already stored, %d skipped, %d failed\n",
 			a.Messages, commas(int64(a.Saved)), humanBytes(a.Bytes), commas(int64(a.Known)), a.Skipped, a.Failed)
 	}
+	if c := r.Content; c.Messages+c.Failed+c.Gone+c.Abandoned+c.TooLarge > 0 {
+		fmt.Fprintf(w, "layout and pictures: %d message(s), %s new picture(s) (%s), %s already stored, %d skipped, %d failed", c.Messages,
+			commas(int64(c.Pictures)), humanBytes(c.Bytes), commas(int64(c.Known)), c.Skipped, c.Failed)
+		if c.TooLarge > 0 {
+			fmt.Fprintf(w, ", %d too large to keep (shown as text)", c.TooLarge)
+		}
+		if c.Abandoned > 0 {
+			fmt.Fprintf(w, "; stopped early with %d message(s) left: too many in a row could not be read (see the log)", c.Abandoned)
+		}
+		fmt.Fprintln(w)
+	}
 	if r.ScanErrors > 0 {
 		fmt.Fprintf(w, "WARNING: %d folder(s) could not be scanned; nothing was deleted from the affected store (see the log)\n", r.ScanErrors)
 	}
@@ -310,6 +321,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		}
 		defer stack.Close()
 		opt.Auth = stack.Service
+		opt.People = stack.People
 	}
 	if cfg.Attachments.Dir != "" {
 		if dir, err := attach.Open(cfg.Attachments.Dir); err != nil {

@@ -2,4 +2,4 @@
 package version
 
 // Version is the project version. scripts/build.ps1 overrides it with -ldflags "-X".
-var Version = "0.1.4"
+var Version = "0.1.5"

@@ -275,3 +275,26 @@ func TestBccNamesAreTheNamesOfTheBccRecipientsOnly(t *testing.T) {
 		t.Error("no recipients, no Bcc list")
 	}
 }
+
+// The read state is bit 0 of PR_MESSAGE_FLAGS (MSGFLAG_READ). A row without flags, or with something that is not a number,
+// is taken for read: a mail is never called unread by a guess.
+func TestUnreadIsBitZeroOfTheMessageFlags(t *testing.T) {
+	for _, c := range []struct {
+		flags  interface{}
+		unread bool
+	}{
+		{int32(0), true}, {int32(1), false}, {int32(0x10), true}, {int32(0x11), false}, {int32(0x20 | 0x01), false},
+		{int64(0), true}, {int64(1), false}, {nil, false}, {"1", false}, {"", false}, {true, false}, {float64(0), false},
+	} {
+		if got := isUnread(c.flags); got != c.unread {
+			t.Errorf("%#v: unread %v, want %v", c.flags, got, c.unread)
+		}
+		m, ok := MetaFromRow(row(map[int]interface{}{colFlags: c.flags}), "f")
+		if !ok || m.Unread != c.unread {
+			t.Errorf("%#v: the row says %v", c.flags, m.Unread)
+		}
+	}
+	if m, _ := MetaFromRow(row(nil), "f"); m.Unread {
+		t.Error("a row that has no flags is read")
+	}
+}

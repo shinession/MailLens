@@ -54,8 +54,13 @@ type fakeSource struct {
 	rcptCalls []string                    // the items whose recipients were asked for by the recipients pass
 	order     []string                    // "recipients:<entry>" and "attachments:<entry>" in the order they were asked for
 
+	disp      map[string]fakeDisplay // what Display gives for an item, by entry id; an item that is not here is a plain text mail
+	dispErr   map[string]error       // Display fails for the item
+	dispCalls []string               // the items the content pass asked for
+
 	cancelAfter     int // cancel the context after this many reads, 0 for never
 	cancelAfterRcpt int // the same for the recipients pass
+	cancelAfterDisp int // and for the content pass
 	cancel          context.CancelFunc
 }
 
@@ -142,6 +147,51 @@ func (f *fakeSource) Recipients(ctx context.Context, _, entryID string) (model.R
 	}
 	return rs, nil
 }
+
+// fakeInline is a picture of a mail: how Outlook lists it and what is in it.
+type fakeInline struct {
+	source.InlineImage
+	data    []byte
+	saveErr error
+}
+
+// fakeDisplay is what Display answers for one item.
+type fakeDisplay struct {
+	format  int
+	html    string
+	rcpts   model.Recipients
+	noRcpts bool // the recipients cannot be read
+	inline  []fakeInline
+}
+
+func (f *fakeSource) Display(_ context.Context, _, entryID string, want func(source.InlineImage) (string, bool)) (source.Display, error) {
+	f.dispCalls = append(f.dispCalls, entryID)
+	f.order = append(f.order, "content:"+entryID)
+	if f.cancelAfterDisp > 0 && len(f.dispCalls) >= f.cancelAfterDisp {
+		f.cancel()
+	}
+	if err := f.dispErr[entryID]; err != nil {
+		return source.Display{}, err
+	}
+	d := f.disp[entryID]
+	out := source.Display{Format: d.format, HTML: d.html, Recipients: d.rcpts, RecipientsRead: !d.noRcpts}
+	for _, in := range d.inline {
+		o := source.InlineOutcome{InlineImage: in.InlineImage}
+		if dest, ok := want(in.InlineImage); ok {
+			switch err := os.WriteFile(dest, in.data, 0o600); {
+			case in.saveErr != nil:
+				o.Err = in.saveErr
+			case err != nil:
+				o.Err = err
+			default:
+				o.Saved, o.Dest = true, dest
+			}
+		}
+		out.Inline = append(out.Inline, o)
+	}
+	return out, nil
+}
+
 func (f *fakeSource) Close() error { return nil }
 
 type fakeRow struct {
@@ -149,6 +199,11 @@ type fakeRow struct {
 	m       model.Message
 	attDone bool                  // the attachments were looked at
 	atts    []model.AttachmentRow // their records
+
+	contentDone bool              // the layout, the pictures and the recipients to show were read
+	html        string            // the HTML that was kept
+	inline      []model.InlineRow // the pictures of the HTML
+	shown       []model.Recipient // who the message went to, to show
 
 	rcptDone bool     // the recipients were read (with the mail, or by the recipients pass)
 	people   []string // who the message is about
@@ -167,6 +222,9 @@ type fakeDB struct {
 
 	rcptSaves   int   // how often the recipients of a message were saved by the recipients pass
 	rcptSaveErr error // SaveRecipients fails with this
+
+	contentSaves   int   // how often the content of a message was saved
+	contentSaveErr error // SaveContent fails with this
 }
 
 func newFakeDB() *fakeDB {
@@ -282,6 +340,49 @@ func (d *fakeDB) SaveRecipients(_ context.Context, id int64, u model.RecipientsU
 	return nil
 }
 
+func (d *fakeDB) PendingContent(_ context.Context, storeKey string, retry bool) ([]model.PendingMessage, error) {
+	var rows []*fakeRow
+	for _, r := range d.rows {
+		if retry && r.contentDone {
+			for _, in := range r.inline {
+				if in.State == model.AttError {
+					r.contentDone = false
+				}
+			}
+		}
+		if r.m.StoreKey == storeKey && !r.contentDone && r.m.FetchError == "" {
+			rows = append(rows, r)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].m.ReceivedAt.Equal(rows[j].m.ReceivedAt) {
+			return rows[i].m.ReceivedAt.After(rows[j].m.ReceivedAt)
+		}
+		return rows[i].id > rows[j].id
+	})
+	out := make([]model.PendingMessage, len(rows))
+	for i, r := range rows {
+		out[i] = model.PendingMessage{ID: r.id, EntryID: r.m.EntryID, SenderEmail: r.m.SenderEmail}
+	}
+	return out, nil
+}
+
+func (d *fakeDB) SaveContent(_ context.Context, id int64, u model.ContentUpdate) error {
+	if d.contentSaveErr != nil {
+		return d.contentSaveErr
+	}
+	r := d.byID(id)
+	if r == nil {
+		return store.ErrNotFound
+	}
+	r.contentDone, r.html, r.inline = true, u.HTML, u.Inline
+	if u.RecipientsRead {
+		r.shown = u.Recipients
+	}
+	d.contentSaves++
+	return nil
+}
+
 func (d *fakeDB) SaveAttachments(_ context.Context, id int64, rows []model.AttachmentRow) error {
 	r := d.byID(id)
 	if r == nil {
@@ -305,7 +406,7 @@ func (d *fakeDB) Known(_ context.Context, storeKey string) (map[string]model.Kno
 	for _, r := range d.rows {
 		if r.m.StoreKey == storeKey {
 			out[r.m.EntryID] = model.Known{ID: r.id, FolderPath: r.m.FolderPath, InternetMessageID: r.m.InternetMessageID,
-				SizeBytes: r.m.SizeBytes, ReceivedAt: r.m.ReceivedAt, ModifiedAt: r.m.ModifiedAt, FetchFailed: r.m.FetchError != ""}
+				SizeBytes: r.m.SizeBytes, ReceivedAt: r.m.ReceivedAt, ModifiedAt: r.m.ModifiedAt, FetchFailed: r.m.FetchError != "", Unread: r.m.Unread}
 		}
 	}
 	return out, nil
@@ -321,6 +422,9 @@ func (d *fakeDB) Upsert(_ context.Context, msgs []model.Message) error {
 			}
 			if r.m.HasAttachments != m.HasAttachments || r.m.AttachmentNames != m.AttachmentNames || sizeMoved > 8192 {
 				r.attDone = false
+			}
+			if r.m.Body != m.Body { // the rule of the real table: the content is read again when the text changed
+				r.contentDone = false
 			}
 			r.m = m
 			if m.RecipientsRead { // the recipients of the last good read are the truth
@@ -359,7 +463,7 @@ func (d *fakeDB) UpdateMeta(_ context.Context, ups []model.MetaUpdate) error {
 		if r == nil {
 			return fmt.Errorf("no row %d", u.ID)
 		}
-		r.m.FolderPath, r.m.ModifiedAt, r.m.Importance = u.FolderPath, u.ModifiedAt, u.Importance
+		r.m.FolderPath, r.m.ModifiedAt, r.m.Importance, r.m.Unread = u.FolderPath, u.ModifiedAt, u.Importance, u.Unread
 	}
 	return nil
 }
@@ -412,6 +516,7 @@ func newWorld() *world {
 			content: map[string]model.Content{}, scanErr: map[string]error{}, fetchErr: map[string]error{},
 			extra: map[string]int{}, atts: map[string][]fakeAtt{}, attErr: map[string]error{},
 			rcpts: map[string]model.Recipients{}, rcptErr: map[string]error{},
+			disp: map[string]fakeDisplay{}, dispErr: map[string]error{},
 		},
 		db: newFakeDB(),
 	}

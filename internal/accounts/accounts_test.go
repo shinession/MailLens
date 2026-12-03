@@ -379,3 +379,143 @@ func TestScrubHidesThePasswordInEveryFormItCanTake(t *testing.T) {
 		t.Error("no password, no change")
 	}
 }
+
+// ---- the people behind addresses ----
+
+// emailSource is a source that can tell who is behind an address.
+type emailSource struct {
+	fakeSource
+	byEmail map[string]string
+	asked   [][]string
+	failure error
+}
+
+func (f *emailSource) EEsByEmail(_ context.Context, emails []string) (map[string]string, error) {
+	f.asked = append(f.asked, append([]string(nil), emails...))
+	if f.failure != nil {
+		return nil, f.failure
+	}
+	out := map[string]string{}
+	for _, e := range emails {
+		if ee, ok := f.byEmail[e]; ok {
+			out[e] = ee
+		}
+	}
+	return out, nil
+}
+
+func TestTheDirectoryAsksOnlyForTheAddressesItDoesNotKnow(t *testing.T) {
+	src := &emailSource{byEmail: map[string]string{"jane@example.com": "AB12C34"}}
+	d, now := newDir(src, time.Minute)
+	ctx := context.Background()
+
+	got, err := d.EEsByEmail(ctx, []string{" Jane@Example.com ", "nobody@example.com", "JANE@example.com", "", "  "})
+	if err != nil || len(got) != 1 || got["jane@example.com"] != "AB12C34" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if len(src.asked) != 1 || len(src.asked[0]) != 2 {
+		t.Errorf("each address once, in its normal form, empty ones not at all: %v", src.asked)
+	}
+	// a second page with one address more: only the new one is asked, and "nobody" is remembered too
+	got, err = d.EEsByEmail(ctx, []string{"jane@example.com", "nobody@example.com", "bob@example.com"})
+	if err != nil || len(got) != 1 || len(src.asked) != 2 || len(src.asked[1]) != 1 || src.asked[1][0] != "bob@example.com" {
+		t.Errorf("%v %v asked=%v", got, err, src.asked)
+	}
+	// after the time to live everything is asked again, and a change is seen
+	*now = now.Add(personTTL + time.Second)
+	src.byEmail["bob@example.com"] = "CD56E78"
+	got, err = d.EEsByEmail(ctx, []string{"jane@example.com", "bob@example.com"})
+	if err != nil || got["bob@example.com"] != "CD56E78" || len(src.asked) != 3 || len(src.asked[2]) != 2 {
+		t.Errorf("%v %v asked=%v", got, err, src.asked)
+	}
+}
+
+func TestAFailureToAskForPeopleIsAnErrorAndIsNotRemembered(t *testing.T) {
+	boom := errors.New("connection refused")
+	src := &emailSource{byEmail: map[string]string{"jane@example.com": "AB12C34"}, failure: boom}
+	d, _ := newDir(src, time.Minute)
+	ctx := context.Background()
+	for i := 1; i <= 2; i++ {
+		if _, err := d.EEsByEmail(ctx, []string{"jane@example.com"}); !errors.Is(err, boom) || len(src.asked) != i {
+			t.Fatalf("a failure is returned, not hidden, and asked again: %v %d", err, len(src.asked))
+		}
+	}
+	src.failure = nil
+	if got, err := d.EEsByEmail(ctx, []string{"jane@example.com"}); err != nil || got["jane@example.com"] != "AB12C34" {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
+func TestASourceThatCannotTellWhoIsBehindAnAddressGivesNobody(t *testing.T) {
+	d, _ := newDir(&fakeSource{}, time.Minute)
+	if got, err := d.EEsByEmail(context.Background(), []string{"jane@example.com"}); err != nil || len(got) != 0 {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
+func TestTheMemoryOfPeopleDoesNotGrowWithoutLimit(t *testing.T) {
+	d, _ := newDir(&emailSource{byEmail: map[string]string{}}, time.Hour)
+	for i := 0; i < maxCached+50; i += 25 {
+		var batch []string
+		for j := 0; j < 25; j++ {
+			batch = append(batch, "p"+strconv.Itoa(i+j)+"@example.com")
+		}
+		_, _ = d.EEsByEmail(context.Background(), batch)
+	}
+	d.mu.Lock()
+	n := len(d.people)
+	d.mu.Unlock()
+	if n > maxCached {
+		t.Errorf("%d entries remembered, the limit is %d", n, maxCached)
+	}
+}
+
+func TestThePeopleBehindAddressesAreFoundByTheirNewestRecord(t *testing.T) {
+	conn, _ := scratchConn(t)
+	r, err := NewReader(conn, usersSchema, "T_USER_ALL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	got, err := r.EEsByEmail(ctx, []string{
+		"jane.doe@example.com", // the newest record of AB12C34
+		"JANE.OLD@example.com", // an address that her newest record no longer has
+		" pad@example.com ",    // stored with spaces
+		"bob@example.com",      // his newest record is not active: the photo is still his
+		"nobody@example.com",
+		"",
+		`x' OR '1'='1`, // data, never SQL
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"jane.doe@example.com": "AB12C34", "pad@example.com": "GH34I56", "bob@example.com": "cd56e78"}
+	if len(got) != len(want) {
+		t.Errorf("%v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %q, want %q (all: %v)", k, got[k], v, got)
+		}
+	}
+	if none, err := r.EEsByEmail(ctx, nil); err != nil || len(none) != 0 {
+		t.Errorf("no addresses: %v %v", none, err)
+	}
+
+	// two people with one address: the newest record wins, and always the same one
+	if _, err := conn.Exec(ctx, `INSERT INTO `+usersSchema+`."T_USER_ALL" ("HashID", "Email", "Name", "HashPassword", "Type", "UpdateDate", ee_code, activated)
+		VALUES ('h7', 'Jane.Doe@example.com', 'Jane Two', 'x', 'user', '2026-07-01 08:00', 'JJ00J00', true)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if got, err := r.EEsByEmail(ctx, []string{"jane.doe@example.com"}); err != nil || got["jane.doe@example.com"] != "JJ00J00" {
+			t.Errorf("%v %v", got, err)
+		}
+	}
+
+	// a table that is not there is an error, not "nobody"
+	r2, _ := NewReader(conn, "", "T_NOT_THERE")
+	if _, err := r2.EEsByEmail(ctx, []string{"a@example.com"}); err == nil {
+		t.Error("a missing table must be an error")
+	}
+}

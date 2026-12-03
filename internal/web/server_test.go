@@ -24,8 +24,9 @@ import (
 type fakeReader struct {
 	mu sync.Mutex
 
-	msgs map[int64]model.Message // Message and MessageAttachments find them here, inside the scope only
-	atts map[int64][]model.AttachmentRef
+	msgs  map[int64]model.Message // Message and MessageAttachments find them here, inside the scope only
+	atts  map[int64][]model.AttachmentRef
+	htmls map[int64]model.MessageHTML // what MessageHTML gives, for a message that is in the scope
 
 	searchRes   model.SearchResult
 	searchErr   error
@@ -40,6 +41,7 @@ type fakeReader struct {
 	attScopes   []model.Scope
 	countScopes []model.Scope
 	foldScopes  []model.Scope
+	htmlScopes  []model.Scope
 	statusCalls int
 
 	statusScopes []model.Scope
@@ -79,7 +81,24 @@ func (f *fakeReader) Message(_ context.Context, id int64, sc model.Scope) (model
 	if !ok || !inScope(sc, m) {
 		return model.Message{}, store.ErrNotFound
 	}
+	if m.RecipientList == nil && m.RecipientsRead { // the index keeps the recipients of the last good read to show them
+		m.RecipientList = m.Recipients
+	}
+	m.HasHTML = m.HasHTML || f.htmls[id].HTML != ""
 	return m, nil
+}
+
+func (f *fakeReader) MessageHTML(_ context.Context, id int64, sc model.Scope) (model.MessageHTML, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.htmlScopes = append(f.htmlScopes, sc)
+	if f.msgErr != nil {
+		return model.MessageHTML{}, f.msgErr
+	}
+	if m, ok := f.msgs[id]; !ok || !inScope(sc, m) {
+		return model.MessageHTML{}, store.ErrNotFound
+	}
+	return f.htmls[id], nil
 }
 
 func (f *fakeReader) MessageAttachments(_ context.Context, id int64, sc model.Scope) ([]model.AttachmentRef, error) {
@@ -130,7 +149,7 @@ func (f *fakeReader) Folders(_ context.Context, sc model.Scope) ([]model.FolderC
 func (f *fakeReader) asked() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.searchCalls) + len(f.msgScopes) + len(f.attScopes) + len(f.countScopes) + len(f.foldScopes) + f.statusCalls
+	return len(f.searchCalls) + len(f.msgScopes) + len(f.attScopes) + len(f.countScopes) + len(f.foldScopes) + len(f.htmlScopes) + f.statusCalls
 }
 
 var _ store.Reader = (*fakeReader)(nil)

@@ -1,6 +1,7 @@
 /* The search page. The server decides what a person may see; this script asks for it and shows it. Everything that comes
    from mail is put into the page as text. The only markup is the snippet of a hit, which the server has escaped except for
-   the <mark> tags around the words that were found. */
+   the <mark> tags around the words that were found, and the message as it looked in Outlook, which is a document of its
+   own in a frame that the browser keeps apart from this page (the sandbox attribute and the policy of that document). */
 (function () {
   'use strict';
 
@@ -13,10 +14,12 @@
   var form = $('search-form');
   var fields = {
     q: $('q'), from: $('from'), since: $('since'), until: $('until'),
-    folder: $('folder'), sort: $('sort'), attach: $('attach')
+    sort: $('sort'), attach: $('attach'), unread: $('unread') // the button for unread mail is the owner's: others have none
   };
   var page = 1;
+  var unreadOnly = false;
   var searchToken = 0; // a slow answer must not overwrite a newer one
+  var PEOPLE_SHOWN = 6; // a list of recipients shows this many people, and a button for the rest
 
   // ---- helpers -------------------------------------------------------------------------------------------------
 
@@ -59,7 +62,52 @@
     return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
   }
 
+  // A person: the photo (or the initials) on the left, the name above the address on the right.
+  function person(p) {
+    var shown = p.name || p.email || t('search.unknown_sender');
+    var showEmail = p.email && p.name && p.email !== p.name;
+    var box = el('span', 'ml-person' + (showEmail ? '' : ' no-email'));
+    box.append(d.avatar(shown, d.photoURL(p.ee), 'sm'));
+    var name = el('span', 'name', shown);
+    if (showEmail) {
+      box.title = shown + ' <' + p.email + '>';
+      box.append(name, el('span', 'email', p.email));
+    } else {
+      box.title = shown;
+      box.append(name);
+    }
+    return box;
+  }
+
+  // A list of people. A long one shows the first few and a button for the rest.
+  function people(list) {
+    var box = el('div', 'ml-people');
+    var rest = [];
+    list.forEach(function (p, i) {
+      var chip = person(p);
+      if (i >= PEOPLE_SHOWN) { chip.hidden = true; rest.push(chip); }
+      box.append(chip);
+    });
+    if (rest.length > 0) {
+      var more = el('button', 'ml-btn ml-btn-small ml-btn-ghost', t('msg.more', { n: rest.length }));
+      more.type = 'button';
+      var open = false;
+      more.addEventListener('click', function () {
+        open = !open;
+        rest.forEach(function (chip) { chip.hidden = !open; });
+        more.textContent = open ? t('msg.less') : t('msg.more', { n: rest.length });
+      });
+      box.append(more);
+    }
+    return box;
+  }
+
   // ---- the form and the address bar ----------------------------------------------------------------------------
+
+  function setUnread(on) {
+    unreadOnly = on && !!fields.unread; // a person who is not the owner has no such filter
+    if (fields.unread) { fields.unread.setAttribute('aria-pressed', unreadOnly ? 'true' : 'false'); }
+  }
 
   function readForm(pg) {
     var p = new URLSearchParams();
@@ -68,8 +116,8 @@
     set('from', fields.from.value.trim());
     set('since', fields.since.value);
     set('until', fields.until.value);
-    set('folder', fields.folder.value);
     if (fields.attach.checked) { p.set('attach', '1'); }
+    if (unreadOnly) { p.set('unread', '1'); }
     if (fields.sort.value === 'date') { p.set('sort', 'date'); }
     if (pg > 1) { p.set('page', String(pg)); }
     return p;
@@ -82,8 +130,16 @@
     fields.until.value = p.get('until') || '';
     fields.attach.checked = p.get('attach') === '1';
     fields.sort.value = p.get('sort') === 'date' ? 'date' : 'relevance';
+    setUnread(p.get('unread') === '1');
     page = Math.max(1, parseInt(p.get('page') || '1', 10) || 1);
-    return p.get('folder') || '';
+  }
+
+  // Clear all: the words and every filter go, and the newest mail is shown again, from the first page.
+  function clearAll() {
+    applyParams(new URLSearchParams());
+    runSearch(1);
+    window.scrollTo(0, 0);
+    fields.q.focus();
   }
 
   // ---- search --------------------------------------------------------------------------------------------------
@@ -109,27 +165,32 @@
     var list = $('results');
     list.replaceChildren();
     data.hits.forEach(function (h) {
-      var li = el('li', 'ml-result');
+      var li = el('li', 'ml-result' + (h.unread ? ' is-unread' : ''));
+      li.append(person({ name: h.sender_name, email: h.sender_email, ee: h.sender_ee }));
+
+      var what = el('div', 'what');
+      var head = el('div', 'head');
       var a = el('a', 'subject', h.subject || t('search.no_subject'));
       a.href = '#m' + h.id;
       a.addEventListener('click', function (ev) { ev.preventDefault(); openMessage(h.id); });
-      li.append(a);
-
-      var who = h.sender_name || h.sender_email || t('search.unknown_sender');
-      var parts = [who, fmtDate(h.received_at), h.folder];
-      if (h.has_attachments) { parts.push(t('search.has_attachment')); }
-      li.append(el('div', 'line', parts.filter(Boolean).join('  ·  ')));
+      var when = [fmtDate(h.received_at)];
+      if (h.has_attachments) { when.push(t('search.has_attachment')); }
+      if (h.unread) { when.unshift(t('search.unread_mark')); }
+      head.append(a, el('span', 'when', when.filter(Boolean).join('  ·  ')));
+      what.append(head);
 
       var snip = el('p', 'snippet');
       snip.innerHTML = h.snippet_html; // escaped by the server; only <mark> is added
-      li.append(snip);
+      what.append(snip);
+      li.append(what);
       list.append(li);
     });
 
     var n = data.hits.length;
     var text;
     if (n === 0) {
-      text = query ? t('search.none_query') : t(owner ? 'search.none_owner' : 'search.none_person');
+      if (unreadOnly && !query) { text = t('search.none_unread'); }
+      else { text = query ? t('search.none_query') : t(owner ? 'search.none_owner' : 'search.none_person'); }
     } else {
       text = t(n === 1 ? 'search.count_one' : 'search.count', { n: n, page: data.page, ms: data.took_ms });
       if (data.truncated) { text += '  ·  ' + t('search.truncated'); }
@@ -149,14 +210,18 @@
       $('v-subject').textContent = m.subject || t('search.no_subject');
       var meta = $('v-meta');
       meta.replaceChildren();
+      var addPeople = function (k, list) {
+        if (!list || list.length === 0) { return; }
+        var dd = el('dd');
+        dd.append(people(list));
+        meta.append(el('dt', '', k), dd);
+      };
       var add = function (k, v) { if (v) { meta.append(el('dt', '', k), el('dd', '', v)); } };
-      var sender = m.sender_name && m.sender_email ? m.sender_name + ' <' + m.sender_email + '>' : (m.sender_name || m.sender_email);
-      add(t('msg.from'), sender);
-      add(t('msg.to'), m.to);
-      add(t('msg.cc'), m.cc);
-      add(t('msg.bcc'), m.bcc);
+      addPeople(t('msg.from'), [m.sender]);
+      addPeople(t('msg.to'), m.to_list);
+      addPeople(t('msg.cc'), m.cc_list);
+      addPeople(t('msg.bcc'), m.bcc_list);
       add(t('msg.date'), fmtDate(m.received_at));
-      add(t('msg.folder'), m.folder);
       renderAttachments(meta, m);
       add(t('msg.size'), fmtSize(m.size_bytes));
       var note = $('v-note');
@@ -164,11 +229,11 @@
       if (m.fetch_failed) {
         note.textContent = owner && m.fetch_error ? t('msg.fetch_error_owner', { error: m.fetch_error }) : t('msg.fetch_error');
         note.hidden = false;
-      } else if (m.body_cut) {
+      } else if (m.body_cut && !m.html_url) {
         note.textContent = t('msg.body_cut');
         note.hidden = false;
       }
-      $('v-body').textContent = m.body;
+      showBody(m);
       var open = $('open-outlook');
       open.hidden = !m.outlook_url;
       if (m.outlook_url) { open.href = m.outlook_url; }
@@ -179,6 +244,24 @@
     }, function (e) {
       $('summary').textContent = t('search.error', { message: e.message });
     });
+  }
+
+  // The message as it looked in Outlook goes in the frame; a message that has no layout in the index, or whose text could
+  // not be read, is shown as text.
+  function showBody(m) {
+    var frame = $('v-frame');
+    var pre = $('v-body');
+    if (m.html_url && !m.fetch_failed) {
+      pre.hidden = true;
+      pre.textContent = '';
+      frame.hidden = false;
+      frame.src = m.html_url;
+    } else {
+      frame.hidden = true;
+      frame.src = 'about:blank';
+      pre.hidden = false;
+      pre.textContent = m.body;
+    }
   }
 
   // What became of an attachment, in words.
@@ -222,7 +305,10 @@
     meta.append(el('dt', '', t('msg.attachments')), dd);
   }
 
-  function closeViewer() { $('viewer').hidden = true; }
+  function closeViewer() {
+    $('viewer').hidden = true;
+    $('v-frame').src = 'about:blank'; // nothing of the mail stays loaded behind the closed panel
+  }
 
   // ---- the footer and the details of the index -----------------------------------------------------------------
 
@@ -274,6 +360,9 @@
       if (s.recipients_pending > 0) {
         rows.push([t('status.k_recipients'), t('status.recipients_pending', { n: fmtNum(s.recipients_pending) })]);
       }
+      if (s.content_pending > 0) {
+        rows.push([t('status.k_content'), t('status.content_pending', { n: fmtNum(s.content_pending) })]);
+      }
       if (s.sync) { rows.push([t('status.k_process'), describeSync(s.sync)]); }
       var dl = $('status-list');
       dl.replaceChildren();
@@ -283,27 +372,17 @@
     });
   }
 
-  function loadFolders(selected) {
-    return api('/api/folders').then(function (folders) {
-      var sel = fields.folder;
-      folders.forEach(function (f) {
-        var o = document.createElement('option');
-        o.value = f.path;
-        o.textContent = f.path + ' (' + fmtNum(f.count) + ')';
-        sel.append(o);
-      });
-      sel.value = selected;
-      if (sel.value !== selected) { sel.value = ''; }
-    }, function () { /* the folder list is a convenience */ });
-  }
-
   // ---- wiring --------------------------------------------------------------------------------------------------
 
   form.addEventListener('submit', function (ev) { ev.preventDefault(); runSearch(1); });
   $('prev').addEventListener('click', function () { runSearch(page - 1); window.scrollTo(0, 0); });
   $('next').addEventListener('click', function () { runSearch(page + 1); window.scrollTo(0, 0); });
   $('close-viewer').addEventListener('click', closeViewer);
-  ['folder', 'sort', 'attach', 'since', 'until'].forEach(function (k) {
+  $('clear').addEventListener('click', clearAll);
+  if (fields.unread) {
+    fields.unread.addEventListener('click', function () { setUnread(!unreadOnly); runSearch(1); });
+  }
+  ['sort', 'attach', 'since', 'until'].forEach(function (k) {
     fields[k].addEventListener('change', function () { runSearch(1); });
   });
   var details = $('open-status');
@@ -321,9 +400,7 @@
     if (ev.key === '/' && !typing && !document.querySelector('dialog[open]')) { ev.preventDefault(); fields.q.focus(); }
   });
 
-  var initial = new URLSearchParams(location.search);
-  var folder = applyParams(initial);
-  if (['from', 'since', 'until', 'folder', 'attach'].some(function (k) { return initial.get(k); })) { $('filters').open = true; }
-  loadFolders(folder).then(function () { return runSearch(page); });
+  applyParams(new URLSearchParams(location.search));
+  runSearch(page);
   loadStatus();
 })();

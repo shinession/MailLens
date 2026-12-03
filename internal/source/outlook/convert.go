@@ -34,6 +34,7 @@ var tableColumns = []string{
 	"urn:schemas:httpmail:displayto",
 	"urn:schemas:httpmail:displaycc",
 	"http://schemas.microsoft.com/mapi/proptag/0x001A001F", // PR_MESSAGE_CLASS
+	"http://schemas.microsoft.com/mapi/proptag/0x0E070003", // PR_MESSAGE_FLAGS: bit 0 is MSGFLAG_READ
 }
 
 const (
@@ -51,6 +52,7 @@ const (
 	colTo
 	colCc
 	colClass
+	colFlags
 )
 
 // ErrUnavailable marks a failure to connect to Outlook: it is not running, or it runs at another privilege level than
@@ -108,7 +110,24 @@ func MetaFromRow(vals []interface{}, folderPath string) (model.Meta, bool) {
 		SizeBytes:         asInt64(vals[colSize]),
 		Importance:        imp,
 		HasAttachments:    asBool(vals[colHasAttach]),
+		Unread:            isUnread(vals[colFlags]),
 	}, true
+}
+
+// msgFlagRead is MSGFLAG_READ, the bit of PR_MESSAGE_FLAGS that says that a message was read.
+const msgFlagRead = 1
+
+// isUnread reads the flags of a message. The flags are used and not the boolean property of the read state because the
+// table gives a value for them in every kind of store (the read state, asked for by its own property, comes back empty for
+// every row); a row without flags is taken for read, so that a mail is never shown as unread by a guess.
+func isUnread(flags interface{}) bool {
+	switch x := flags.(type) {
+	case int32:
+		return x&msgFlagRead == 0
+	case int64:
+		return x&msgFlagRead == 0
+	}
+	return false // no flags, or flags of a kind that was not seen: not a reason to call a mail unread
 }
 
 func asString(v interface{}) string {

@@ -73,6 +73,14 @@ type Writer interface {
 	// SaveRecipients stores who a message is about and its Bcc list, and marks its recipients as done. It returns
 	// ErrNotFound when the message no longer exists.
 	SaveRecipients(ctx context.Context, messageID int64, u model.RecipientsUpdate) error
+
+	// PendingContent returns the stored messages of a store whose layout, pictures and recipients (to show) were not read
+	// yet, newest first. A message that could not be read is left out: there is nothing to open. With retry, messages that
+	// have a picture that failed are included again.
+	PendingContent(ctx context.Context, storeKey string, retry bool) ([]model.PendingMessage, error)
+	// SaveContent stores the HTML of a message, who it went to and the pictures its HTML shows, and marks the message as
+	// done. It returns ErrNotFound when the message no longer exists.
+	SaveContent(ctx context.Context, messageID int64, u model.ContentUpdate) error
 }
 
 // Reader is what the web page and the command line search need. Everything that returns mail takes the scope of the
@@ -86,6 +94,9 @@ type Reader interface {
 	// MessageAttachments lists the attachments of a stored message in Outlook's order. A message outside the scope has
 	// none.
 	MessageAttachments(ctx context.Context, id int64, scope model.Scope) ([]model.AttachmentRef, error)
+	// MessageHTML returns the HTML of a message with the pictures it can show, or ErrNotFound as Message does. A message
+	// without HTML has an empty text.
+	MessageHTML(ctx context.Context, id int64, scope model.Scope) (model.MessageHTML, error)
 	// Status describes the whole index. Only the owner of the mailbox may see that: any scope but all mail gets
 	// ErrOwnerOnly, so the rule does not rest on the caller alone.
 	Status(ctx context.Context, scope model.Scope) (model.Status, error)

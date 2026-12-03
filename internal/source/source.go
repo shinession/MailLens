@@ -59,6 +59,36 @@ type AttachmentOutcome struct {
 	Err   error  // why the data could not be saved, when it was wanted and not saved
 }
 
+// InlineImage is a picture that the HTML of an item shows inside its text, as Outlook lists the attachment that holds it.
+type InlineImage struct {
+	Position  int    // 1 based place in Outlook's list of the item
+	FileName  string // as the mail names it; may have no type
+	Size      int64  // the size Outlook reports, 0 when unknown
+	Kind      AttachmentKind
+	ContentID string   // the content id of the attachment, in the form of mailhtml.CIDKey; empty when it has none
+	Refs      []string // the references of the HTML that this attachment answers, in the form of mailhtml.CIDKey
+}
+
+// InlineOutcome is what happened to one picture of an item.
+type InlineOutcome struct {
+	InlineImage
+	Saved bool   // the data is in Dest
+	Dest  string // the file the data was saved to, when Saved
+	Err   error  // why the data could not be saved, when it was wanted and not saved
+}
+
+// Display is what is needed to show an item the way Outlook shows it.
+type Display struct {
+	Format int    // Outlook's BodyFormat: 1 plain text, 2 HTML, 3 rich text
+	HTML   string // the HTML of the item; empty for a plain text item
+	// Recipients are the recipients with names and SMTP addresses, and RecipientsRead tells that Outlook was asked and
+	// answered (an item that has none is not the same as one whose recipients could not be read).
+	Recipients     model.Recipients
+	RecipientsRead bool
+	// Inline are the pictures that the HTML refers to and that the item holds; the ones that want accepted are saved.
+	Inline []InlineOutcome
+}
+
 // Source reads mail. All methods may be slow; they stop early when ctx ends, with the limits of the underlying API.
 type Source interface {
 	// Stores lists the stores to index.
@@ -81,6 +111,11 @@ type Source interface {
 	// decides who may see a message: it returns ErrGone when the item no longer exists, and an error rather than a
 	// shorter list when a recipient cannot be read.
 	Recipients(ctx context.Context, storeKey, entryID string) (model.Recipients, error)
+	// Display reads an item as it is shown: its HTML (not for a plain text item), its recipients, and the pictures its HTML
+	// refers to. For every such picture it calls want, which returns the file to save to and true, or false to leave the
+	// picture alone. It returns ErrGone when the item no longer exists. A recipient list that cannot be read is not an
+	// error here: RecipientsRead is false then.
+	Display(ctx context.Context, storeKey, entryID string, want func(InlineImage) (dest string, save bool)) (Display, error)
 	// Close releases the connection.
 	Close() error
 }

@@ -20,7 +20,8 @@ The index holds the text of all of the user's mail.
 
 - Mail text never leaves the machine. The only other network traffic is that of the sign-in (when `auth.enabled`), and it carries no mail: the account and password a person types go to the Dash application (`auth.dash_api_url`) and nowhere else, the Windows sign-on service (`auth.sso_server`) is asked for the result of a token, the sessions are kept in Redis (`auth.redis`), and the accounts are read from their table (`auth.users`). Do not add other network calls, telemetry, cloud services or any export of mail text.
 - The web page only reads. Without `auth.enabled` it listens on a loopback address only (`config.checkLoopback`) and answers loopback host names only. With `auth.enabled` it may listen on another address behind a reverse proxy that ends TLS, and every page and API call needs a signed-in person: `web.guarded` puts `auth.RequirePage` or `auth.Require` in front of every handler. Do not weaken either rule, do not add a route that skips `guarded`, and do not add CORS headers.
-- Who may see which mail is decided in one place. `access.Resolver` turns the session of a request into a `model.Scope`: all mail for the administrator (the active account whose address in the account table is `auth.owner_email`), the mail the person is part of (sender, To, Cc or Bcc, matched by e-mail address against `messages.people`) for everybody else, and nothing for a person without an address or when the account table cannot be read. Every read in `internal/store` takes the scope and applies it in SQL (search, message, attachments, folders, counts; the state of the index is refused to any scope but all mail, `store.ErrOwnerOnly`). A handler never builds a scope, and a message outside the scope gets the same 404 as one that does not exist. Do not add a read that takes no scope, and never match people by display name.
+- Who may see which mail is decided in one place. `access.Resolver` turns the session of a request into a `model.Scope`: all mail for the administrator (the active account whose address in the account table is `auth.owner_email`), the mail the person is part of (sender, To, Cc or Bcc, matched by e-mail address against `messages.people`) for everybody else, and nothing for a person without an address or when the account table cannot be read. Every read in `internal/store` takes the scope and applies it in SQL (search, message, attachments, folders, counts; the state of the index is refused to any scope but all mail, `store.ErrOwnerOnly`). A handler never builds a scope, and a message outside the scope gets the same 404 as one that does not exist. Do not add a read that takes no scope, and never match people by display name. The read state (`unread`) is the owner's: only the administrator is told which mail is unread (`unread` in the results and in a message) and may filter by it, and `unread=1` of anybody else is ignored. The Bcc list shown for a message (`recipientLists`) follows the same scope: the administrator sees every Bcc recipient, a person only their own address.
+- The HTML of a mail is somebody else's markup, and the one place where such text is shown as markup. It is only ever shown as the separate document of `GET {base}/api/message/{id}/html` (a policy of its own: `default-src 'none'`, `img-src data:`, `frame-ancestors 'self'`, `sandbox allow-popups allow-popups-to-escape-sandbox`; the scope of the message applies), inside the one `<iframe sandbox>` of the search page, after `internal/mailhtml` cleaned it. The cleaning is hygiene, the wall is the policy and the sandbox. Never add `allow-scripts` or `allow-same-origin` to the sandbox, never loosen the policy, never load a picture of another website, never accept SVG as a picture, and never put the HTML of a mail into another page, into the JSON of the API or into a log (10.22).
 - The table of accounts (`auth.users`, `T_USER_ALL` of the Dash application) is read only and its password column is never read. A password goes to the Dash application and nowhere else: it is not logged, not kept and not put in a session.
 - Never write subjects, bodies, addresses (not even those of the signed-in person), attachment names or query strings to logs, error messages or test output. Counts, folder paths, error codes, the employee code (`ee`) of a person and the id of a message are fine.
 - Tests use invented mail and invented people only (`example.com`). Never put real mail or real people into the repository, a test, a document or a commit message.
@@ -46,6 +47,7 @@ Verify in proportion to the risk: unit tests, then the PostgreSQL tests against 
 - The sync logic (`internal/engine`) is tested with a fake source and a fake database. Add a test for every rule you change, in particular for anything that can delete.
 - The SQL is tested against a real PostgreSQL (`MAILLENS_TEST_PG`). A statement that was not run against a server is not verified.
 - The rules of access (`internal/access`, the scope in `internal/store/pg`, the guards in `internal/web` and `internal/auth`) are tested for the whole matrix: nobody signed in, the administrator, a person, a person without an address, a deactivated account, an account table that cannot be read; for every kind of request (page, search, message, attachment, folders, status). Change them only together with a test that fails without the change.
+- The renderer of mail HTML (`internal/mailhtml`) is tested with hostile and odd input and by fuzzing (`go test -fuzz FuzzRender ./internal/mailhtml`). A rule that is changed needs a case in `TestWhatCanRunIsTakenOut` (or a test of its own), and `problemsIn`, the check of every rendered document, must stay at least as strict as the rules. Real mail may be used for this only in a scratch schema and a scratch attachment folder, and only counts are reported.
 - The COM adapter (`internal/source/outlook`) can only be exercised against a running Outlook at the same privilege level; the pure parts (`convert.go`) are unit tested. Say clearly what was run against a real Outlook and what was not.
 - Code that writes to Outlook (creating, moving, deleting mail) exists only in `internal/source/outlook/*_windows_test.go`, behind `MAILLENS_TEST_OUTLOOK=1`, and works on the scratch store only (10.9). The program itself only reads Outlook.
 - Do not modify or weaken a test to hide a real failure.
@@ -192,7 +194,7 @@ Not verified against a real Exchange during development: the pure parts are unit
 
 ### 10.19 The Content-Security-Policy forbids inline script and style
 
-`default-src 'self'` stops an inline `<script>`, `<style>`, `style=` attribute or `on...=` handler from running. The templates hand data to the scripts in `<script type="application/json">` (the texts of the page are in `ml-i18n`), the colours are in CSS files, and the logo is two `<img>` elements chosen by `data-theme` (a `<picture>` follows the theme of the system, not the one the person picked on the page). `TestNoPageUsesInlineScriptOrStyleOrAnotherSite` and `drawingProblems` in `internal/web` check this.
+`default-src 'self'` stops an inline `<script>`, `<style>`, `style=` attribute or `on...=` handler from running. The templates hand data to the scripts in `<script type="application/json">` (the texts of the page are in `ml-i18n`), the colours are in CSS files, and the logo is two `<img>` elements chosen by `data-theme` (a `<picture>` follows the theme of the system, not the one the person picked on the page). `TestNoPageUsesInlineScriptOrStyleOrAnotherSite` and `drawingProblems` in `internal/web` check this. One exception: the search pages hold one hidden `<iframe>` without `src` and with a `sandbox`, in which the document of a mail is shown (10.22); the test allows exactly that and no other frame anywhere.
 
 ### 10.20 Behind a reverse proxy the program answers below `web.base_path`
 
@@ -201,6 +203,22 @@ The proxy keeps the prefix (`proxy_pass http://127.0.0.1:8765;` with no path aft
 ### 10.21 Check that a text is an address before it is lower-cased
 
 `strings.ToLower` turns every invalid UTF-8 byte into U+FFFD, which is a valid character, so a check made after the lower-casing accepts what it should refuse (a test of `model.ValidAddress` found it). Check the raw text first, then normalize. What counts as an address is decided in one place (`model.ValidAddress`) and used for the people of a message, for the scope of a person (`MailOf`, `Matchable`, `scopeCond`) and for the notice that an account has no address: a placeholder such as `-` in the account table is none, and neither is a text with a comma, a space or a second `@`.
+
+### 10.22 Mail HTML needs two walls, and a sandboxed frame sends no cookies
+
+`internal/mailhtml` drops what can run or load, but a sanitizer is never the only wall: the document is served with its own policy (`mailDocumentPolicy` in `internal/web/mailview.go`: `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox`) and is shown in an `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">`. Two things were found while building it. (1) A sandboxed frame has an opaque origin and what it requests carries no cookie, so a picture of this site (`<img src="/api/...">`) would be refused: the pictures are put into the document as `data:` addresses (at most 8 MB each and 24 MB in all). (2) Taking something out can join what is left into something new: `<<!--x-->/script>` becomes `</script>` when the comment goes, and `</st@import a;yle>` in a style becomes `</style>` when the `@import` goes. What is left is therefore escaped (`<` as `&lt;`, and in a style as `\3c `), and `TestWhatCanRunIsTakenOut`, `TestWhatIsTakenOutOfAStyleCannotLeaveItsEndBehind` and `FuzzRender` check it with the cases that were found. The script of the search page gives the frame its address when a message is opened; the page tests allow that one frame, hidden and sandboxed, and no other.
+
+### 10.23 The read state of a mail is in `PR_MESSAGE_FLAGS`
+
+Measured against a real Outlook (the 1,793 rows of the biggest folder): `PR_READ` (`0x0E69000B`) is accepted as a column and gives nothing for any row; `urn:schemas:httpmail:read` gives a number, the message flags and not a Boolean; the name `UnRead` gives a Boolean. `convert.go` reads `PR_MESSAGE_FLAGS` (`0x0E070003`), which gave a number for every row of the mailbox and of a `.pst`, and takes bit 0 (`MSGFLAG_READ`): a number with that bit clear is unread; no value, or a value of another kind, counts as read (`isUnread`), so that a mail is never called unread by a guess. None of 50,636 real rows was unread, so a clear bit has never been seen in real data: before trusting more than the code, mark a mail unread in Outlook and run `maillens check` (its `layout` row counts the unread mail among the messages it reads). The read state is the owner's and is shown to the administrator only (section 2).
+
+### 10.24 A picture of a mail is found by its content id, or by its name
+
+The HTML refers to a picture as `cid:<id>`, and the attachment that has that id (`PR_ATTACH_CONTENT_ID`, `0x3712001F`) is the picture. Old mail and mail from other programs have attachments without an id, and then the reference is `name@01D9...`: the attachment whose file name is the part before the `@` (`image001.png`) is the picture, as Outlook itself matches it (in a sample of 250 messages of a `.pst`: 575 different references, 409 found by content id, 96 more by name, 70 found no picture). A name never takes a picture that has an id of its own (`matchInline`). The pictures of a mail are mostly hidden attachments (10.12), so they are not in the list of attachments: they are saved separately (`message_inline`), and `maillens gc` knows that table, so a file that a layout shows is never removed. A picture is accepted by its content and not by its name (`mailhtml.DetectImage`: PNG, JPEG, GIF, WebP, BMP; never SVG).
+
+### 10.25 Migration 4 makes the next run scan everything, and the layout pass takes hours
+
+The last statement of migration 4 clears the watermarks and the time of the last complete scan, so that the next run scans every folder completely and learns which mail is unread; with a large `.pst` that is the cost of the first run (minutes of Outlook being busy answering). The layout of the mail that is indexed already is read by a pass of the sync afterwards (about 10 messages per second on a cached mailbox, hours for a large index), newest first, in the time slices of `attachments.slice_minutes`; until then a mail is shown as text. The HTML is kept in the database (15 KB on average per mail) and the pictures in the attachment folder, so look at the free space before an update. Without `attachments.dir` the pass does not run.
 
 ---
 
@@ -218,7 +236,8 @@ The proxy keeps the prefix (`proxy_pass http://127.0.0.1:8765;` with no path aft
 
 - 邮件文本绝不离开本机。除此之外唯一的网络流量是登录（`auth.enabled` 时）产生的，其中不含邮件：人输入的账号和口令只发给 Dash 应用（`auth.dash_api_url`），不发给别处；Windows 单点登录服务（`auth.sso_server`）只会被问到某个令牌的结果；会话保存在 Redis（`auth.redis`）；账号从它们的表（`auth.users`）里读取。不要加入其他网络调用、遥测、云服务，也不要导出邮件文本。
 - Web 页只读。没有 `auth.enabled` 时，它只监听回环地址（`config.checkLoopback`），也只回应回环的主机名。有 `auth.enabled` 时，它可以在终结 TLS 的反向代理后面监听其他地址，并且每一个页面和 API 调用都需要已登录的人：`web.guarded` 把 `auth.RequirePage` 或 `auth.Require` 放在每个处理函数前面。不要削弱这两条规则，不要加绕过 `guarded` 的路由，也不要加 CORS 头。
-- 谁能看哪些邮件，只在一个地方决定。`access.Resolver` 把一个请求的会话变成 `model.Scope`：管理员（账号表中地址等于 `auth.owner_email` 且已启用的账号）看全部邮件；其他人看与自己有关的邮件（发件人、To、Cc 或 Bcc，用邮箱地址与 `messages.people` 匹配）；没有邮箱地址的人，或账号表读不出来时，什么也看不到。`internal/store` 里的每一个读取都带着这个范围，并在 SQL 里应用它（搜索、邮件、附件、文件夹、计数；整个索引的状态对全部邮件之外的任何范围都会被拒绝：`store.ErrOwnerOnly`）。处理函数自己绝不构造范围，范围之外的邮件得到的 404 与不存在的邮件完全一样。不要加不带范围的读取，也绝不用显示名匹配人。
+- 谁能看哪些邮件，只在一个地方决定。`access.Resolver` 把一个请求的会话变成 `model.Scope`：管理员（账号表中地址等于 `auth.owner_email` 且已启用的账号）看全部邮件；其他人看与自己有关的邮件（发件人、To、Cc 或 Bcc，用邮箱地址与 `messages.people` 匹配）；没有邮箱地址的人，或账号表读不出来时，什么也看不到。`internal/store` 里的每一个读取都带着这个范围，并在 SQL 里应用它（搜索、邮件、附件、文件夹、计数；整个索引的状态对全部邮件之外的任何范围都会被拒绝：`store.ErrOwnerOnly`）。处理函数自己绝不构造范围，范围之外的邮件得到的 404 与不存在的邮件完全一样。不要加不带范围的读取，也绝不用显示名匹配人。已读状态（`unread`）是所有者的：只有管理员会被告知哪些邮件未读（结果和邮件里的 `unread`），也只有管理员能按它过滤，其他人发来的 `unread=1` 会被忽略。邮件显示的密送名单（`recipientLists`）遵循同样的范围：管理员看到每一个密送收件人，其他人只看到自己的地址。
+- 邮件的 HTML 是别人写的标记，也是唯一把这种文字当作标记显示的地方。它只会作为 `GET {base}/api/message/{id}/html` 这个独立的文档显示（它有自己的策略：`default-src 'none'`、`img-src data:`、`frame-ancestors 'self'`、`sandbox allow-popups allow-popups-to-escape-sandbox`；邮件的范围同样适用），显示在搜索页里唯一的那个 `<iframe sandbox>` 中，并且在这之前已经被 `internal/mailhtml` 清理过。清理只是卫生措施，真正的墙是策略和沙箱。绝不要给沙箱加 `allow-scripts` 或 `allow-same-origin`，绝不要放宽策略，绝不要加载其他网站的图片，绝不要把 SVG 当作图片，也绝不要把邮件的 HTML 放进别的页面、API 的 JSON 或日志里（10.22）。
 - 账号表（`auth.users`，Dash 应用的 `T_USER_ALL`）只读，它的口令列从不读取。口令只发给 Dash 应用，不发给别处：不写日志、不保存、不放进会话。
 - 不要把主题、正文、地址（包括已登录者自己的地址）、附件名或查询字符串写进日志、错误信息或测试输出。数量、文件夹路径、错误码、某人的工号（`ee`）和邮件的 id 可以写。
 - 测试只用虚构的邮件和虚构的人（`example.com`）。不要把真实邮件或真实的人放进仓库、测试、文档或提交信息。
@@ -243,6 +262,8 @@ The proxy keeps the prefix (`proxy_pass http://127.0.0.1:8765;` with no path aft
 
 - 同步逻辑（`internal/engine`）用假数据源和假数据库测试。修改任何规则都要加测试，尤其是可能删除数据的部分。
 - SQL 要对真实的 PostgreSQL 测试（`MAILLENS_TEST_PG`）。没有在服务器上运行过的语句不算已验证。
+- 访问规则（`internal/access`、`internal/store/pg` 里的范围、`internal/web` 和 `internal/auth` 里的守卫）要对整个矩阵测试：没有登录的人、管理员、普通人、没有地址的人、已停用的账号、读不出来的账号表；对每一种请求（页面、搜索、邮件、附件、文件夹、状态）。修改它们时，必须同时带一个没有这次修改就会失败的测试。
+- 邮件 HTML 的渲染器（`internal/mailhtml`）用敌意的和怪异的输入以及模糊测试（`go test -fuzz FuzzRender ./internal/mailhtml`）来测试。修改一条规则，要在 `TestWhatCanRunIsTakenOut` 里加一个用例（或写一个单独的测试），而检查每一份渲染结果的 `problemsIn` 至少要和这些规则一样严格。真实邮件只能在临时 schema 和临时附件文件夹里用于这件事，而且只报告数量。
 - COM 适配层（`internal/source/outlook`）只能在与 Outlook 相同权限级别、且 Outlook 正在运行时才能实际运行；纯逻辑部分（`convert.go`）有单元测试。要明确说明哪些对真实 Outlook 运行过，哪些没有。
 - 会写入 Outlook 的代码（创建、移动、删除邮件）只存在于 `internal/source/outlook/*_windows_test.go`，需要 `MAILLENS_TEST_OUTLOOK=1`，并且只对临时存储操作（10.9）。程序本身只读取 Outlook。
 - 不要为了掩盖真实失败而修改或削弱测试。
@@ -389,7 +410,7 @@ go-ole 传 `time.Time`（它发送的是文本）时，对时间属性调用 `Pr
 
 ### 10.19 Content-Security-Policy 禁止内联脚本和样式
 
-`default-src 'self'` 会让内联的 `<script>`、`<style>`、`style=` 属性和 `on...=` 处理器不执行。模板把数据放在 `<script type="application/json">` 里交给脚本（页面的文字在 `ml-i18n` 里），颜色放在 CSS 文件里，标志是由 `data-theme` 选择的两个 `<img>`（`<picture>` 跟随的是系统的主题，不是人在页面上选的主题）。`internal/web` 里的 `TestNoPageUsesInlineScriptOrStyleOrAnotherSite` 和 `drawingProblems` 会检查这一点。
+`default-src 'self'` 会让内联的 `<script>`、`<style>`、`style=` 属性和 `on...=` 处理器不执行。模板把数据放在 `<script type="application/json">` 里交给脚本（页面的文字在 `ml-i18n` 里），颜色放在 CSS 文件里，标志是由 `data-theme` 选择的两个 `<img>`（`<picture>` 跟随的是系统的主题，不是人在页面上选的主题）。`internal/web` 里的 `TestNoPageUsesInlineScriptOrStyleOrAnotherSite` 和 `drawingProblems` 会检查这一点。有一个例外：搜索页里有一个隐藏的、没有 `src` 的、带 `sandbox` 的 `<iframe>`，用来显示一封邮件的文档（10.22）；测试恰好只允许这一个，任何地方都不允许其他框架。
 
 ### 10.20 在反向代理后面，程序在 `web.base_path` 之下应答
 
@@ -398,3 +419,19 @@ go-ole 传 `time.Time`（它发送的是文本）时，对时间属性调用 `Pr
 ### 10.21 先检查一段文本是不是地址，再转成小写
 
 `strings.ToLower` 会把每个无效的 UTF-8 字节变成 U+FFFD，那是一个有效字符，所以在转小写之后才做的检查，会接受它本该拒绝的东西（`model.ValidAddress` 的一个测试发现了这一点）。先检查原始文本，再规范化。什么算地址只在一个地方决定（`model.ValidAddress`），并用于一封邮件的人、一个人的范围（`MailOf`、`Matchable`、`scopeCond`）以及"账号没有地址"的提示：账号表里的占位符（如 `-`）不是地址，带逗号、空格或第二个 `@` 的文本也不是。
+
+### 10.22 邮件的 HTML 需要两道墙，沙箱里的框架不发送 Cookie
+
+`internal/mailhtml` 去掉能运行或能加载的东西，但清理器绝不是唯一的墙：文档带着它自己的策略提供（`internal/web/mailview.go` 里的 `mailDocumentPolicy`：`default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox`），并显示在 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` 里。做的过程中发现了两件事。（1）沙箱里的框架拥有不透明的来源，它发出的请求不带 Cookie，所以对本站图片（`<img src="/api/...">`）的请求会被拒绝：图片是以 `data:` 地址放进文档的（每张最多 8 MB，总共最多 24 MB）。（2）去掉一些东西，剩下的可能拼成新的东西：注释去掉后 `<<!--x-->/script>` 会变成 `</script>`，样式里的 `@import` 去掉后 `</st@import a;yle>` 会变成 `</style>`。所以剩下的文字会被转义（`<` 写成 `&lt;`，在样式里写成 `\3c `），`TestWhatCanRunIsTakenOut`、`TestWhatIsTakenOutOfAStyleCannotLeaveItsEndBehind` 和 `FuzzRender` 用发现过的用例检查这一点。搜索页的脚本在打开一封邮件时给框架设置地址；页面测试允许这一个隐藏的、带沙箱的框架，不允许其他框架。
+
+### 10.23 邮件的已读状态在 `PR_MESSAGE_FLAGS` 里
+
+对真实 Outlook 测得（最大文件夹的 1,793 行）：`PR_READ`（`0x0E69000B`）作为列被接受，但对每一行都给不出值；`urn:schemas:httpmail:read` 给出一个数字，就是邮件标志，不是布尔值；名字 `UnRead` 给出布尔值。`convert.go` 读取 `PR_MESSAGE_FLAGS`（`0x0E070003`；它对邮箱和 `.pst` 的每一行都给出了数字）并取第 0 位（`MSGFLAG_READ`）：该位清零的数字表示未读；没有值，或者值是别的类型，都按已读处理（`isUnread`），这样就绝不会凭猜测把邮件说成未读。真实的 50,636 行里没有一行是未读的，所以清零的位从未在真实数据里见过：在只相信代码之外再多信一点之前，请在 Outlook 里把一封邮件标为未读，再运行 `maillens check`（它的 `layout` 行会在读到的邮件中数出未读的邮件）。已读状态是所有者的，只给管理员看（第 2 节）。
+
+### 10.24 邮件里的图片按 content id 找，或者按名字找
+
+HTML 用 `cid:<id>` 引用图片，具有该 id（`PR_ATTACH_CONTENT_ID`，`0x3712001F`）的附件就是这张图片。旧邮件和其他程序发出的邮件，附件没有 id，这时引用是 `name@01D9...`：文件名等于 `@` 之前那部分（`image001.png`）的附件就是这张图片，Outlook 自己也是这样匹配的（在一个 `.pst` 的 250 封邮件样本里：575 个不同的引用，409 个按 content id 找到，另有 96 个按名字找到，70 个没有找到图片）。名字绝不会抢走有自己 id 的图片（`matchInline`）。邮件里的图片大多是隐藏附件（10.12），所以不在附件列表里：它们单独保存（`message_inline`），`maillens gc` 认识这张表，所以排版正在显示的文件绝不会被删除。图片按内容而不是按名字接受（`mailhtml.DetectImage`：PNG、JPEG、GIF、WebP、BMP；绝不接受 SVG）。
+
+### 10.25 迁移 4 让下一次运行扫描一切，排版阶段要花几个小时
+
+迁移 4 的最后一条语句清除水位线和上次完整扫描的时间，所以下一次运行会完整扫描每个文件夹，并得知哪些邮件未读；对于大的 `.pst`，这就是第一次运行的代价（Outlook 要忙于应答几分钟）。已经索引的邮件的排版，随后由同步的一个阶段读取（缓存邮箱上约每秒 10 封，大的索引要几个小时），最新的在前，按 `attachments.slice_minutes` 的时间片进行；在此之前邮件只显示文字。HTML 保存在数据库里（平均每封邮件 15 KB），图片保存在附件文件夹里，所以更新之前要看一下剩余空间。没有 `attachments.dir` 时，这个阶段不会运行。

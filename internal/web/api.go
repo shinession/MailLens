@@ -32,6 +32,10 @@ type hitDTO struct {
 	HasAttachments bool   `json:"has_attachments"`
 	SizeBytes      int64  `json:"size_bytes"`
 	SnippetHTML    string `json:"snippet_html"`
+	// SenderEE is the employee code of the sender when the accounts know the address: the photo is there.
+	SenderEE string `json:"sender_ee,omitempty"`
+	// Unread is the read state in Outlook, which is the owner's: only the owner of the mailbox is told.
+	Unread bool `json:"unread,omitempty"`
 }
 
 type searchResponse struct {
@@ -61,6 +65,18 @@ type messageDTO struct {
 	FetchError     string `json:"fetch_error,omitempty"` // what went wrong in Outlook: for the owner only
 	OutlookURL     string `json:"outlook_url,omitempty"` // opens the item in the Outlook of this computer: for the owner only
 
+	// The people of the message as the page shows them. To and Cc are what everybody who can see the message got; the Bcc
+	// list is the owner's (the owner sees all of it, anybody else only themselves). The text fields above stay as they were.
+	Sender  personDTO   `json:"sender"`
+	ToList  []personDTO `json:"to_list"`
+	CcList  []personDTO `json:"cc_list"`
+	BccList []personDTO `json:"bcc_list"`
+	// Unread is the read state in Outlook, which is the owner's: only the owner of the mailbox is told.
+	Unread bool `json:"unread,omitempty"`
+	// HTMLURL is where the message is shown as it looked in Outlook (a document for a frame of its own, see messageHTML);
+	// empty when the index holds no layout of it and the text is all there is.
+	HTMLURL string `json:"html_url,omitempty"`
+
 	// AttachmentFiles are the attachments with what became of them; URL is there when the file can be downloaded here.
 	AttachmentFiles []attachmentDTO `json:"attachment_files"`
 }
@@ -86,6 +102,8 @@ type statusDTO struct {
 	Mailbox       string  `json:"mailbox"`
 	// RecipientsPending is how many messages still wait for their recipients to be read: until then people see less mail.
 	RecipientsPending int64 `json:"recipients_pending"`
+	// ContentPending is how many messages still wait for their layout and pictures to be read: until then they show as text.
+	ContentPending int64 `json:"content_pending"`
 
 	Attachments *attachmentStatsDTO `json:"attachments"`
 	Sync        *syncDTO            `json:"sync"` // the background sync of this process; absent when the page does not know
@@ -202,6 +220,9 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 		Attachments: q.Get("attach") == "1",
 		Sort:        "relevance",
 		Scope:       who.Scope(),
+		// the read state is the owner's: asked by anybody else it is not even looked at, so nobody learns from the answer
+		// which of their mail the owner has read
+		Unread: who.Admin && q.Get("unread") == "1",
 	}
 	if q.Get("sort") == "date" {
 		p.Sort = "date"
@@ -245,12 +266,19 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 		return
 	}
 	out := searchResponse{Hits: make([]hitDTO, 0, len(res.Hits)), Page: page, HasMore: res.HasMore, Truncated: res.Truncated, TookMS: res.Took.Milliseconds()}
+	senders := make([]string, 0, len(res.Hits))
 	for _, h := range res.Hits {
-		out.Hits = append(out.Hits, hitDTO{
+		senders = append(senders, h.SenderEmail)
+	}
+	codes := s.photoCodes(ctx, who, senders)
+	for _, h := range res.Hits {
+		d := hitDTO{
 			ID: h.ID, Subject: h.Subject, SenderName: h.SenderName, SenderEmail: h.SenderEmail,
 			ReceivedAt: rfc3339(h.ReceivedAt), Folder: h.FolderPath, HasAttachments: h.HasAttachments,
 			SizeBytes: h.SizeBytes, SnippetHTML: SnippetHTML(h.Snippet),
-		})
+			SenderEE: person(codes, "", h.SenderEmail).EE, Unread: who.Admin && h.Unread,
+		}
+		out.Hits = append(out.Hits, d)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -313,12 +341,24 @@ func (s *Server) apiMessage(w http.ResponseWriter, r *http.Request, who access.P
 		body = strings.ToValidUTF8(body[:viewMaxBytes], "")
 		cut = true
 	}
+	to, cc, bcc, addrs := recipientLists(who, m)
+	codes := s.photoCodes(ctx, who, append([]string{m.SenderEmail}, addrs...))
+	for _, list := range [][]personDTO{to, cc, bcc} {
+		for i := range list {
+			list[i] = person(codes, list[i].Name, list[i].Email)
+		}
+	}
 	out := messageDTO{
 		ID: m.ID, Subject: m.Subject, SenderName: m.SenderName, SenderEmail: m.SenderEmail,
 		To: m.ToNames, Cc: m.CcNames, Bcc: visibleBcc(who, m), ReceivedAt: rfc3339(m.ReceivedAt), Folder: m.FolderPath,
 		HasAttachments: m.HasAttachments, Attachments: m.AttachmentNames, SizeBytes: m.SizeBytes,
 		Body: body, BodyCut: cut, FetchFailed: m.FetchError != "",
 		AttachmentFiles: s.attachmentFiles(ctx, who, m),
+		Sender:          person(codes, m.SenderName, m.SenderEmail), ToList: to, CcList: cc, BccList: bcc,
+		Unread: who.Admin && m.Unread,
+	}
+	if m.HasHTML {
+		out.HTMLURL = s.base + "/api/message/" + strconv.FormatInt(m.ID, 10) + "/html"
 	}
 	if who.Admin {
 		out.FetchError, out.OutlookURL = m.FetchError, outlookURL(m.EntryID)
@@ -463,6 +503,7 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request, who access.Pr
 	out := statusDTO{
 		Admin: true, Visible: st.Messages, Messages: st.Messages, Oldest: rfc3339(st.Oldest), Newest: rfc3339(st.Newest),
 		DBSizeBytes: st.DBSizeBytes, ServerVersion: st.ServerVersion, Mailbox: st.Mailbox, RecipientsPending: st.RecipientsPending,
+		ContentPending: st.ContentPending,
 	}
 	if lr := st.LastRun; lr != nil {
 		out.LastRun = &runDTO{FinishedAt: rfc3339(lr.FinishedAt), Added: lr.Added, Updated: lr.Updated, Moved: lr.Moved, Deleted: lr.Deleted, Failed: lr.Failed, Note: lr.Note}

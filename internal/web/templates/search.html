@@ -1,18 +1,18 @@
 {{define "content"}}
-<main class="ml-page">
-  <section class="ml-searchbar" data-tour-sticky>
+<main class="ml-page ml-split">
+  <aside class="ml-side" data-tour-sticky>
     <form id="search-form" class="ml-search" autocomplete="off" data-role="{{if .Data.Owner}}owner{{else}}person{{end}}">
       <div class="ml-search-row"{{.Tour "tour.search"}}>
         <input id="q" name="q" type="search" aria-label="{{.T "search.label"}}" autofocus placeholder="{{.T "search.placeholder"}}">
         <button type="submit" class="ml-btn ml-btn-primary">{{.T "search.button"}}</button>
       </div>
-      <details id="filters" class="ml-filters"{{.Tour "tour.filters"}}>
-        <summary>{{.T "search.filters"}}</summary>
+      <p class="ml-hint">{{.T "search.hint"}}</p>
+      <div id="filters" class="ml-filters"{{.Tour "tour.filters"}}>
+        <h2 class="ml-filters-title">{{.T "search.filters"}}</h2>
         <div class="ml-filter-grid">
           <label>{{.T "search.from"}} <input id="from" type="text" placeholder="{{.T "search.from_hint"}}"></label>
           <label>{{.T "search.since"}} <input id="since" type="date"></label>
           <label>{{.T "search.until"}} <input id="until" type="date"></label>
-          <label>{{.T "search.folder"}} <select id="folder"><option value="">{{.T "search.all_folders"}}</option></select></label>
           <label>{{.T "search.sort"}}
             <select id="sort">
               <option value="relevance">{{.T "search.sort_relevance"}}</option>
@@ -21,10 +21,14 @@
           </label>
           <label class="check"><input id="attach" type="checkbox"> {{.T "search.attach"}}</label>
         </div>
-      </details>
+        <div class="ml-filter-actions">
+          {{if .Data.Owner}}<button id="unread" type="button" class="ml-btn ml-btn-small ml-toggle" aria-pressed="false" title="{{.T "search.unread_title"}}">{{.T "search.unread"}}</button>{{end}}
+          <button id="clear" type="button" class="ml-btn ml-btn-small" title="{{.T "search.clear_title"}}">{{.T "search.clear"}}</button>
+        </div>
+      </div>
     </form>
     {{if .Data.NoAddress}}<div class="ml-alert warn ml-notice" role="alert">{{.T "search.no_address"}}</div>{{end}}
-  </section>
+  </aside>
 
   <section class="ml-answer"{{.Tour "tour.results"}}>
     <p id="summary" class="ml-summary muted" role="status"></p>
@@ -45,6 +49,7 @@
   <h2 id="v-subject"></h2>
   <dl id="v-meta" class="ml-meta"></dl>
   <p id="v-note" class="muted" hidden></p>
+  <iframe id="v-frame" class="ml-frame" title="{{.T "msg.frame_title"}}" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
   <pre id="v-body" class="ml-body"></pre>
 </aside>
 

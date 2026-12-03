@@ -2,6 +2,7 @@
 package model
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -56,6 +57,46 @@ type Recipient struct {
 type Recipients struct {
 	List     []Recipient
 	BccNames string // the Bcc list as Outlook shows it: names, joined with "; "
+}
+
+// recipientJSON is how a recipient is stored for display: {"k":1,"n":"Jane Doe","a":"jane@example.com"}.
+type recipientJSON struct {
+	K int    `json:"k"`
+	N string `json:"n,omitempty"`
+	A string `json:"a,omitempty"`
+}
+
+// EncodeRecipients writes the recipients of a message as the JSON that is kept with it, to show who it went to. It is
+// "[]" for none. This is for the page only: who may see a message is decided by People and never by this.
+func EncodeRecipients(rs []Recipient) []byte {
+	out := make([]recipientJSON, 0, len(rs))
+	for _, r := range rs {
+		if r.Kind < RcptTo || r.Kind > RcptBcc {
+			continue
+		}
+		out = append(out, recipientJSON{K: r.Kind, N: r.Name, A: r.Address})
+	}
+	b, err := json.Marshal(out)
+	if err != nil { // a slice of plain structs cannot fail to encode; the empty list is the safe answer
+		return []byte("[]")
+	}
+	return b
+}
+
+// DecodeRecipients reads what EncodeRecipients wrote. Text that is not that JSON gives no recipients.
+func DecodeRecipients(b []byte) []Recipient {
+	var in []recipientJSON
+	if len(b) == 0 || json.Unmarshal(b, &in) != nil {
+		return nil
+	}
+	out := make([]Recipient, 0, len(in))
+	for _, r := range in {
+		if r.K < RcptTo || r.K > RcptBcc {
+			continue
+		}
+		out = append(out, Recipient{Kind: r.K, Name: r.N, Address: r.A})
+	}
+	return out
 }
 
 // Addresses are the lower case SMTP addresses of a message, by role, and People is everybody who is part of it: the
@@ -154,6 +195,7 @@ type Meta struct {
 	SizeBytes         int64
 	Importance        int // 0 low, 1 normal, 2 high
 	HasAttachments    bool
+	Unread            bool // not read yet in Outlook (the state of the owner of the mailbox)
 }
 
 // Content is what reading a single item adds to its Meta.
@@ -187,6 +229,13 @@ type Message struct {
 	// BccAddrs are the lower case addresses of the Bcc list. Only a message that is read from the index has them; they
 	// are for the owner of the mailbox, and a person who is only in the Bcc list of a message sees nobody else's.
 	BccAddrs []string
+
+	// HasHTML says that the index holds the HTML of the message (its layout and its pictures); the HTML itself is read
+	// with MessageHTML. RecipientList is who the message went to, with names and addresses, as the index keeps it to show
+	// (empty until the content pass has read the message); it is not what decides who may see it. Only a message that is
+	// read from the index has them.
+	HasHTML       bool
+	RecipientList []Recipient
 }
 
 // People are the lower case addresses that make up who a message is about: the sender and everybody in To, Cc and Bcc,
@@ -216,6 +265,7 @@ type Known struct {
 	ReceivedAt        time.Time
 	ModifiedAt        time.Time
 	FetchFailed       bool
+	Unread            bool
 }
 
 // MetaUpdate changes the cheap fields of a stored message that Outlook changes without touching the text
@@ -225,6 +275,7 @@ type MetaUpdate struct {
 	FolderPath string
 	ModifiedAt time.Time
 	Importance int
+	Unread     bool
 }
 
 // MoveUpdate re-points a stored message at the new Outlook item after the item was moved to another folder.
@@ -283,6 +334,40 @@ type AttachmentRef struct {
 	State    string
 }
 
+// InlineRow is what the index records about a picture that the HTML of a message shows inside its text.
+type InlineRow struct {
+	ContentID string // the reference as the HTML writes it, in the form of mailhtml.CIDKey
+	Position  int    // the place of the attachment in Outlook's list of the item
+	FileName  string
+	Size      int64  // the size of the saved file, else the size Outlook reported
+	UID       string // <md5>.<type>; empty when the picture was not saved
+	MD5       string
+	Type      string
+	State     string // one of the Att* states
+}
+
+// ContentUpdate is what the content pass learns about a stored message: its HTML (empty for a plain text mail, or one
+// whose HTML is too large to keep), who it went to, and the pictures its HTML shows.
+type ContentUpdate struct {
+	HTML           string
+	Recipients     []Recipient
+	RecipientsRead bool // Recipients is what Outlook said; false keeps what the index has
+	Inline         []InlineRow
+}
+
+// InlineRef is a picture of a message as the page looks it up: by the reference of the HTML.
+type InlineRef struct {
+	ContentID string
+	UID       string
+	Size      int64
+}
+
+// MessageHTML is the HTML of a message and the pictures it can show.
+type MessageHTML struct {
+	HTML   string
+	Inline []InlineRef
+}
+
 // StoredAttachment is a file of the attachment folder as the index knows it.
 type StoredAttachment struct {
 	UID  string
@@ -320,6 +405,7 @@ type SearchParams struct {
 	Until       time.Time // received before, zero for no limit
 	Folder      string    // folder path; the folder and everything below it
 	Attachments bool      // only messages with attachments
+	Unread      bool      // only messages that are not read yet in Outlook; the caller lets only the owner of the mailbox ask
 	Sort        string    // "relevance" (default when there is a query) or "date"
 	Limit       int
 	Offset      int
@@ -340,6 +426,7 @@ type Hit struct {
 	HasAttachments bool
 	SizeBytes      int64
 	EntryID        string
+	Unread         bool
 	Snippet        string // plain text; matches are wrapped in the control characters MarkStart and MarkEnd
 	Rank           float64
 }
@@ -371,6 +458,7 @@ type Status struct {
 	AttachmentBytes    int64  // their size
 	AttachmentsPending int64  // messages with attachments that are not saved yet
 	RecipientsPending  int64  // messages whose recipients are not read yet: until they are, people see less mail
+	ContentPending     int64  // messages whose layout and pictures are not read yet: until they are, they show as plain text
 	Mailbox            string // the mailbox the schema is bound to, empty until the first sync
 }
 

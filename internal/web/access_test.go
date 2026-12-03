@@ -195,7 +195,7 @@ func TestVisitorsWithoutASessionGetTheLoginPageAndNothingElse(t *testing.T) {
 			t.Errorf("%s: the login page brings the visitor back to %q", target, next)
 		}
 	}
-	for _, target := range []string{base + "/api/search?q=invoice", base + "/api/message/9", base + "/api/status", base + "/api/folders"} {
+	for _, target := range []string{base + "/api/search?q=invoice", base + "/api/message/9", base + "/api/message/9/html", base + "/api/status", base + "/api/folders"} {
 		rec := e.get(target, "")
 		var body map[string]string
 		decode(t, rec, &body)
@@ -422,6 +422,9 @@ func TestSomebodyWithoutAnAddressSeesNothing(t *testing.T) {
 	if rec := e.get(base+"/api/message/9", sid); rec.Code != http.StatusNotFound {
 		t.Errorf("message: %d", rec.Code)
 	}
+	if rec := e.get(base+"/api/message/9/html", sid); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "Hello") {
+		t.Errorf("the document of a message: %d %s", rec.Code, rec.Body)
+	}
 	if rec := e.get(base+"/api/folders", sid); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Errorf("folders: %d %s", rec.Code, rec.Body)
 	}
@@ -457,6 +460,9 @@ func TestAPlaceholderInsteadOfAnAddressSeesNothingToo(t *testing.T) {
 		}
 		if rec := e.get(base+"/api/message/9", sid); rec.Code != http.StatusNotFound {
 			t.Errorf("%q: message %d", placeholder, rec.Code)
+		}
+		if rec := e.get(base+"/api/message/9/html", sid); rec.Code != http.StatusNotFound {
+			t.Errorf("%q: the document of a message %d", placeholder, rec.Code)
 		}
 		if r.asked() != 0 {
 			t.Errorf("%q: the database is not asked for somebody who has no address: %d calls", placeholder, r.asked())
@@ -634,6 +640,9 @@ func TestWhenTheAccountsCannotBeReadNothingIsShown(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || body["code"] != "unavailable" || strings.Contains(rec.Body.String(), "refused") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
+	if rec := e.get(base+"/api/message/9/html", sid); rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "refused") {
+		t.Errorf("the document of a message: %d %s", rec.Code, rec.Body)
+	}
 	if rec := e.get(base+"/", sid); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("a page: %d", rec.Code)
 	}
@@ -645,7 +654,7 @@ func TestWhenTheAccountsCannotBeReadNothingIsShown(t *testing.T) {
 func TestOnlyReadingIsAllowedWithASessionToo(t *testing.T) {
 	e := newEnv(t, inbox())
 	sid := e.session(eeOwner)
-	for _, target := range []string{base + "/api/search", base + "/api/status", base + "/api/folders", base + "/api/message/9", base + "/attachment/9/1", base + "/", base + "/help"} {
+	for _, target := range []string{base + "/api/search", base + "/api/status", base + "/api/folders", base + "/api/message/9", base + "/api/message/9/html", base + "/attachment/9/1", base + "/", base + "/help"} {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
 			rec := e.do(method, target, sid, "X-Requested-With", "maillens")
 			if rec.Code != http.StatusMethodNotAllowed {

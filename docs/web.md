@@ -2,7 +2,7 @@
 
 # The web page, the sign-in and who sees what
 
-**Updated:** 2026-12-02 (maillens version 0.1.4). This describes `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi`, and the recipients part of `internal/engine`, `internal/source/outlook` and `internal/store/pg`. The rest of the program is in [design.md](design.md).
+**Updated:** 2026-12-03 (maillens version 0.1.5). This describes `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi`, `internal/mailhtml`, and the recipients part of `internal/engine`, `internal/source/outlook` and `internal/store/pg`. The rest of the program is in [design.md](design.md).
 
 ## 1. Two ways to run the page
 
@@ -95,7 +95,9 @@ What the proxy has to do:
 - **Keep the prefix.** maillens routes by `web.base_path`; a proxy that strips it gets 404s.
 - **Pass the original `Host`** (`$host`). The sign-in compares the host of the `Origin` header of the browser with it, and `web.allowed_hosts` is checked against it. With nginx's default `Host 127.0.0.1:8765` every sign-in is refused.
 - **Send `X-Forwarded-For`** and list the proxy in `web.trusted_proxies`. Without that maillens sees the address of the proxy as the address of every browser. `X-Forwarded-Proto: https` only decides the `Secure` flag of the cookies (with several proxies in a row the first value of the header, the browser's, counts). A request that shows any sign of a proxy (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via`) is never taken for a browser on the same computer (3.2).
+- **With another proxy in front of this one,** maillens takes the nearest address in `X-Forwarded-For` that is not one of `web.trusted_proxies`: list the front proxy there too, or let nginx take the address of the browser from the front proxy (`set_real_ip_from`, `real_ip_header`) and pass just that one address (`proxy_set_header X-Forwarded-For $remote_addr;`). Otherwise the address of the front proxy counts as the address of every browser, and the Windows sign-in compares the wrong address.
 - **End TLS.** A session cookie is sent in clear over plain HTTP.
+- **Open the page below the host name that serves the pictures of people.** `web.photo_url_template` is an address on the host that the page is opened by (the default `/api/static/hr/{ee_code}.webp` is where the Dash application serves them). A page that is opened by the address of the program itself (`http://127.0.0.1:8766/`) asks that address for the pictures and gets 404, so no photo is shown: open it through the proxy, at the host name that also serves `/api/`.
 
 ### 2.3 Check it
 
@@ -158,7 +160,9 @@ Only the administrator is decided by the address; for everybody else the address
 - **Not the Bcc list.** They see their own address in it when they were in it, and nobody else's. The `bcc` of a message they were not in is empty.
 - **No "Open in Outlook"**, no entry id of Outlook.
 - **No state of the index.** The status says only how many messages they can see; the database size, the mailbox, the totals, the attachment statistics, the sync and the errors are for the administrator. A message whose text could not be read says only that it is not available, not why.
-- **Folders and counts of their own mail only.** The folder list holds the folders that hold at least one message they can see, with their count of those messages. This shows them the **names of those folders** in the mailbox of the owner (and the `folder` filter can only be used with such names).
+- **Folders and counts of their own mail only.** `/api/folders` holds the folders that hold at least one message they can see, with their count of those messages. This shows them the **names of those folders** in the mailbox of the owner (and the `folder` filter can only be used with such names). The page does not use it any more: since 0.1.5 it has no folder filter and shows no folder.
+- **Not the read state.** Only the administrator is told which messages are unread (`unread` in the results and in the message), and `unread=1` of anybody else is not looked at: the read state is the owner's, and nobody can learn from an answer which of their mail the owner has read.
+- **The people of a message.** To and Cc of a message they can see are shown with names and addresses (they received them with the message, and so did the administrator). The Bcc list follows the rule above: an entry for themselves only.
 - **Attachments follow the message.** The files of a message they cannot see do not exist for them (`404`).
 - **A message they may not see does not exist.** The answer is exactly the one for a message id that does not exist, so ids cannot be probed.
 
@@ -186,11 +190,25 @@ The sender alone decides at first who sees a message that was indexed by 0.1.3. 
 
 ## 6. The page
 
+- **Search and filters** are in a column on the left, below the search box: **From**, **Since**, **Until**, **Sort**, **Has attachments**, and two buttons: **Clear all** (the search words and every filter go, and the newest mail is shown again from the first page) and, for the administrator only, **Unread** (only the mail that is not read yet in Outlook; the button stays pressed while it is on). There is no choice of folder, and no Outlook folder is shown in the list or in a message. The results are in the column beside it, `web.page_size` (50) to a page.
+- **A person** is shown everywhere in the same way: the photo (the initials when there is none) on the left, the name at the top right and the address below it. That is the sender of every result and everybody in a message (From, To, Cc, Bcc); a long list of recipients shows the first six and a button for the rest. The photo is found by the employee code of the person whose newest account record has that address (`accounts.Directory.EEsByEmail`, remembered for 10 minutes), and its address is `web.photo_url_template`; without a photo address, without the account database or for an address nobody has, the initials are shown.
+- **A message** opens in a panel on the right, between the header and the footer (it never covers them), as it looked in Outlook (6.1). A message whose index holds no layout is shown as text.
+- **Unread** (the administrator only): an unread result has a mark on its left, a bold subject and the word Unread by its date.
 - **Header:** the logo with the name (a link to the start page); on the right a button for the theme (light or dark; until it has been used the page follows the system), the language switch (EN, 中文), the user guide (`/help`, opens in a new tab), the guide of the page (a short tour that starts by itself on the first visit of a page), and the person: the picture (from `web.photo_url_template`, the initials when there is none), the name (the employee code is in the tooltip) and the **sign-out** button. There is no link to other applications.
 - **Footer:** at the bottom of every page. On the search page it starts with a line about the index: for the administrator the number of indexed messages and what the sync is doing (a button that opens the status dialog), for anybody else the number of messages they can see. Then the copyright with the years and the version, and buttons for full screen and for the top and the bottom of the page.
 - **Language:** the cookie `maillens_lang` (`en` or `zh`) or, without it, the `Accept-Language` of the browser; English when neither is known. Every text of the page, the errors and the guide are in both languages.
 - **Theme:** `localStorage` key `maillens.theme`; without a choice the page follows the system. The logo is two images, one for each theme.
-- **For the administrator:** the status dialog (the index, the sync, the attachments, the recipients that are still to read) and "Open in Outlook" in a message.
+- **For the administrator:** the status dialog (the index, the sync, the attachments, the recipients and the layouts that are still to read), the Unread button and mark, and "Open in Outlook" in a message.
+
+### 6.1 The message as it looked in Outlook
+
+`GET /api/message/{id}/html` answers with a document for the frame of the search page; `/api/message/{id}` says where it is (`html_url`) when the index holds the layout of the message. The document is the HTML of the mail as Outlook gave it, rewritten by `internal/mailhtml`, with its pictures inside it:
+
+- **The wall.** The document has its own policy (`Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox`, `X-Frame-Options: SAMEORIGIN`, `no-store`, `nosniff`, `no-referrer`) and is shown in `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">`. Both forbid a script, a request and a form, and the sandbox gives the document an opaque origin of its own, so it cannot reach this page, its cookies or its API, whatever the mail contains. Links open in a new tab (`target="_blank"`, `rel="noopener noreferrer"`). Every other answer of the program is still sent with `frame-ancestors 'none'` and `X-Frame-Options: DENY`. The server-side hygiene of `internal/mailhtml` is a second layer, not the first: it drops scripts, frames, forms, event attributes, `javascript:` and other unsafe addresses, styles that load and `@import`, never accepts SVG as a picture and escapes what could be joined into a tag (design.md, section 12).
+- **The pictures.** The pictures that are part of the mail (`cid:` references) are read from the attachment folder and put into the document as `data:` addresses (a picture is accepted by its content: PNG, JPEG, GIF, WebP, BMP; at most 8 MB each and 24 MB for a document). They are `data:` addresses because the sandbox gives the frame an origin that sends no cookie, so a request of the frame for a picture of this site would be refused. A picture that is not there counts as missing. Pictures that the mail would load from other websites are **not** loaded and are counted.
+- **The notice.** A box above the mail says when pictures from other websites were not loaded and how many pictures of the mail are not available, in the language of the page.
+- **Access.** The same rules as the message: a message outside the scope of the person (or that does not exist) is `404`, the database is not asked for a person without an address, and the answer is not cached. An error is a small document with the same policy, shown inside the frame.
+- **Not available when** the layout was not read yet (a message indexed before 0.1.5 until the pass has reached it: the status of the administrator says how many wait), the mail is plain text, its HTML is longer than `sync.body_max_chars`, or `attachments.dir` is not set. The page then shows the text.
 
 ## 7. Logs
 
@@ -210,6 +228,10 @@ A line about a request says what was asked for (`what=search`, `message`, `attac
 | a person misses a mail | 4.3 and section 5: no SMTP address for that recipient, a distribution list, or the pass has not reached it. |
 | the Windows sign-in is refused (`address_mismatch`, `never taken for a local one`) when the page is opened on the computer that runs maillens, through nginx | A request that shows a proxy is never taken for a browser on the same computer (3.2). Open the page by the name that other computers use. |
 | `answered with a redirect` in the log | Set `auth.dash_api_url` (or `auth.sso_server`) to the address the redirect points to: a redirect is never followed. |
+| no photos of people, only initials | The page is opened by the address of the program itself and not through the proxy (2.2), `web.photo_url_template` is empty, the account database is not configured, or the person has no photo (the Dash application answers a placeholder of 480 x 320 pixels for them, which the page takes for none). |
+| a message is shown as text and not as it looked in Outlook | Its layout is not read yet (the status of the administrator says how many wait), it is a plain text mail, its HTML is longer than `sync.body_max_chars`, or `attachments.dir` is not set (2.1, design.md section 6). |
+| the pictures of a mail are missing | The notice above the mail says which kind: pictures from other websites are never loaded; pictures that are part of the mail are missing when they were not saved (type on `attachments.skip_types`, too large, the file is not in the attachment folder of this machine). |
+| the Unread button is not there | It is for the administrator only (4.2). |
 | `503` and "the user accounts cannot be reached" | The table of accounts cannot be read; nobody is let in until it can. |
 | everybody is signed out after a restart | `auth.redis.host` is empty: the sessions are in memory. |
 
@@ -217,7 +239,9 @@ A line about a request says what was asked for (`what=search`, `message`, `attac
 
 Verified by tests (no real Outlook, Dash application, Redis or reverse proxy is involved in them): the access matrix of section 4 for every kind of request, with a fake table of accounts (`internal/web`); the same rules in SQL against a real PostgreSQL: every kind of search, a message and its attachments outside the scope, the folders and counts, the ranking, the recipients pass and the upgrade of a schema made by 0.1.3 (`internal/store/pg`); the newest-row rule of the account table against a real PostgreSQL (`internal/accounts`); the sessions in a Redis stand-in (`miniredis`) and in memory; the Dash API and the sign-on service against stand-ins that check the signatures, with answers that Python made; the pages (no inline script or style, no address outside the base path, every text in both languages, the guide); and the recipients pass of the engine with a fake source. The pages were also looked at in Edge (driven by Playwright, against a stand-in server with invented mail and a made-up sign-in): login, search, a message, the status dialog, the tour, the user guide, a phone-sized window, light and dark, English and Chinese, with no script error and no blocked request; that is how the "Open in Outlook" button that stayed visible for other people was found and fixed. The real `maillens.exe` was also started with the sign-in on, against a scratch PostgreSQL and a stand-in of the Dash application (invented accounts and mail), and driven over HTTP: the sign-in and the sign-out, the owner, a person, a person without an address, a deactivated account, the limit of failed sign-ins, the flags of the cookie behind a proxy header, the page without a sign-in with a foreign Host name, and the log, which holds no address and no subject. A review of the authorization and of the sign-in by another agent (agy) was checked finding by finding against the code; what was real was fixed, each with a test of the new behaviour (for six of the more important ones the fix was taken out again and the test failed).
 
-**Not verified:** reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in test `TestOutlookRecipients` and the `recipients` row of `maillens check`), distribution lists, how long the pass takes on a large mailbox, the real Dash application, sign-on service and Redis, a real reverse proxy, and the pages in browsers other than Edge, and with a real picture server (the stand-in had none: the initials were shown).
+**Verified for 0.1.5** (2026-12-03; the counts of tests are in the README): the new endpoint `/api/message/{id}/html` in the access matrix of section 4 (every kind of person and request, a message outside the scope, a person without an address, an account table that cannot be read), its headers and the policy of the document (`internal/web`); the renderer against hostile and odd HTML, with the rules of its own check (`problemsIn`) and by fuzzing (`internal/mailhtml`); the unread filter, the layout and the pictures in SQL against a real PostgreSQL, including the upgrade of a schema of version 3 (`internal/store/pg`); the pages in Edge against a stand-in server with invented mail and photos: the sandboxed frame (it loads with the session cookie, scripts do not run, no request goes to another host), the column on the left, Clear all, the Unread button for the owner only, the panel between the header and the footer, people with photos and with initials, long lists of recipients, English and Chinese, light and dark, narrow width; and, **read only against a real Outlook** (the cached mailbox, 2,222 messages, into a scratch schema): the layout and pictures pass, and all 1,774 real HTML documents of it rendered without breaking a rule of that check and opened in Edge on their own without a failure, a console message or a picture that did not draw (counts in the README).
+
+**Not verified:** reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in test `TestOutlookRecipients` and the `recipients` row of `maillens check`), distribution lists, how long the pass takes on a large mailbox, the real Dash application, sign-on service and Redis, a real reverse proxy, and the pages in browsers other than Edge, and with a real picture server (the stand-in had none: the initials were shown). For 0.1.5: an unread mail in a real Outlook (the mailbox used had none; the read flag has been read from real rows but never seen clear), the layout pass over a large `.pst`, the real nginx and the real photo files of the Dash application (the tests used stand-ins; `nginx -t` checked the syntax of the edited configuration on a scratch prefix only), and the page in browsers other than Edge.
 
 ---
 
@@ -225,7 +249,7 @@ Verified by tests (no real Outlook, Dash application, Redis or reverse proxy is 
 
 # 网页、登录以及谁能看什么
 
-**更新日期：** 2026-12-02（maillens 版本 0.1.4）。本文描述 `internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi`，以及 `internal/engine`、`internal/source/outlook` 和 `internal/store/pg` 中与收件人有关的部分。程序的其余部分见 [design.md](design.md)。
+**更新日期：** 2026-12-03（maillens 版本 0.1.5）。本文描述 `internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi`、`internal/mailhtml`，以及 `internal/engine`、`internal/source/outlook` 和 `internal/store/pg` 中与收件人有关的部分。程序的其余部分见 [design.md](design.md)。
 
 ## 1. 运行页面的两种方式
 
@@ -318,7 +342,9 @@ server {
 - **保留前缀。** maillens 按 `web.base_path` 路由；把前缀去掉的代理会得到 404。
 - **传递原始的 `Host`**（`$host`）。登录时会拿浏览器 `Origin` 头里的主机与它比较，`web.allowed_hosts` 也是对着它检查的。nginx 默认的 `Host 127.0.0.1:8765` 会让每一次登录都被拒绝。
 - **发送 `X-Forwarded-For`**，并把代理列入 `web.trusted_proxies`。否则 maillens 会把代理的地址当成每个浏览器的地址。`X-Forwarded-Proto: https` 只决定 Cookie 的 `Secure` 标志（有多个代理串联时，取这个头里的第一个值，也就是浏览器的那个）。带有任何代理痕迹（`X-Forwarded-*`、`X-Real-IP`、`Forwarded`、`Via`）的请求，绝不会被当成同一台电脑上的浏览器（3.2）。
+- **前面还有另一个代理时**，maillens 取 `X-Forwarded-For` 里最近的、不属于 `web.trusted_proxies` 的地址：要么把前面的代理也列进去，要么让 nginx 从前面的代理取得浏览器的地址（`set_real_ip_from`、`real_ip_header`），并只传这一个地址（`proxy_set_header X-Forwarded-For $remote_addr;`）。否则前面代理的地址会被当成每个浏览器的地址，Windows 登录就会比较错误的地址。
 - **终结 TLS。** 通过明文 HTTP 发送的会话 Cookie 是明文的。
+- **在提供人员头像的那个主机名之下打开页面。** `web.photo_url_template` 是打开页面所用主机上的地址（默认的 `/api/static/hr/{ee_code}.webp` 就是 Dash 应用提供头像的地方）。直接用程序自己的地址（`http://127.0.0.1:8766/`）打开页面时，页面会向这个地址要头像并得到 404，所以一张头像也显示不出来：请通过代理、用同时提供 `/api/` 的主机名打开。
 
 ### 2.3 检查
 
@@ -381,7 +407,9 @@ server {
 - **看不到密送名单。** 他们曾在名单里时，能看到自己的地址，看不到别人的。他们不在其中的邮件，`bcc` 是空的。
 - **没有"在 Outlook 中打开"**，也没有 Outlook 的 entry id。
 - **看不到索引的状态。** 状态只会告诉他们能看到多少封邮件；数据库大小、邮箱、总数、附件统计、同步和错误都只给管理员。正文读不出来的邮件，只说明它不可用，不说原因。
-- **文件夹和数量只涉及他们自己的邮件。** 文件夹列表里是至少含有一封他们能看到的邮件的文件夹，以及其中他们能看到的邮件的数量。这会让他们看到邮箱主人那些文件夹的**名字**（`folder` 过滤也只能用这样的名字）。
+- **文件夹和数量只涉及他们自己的邮件。** `/api/folders` 里是至少含有一封他们能看到的邮件的文件夹，以及其中他们能看到的邮件的数量。这会让他们看到邮箱主人那些文件夹的**名字**（`folder` 过滤也只能用这样的名字）。页面已经不再使用它：自 0.1.5 起页面没有文件夹过滤，也不显示文件夹。
+- **看不到已读状态。** 只有管理员会被告知哪些邮件未读（结果和邮件里的 `unread`），其他人发来的 `unread=1` 不会被理会：已读状态是所有者的，没有人能从应答里得知所有者读过他们的哪些邮件。
+- **邮件里的人。** 他们能看到的邮件的 To 和 Cc 会连同姓名和地址一起显示（他们随邮件一起收到了这些信息，管理员也一样）。密送名单遵循上面的规则：只有他们自己的条目。
 - **附件跟随邮件。** 看不到的邮件的文件，对他们不存在（`404`）。
 - **不该看的邮件对他们不存在。** 应答与一个不存在的邮件 id 完全一样，所以不能靠试 id 来探测。
 
@@ -409,11 +437,25 @@ server {
 
 ## 6. 页面
 
+- **搜索和过滤**在左侧的一栏里，位于搜索框下面：**发件人**、**起始日期**、**截止日期**、**排序**、**有附件**，以及两个按钮：**清除全部**（清除搜索词和所有过滤条件，并重新从第一页显示最新的邮件），以及只给管理员的**未读**（只显示在 Outlook 中尚未阅读的邮件；开启时按钮保持按下）。没有文件夹可选，列表和邮件里也不显示任何 Outlook 文件夹。结果在旁边一栏里，每页 `web.page_size`（50）封。
+- **人**在所有地方都用同一种方式显示：头像（没有时显示首字母）在左，姓名在右上，邮箱地址在姓名下面。每条结果的发件人和邮件里的每个人（发件人、To、Cc、Bcc）都是这样；收件人名单很长时，先显示前六位，其余的用一个按钮展开。头像按"最新账号记录里有这个地址的那个人"的工号查找（`accounts.Directory.EEsByEmail`，记 10 分钟），地址是 `web.photo_url_template`；没有头像地址、没有账号库，或者没有人持有这个地址时，显示首字母。
+- **邮件**在右侧的面板中打开，位于页头和页脚之间（绝不会盖住它们），显示成它在 Outlook 中的样子（6.1）。索引里没有排版的邮件显示为文字。
+- **未读**（仅管理员）：未读的结果左侧有标记，主题加粗，日期旁有"未读"字样。
 - **页头：** 带名字的标志（链接到首页）；右侧是主题按钮（浅色或深色；用过之前页面跟随系统）、语言切换（EN、中文）、使用手册（`/help`，在新标签页打开）、本页的导览（一个简短的引导，第一次访问某个页面时会自动开始），以及这个人：头像（来自 `web.photo_url_template`，没有时显示首字母）、姓名（工号在提示文字里）和**退出登录**按钮。没有指向其他应用的链接。
 - **页脚：** 在每个页面的底部。在搜索页上它以一行关于索引的文字开头：管理员看到已索引邮件的数量和同步在做什么（一个打开状态对话框的按钮），其他人看到他们能看到的邮件数量。然后是带年份和版本的版权信息，以及全屏、回到页面顶部和底部的按钮。
 - **语言：** Cookie `maillens_lang`（`en` 或 `zh`），没有它时用浏览器的 `Accept-Language`；两者都不明时用英文。页面上的每一段文字、错误信息和手册都有两种语言。
 - **主题：** `localStorage` 的键 `maillens.theme`；没有选择时页面跟随系统。标志是两张图片，每个主题一张。
-- **管理员专有：** 状态对话框（索引、同步、附件、尚未读取的收件人）和邮件里的"在 Outlook 中打开"。
+- **管理员专有：** 状态对话框（索引、同步、附件、尚未读取的收件人和排版）、"未读"按钮和标记，以及邮件里的"在 Outlook 中打开"。
+
+### 6.1 邮件在 Outlook 中的样子
+
+`GET /api/message/{id}/html` 返回一个供搜索页的框架显示的文档；索引里有邮件排版时，`/api/message/{id}` 会告诉页面它在哪里（`html_url`）。文档是 Outlook 给出的邮件 HTML，经 `internal/mailhtml` 重写，图片放在文档里面：
+
+- **墙。** 文档有自己的策略（`Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox`、`X-Frame-Options: SAMEORIGIN`、`no-store`、`nosniff`、`no-referrer`），并显示在 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` 里。两者都不允许脚本、请求或表单，沙箱还让文档拥有自己独立的来源，所以无论邮件里有什么，它都够不到本页面、它的 cookie 和它的 API。链接在新标签页打开（`target="_blank"`、`rel="noopener noreferrer"`）。程序的其他每个应答仍然带 `frame-ancestors 'none'` 和 `X-Frame-Options: DENY`。`internal/mailhtml` 在服务端的清理是第二层，不是第一层：它去掉脚本、框架、表单、事件属性、`javascript:` 和其他不安全的地址、会加载的样式和 `@import`，绝不把 SVG 当作图片，并转义可能被拼成标签的内容（design.md 第 12 节）。
+- **图片。** 属于邮件的图片（`cid:` 引用）从附件文件夹读出，以 `data:` 地址放进文档（图片按内容识别：PNG、JPEG、GIF、WebP、BMP；每张最多 8 MB，一个文档最多 24 MB）。用 `data:` 地址，是因为沙箱让框架拥有一个不发送 cookie 的来源，框架为取本站的图片发出的请求会被拒绝。不存在的图片算作缺失。邮件想从其他网站加载的图片**不会**加载，并会被计数。
+- **提示。** 邮件上方的一个框会说明有来自其他网站的图片没有加载、以及邮件里有多少张图片不可用，语言与页面一致。
+- **访问。** 规则与邮件相同：范围之外的（或不存在的）邮件是 `404`，没有邮箱地址的人不会让数据库被查询，应答不缓存。错误是一个带同样策略的小文档，显示在框架里面。
+- **以下情况没有排版：** 排版尚未读取（0.1.5 之前索引的邮件，在这个阶段处理到它之前；管理员的状态里会说明还有多少封在等待）、邮件是纯文本、它的 HTML 超过 `sync.body_max_chars`，或者没有设置 `attachments.dir`。这时页面显示文字。
 
 ## 7. 日志
 
@@ -433,6 +475,10 @@ server {
 | 某人看不到一封邮件 | 4.3 和第 5 节：那个收件人没有 SMTP 地址、通讯组列表，或者这个阶段还没处理到它。 |
 | 在运行 maillens 的电脑上通过 nginx 打开页面时，Windows 登录被拒绝（`address_mismatch`、`never taken for a local one`） | 带有代理痕迹的请求绝不会被当成同一台电脑上的浏览器（3.2）。请用其他电脑使用的名字来打开页面。 |
 | 日志里有 `answered with a redirect` | 把 `auth.dash_api_url`（或 `auth.sso_server`）改成重定向指向的地址：重定向永远不会被跟随。 |
+| 没有人员头像，只有首字母 | 页面是用程序自己的地址打开的，而不是通过代理（2.2）；`web.photo_url_template` 为空；没有配置账号库；或者这个人没有头像（Dash 应用对他们返回一张 480 x 320 像素的占位图，页面把它当作没有）。 |
+| 邮件显示为文字，而不是它在 Outlook 中的样子 | 它的排版尚未读取（管理员的状态里会说明还有多少封在等待）、它是纯文本邮件、它的 HTML 超过 `sync.body_max_chars`，或者没有设置 `attachments.dir`（2.1，design.md 第 6 节）。 |
+| 邮件里的图片缺失 | 邮件上方的提示会说明是哪一种：其他网站的图片从不加载；属于邮件的图片在没有保存时会缺失（类型在 `attachments.skip_types` 里、太大、文件不在这台机器的附件文件夹里）。 |
+| 没有"未读"按钮 | 它只给管理员（4.2）。 |
 | `503` 和"现在连接不到用户账号服务" | 账号表读不出来；读出来之前不放任何人进来。 |
 | 重启之后所有人都退出了登录 | `auth.redis.host` 为空：会话在内存里。 |
 
@@ -440,4 +486,6 @@ server {
 
 由测试验证的（这些测试里没有真实的 Outlook、Dash 应用、Redis 或反向代理）：第 4 节对每一种请求的访问矩阵，用一个假的账号表（`internal/web`）；同样的规则在 SQL 里对真实 PostgreSQL 的验证：每一种搜索、范围之外的邮件及其附件、文件夹和数量、排序、收件人阶段，以及升级 0.1.3 创建的 schema（`internal/store/pg`）；账号表"最新一行说了算"的规则对真实 PostgreSQL 的验证（`internal/accounts`）；会话在 Redis 替身（`miniredis`）和内存里；Dash API 和单点登录服务对会检查签名的替身，应答是 Python 生成的；页面（没有内联脚本和样式、没有 base path 之外的地址、每段文字都有两种语言、手册）；以及引擎里用假数据源做的收件人阶段。页面还在 Edge 里看过（由 Playwright 驱动，对着一个带虚构邮件和模拟登录的替身服务器）：登录、搜索、一封邮件、状态对话框、导览、使用手册、手机大小的窗口、浅色和深色、英文和中文，没有脚本错误，也没有被拦截的请求；"在 Outlook 中打开"按钮对其他人仍然显示的问题就是这样发现并修好的。真正的 `maillens.exe` 还在登录打开的情况下启动过，对着一个临时的 PostgreSQL 和一个 Dash 应用的替身（虚构的账号和邮件），并通过 HTTP 驱动：登录和退出登录、主人、一个普通人、一个没有地址的人、一个已停用的账号、登录失败的次数限制、代理头之后 Cookie 的标志、没有登录时用陌生 Host 名访问的页面，以及日志（里面没有地址，也没有主题）。另一个 agent（agy）对授权和登录的审查，逐条对照代码核实过；属实的都已修复，每一条都有一个检验新行为的测试（其中六条较重要的还把修复拿掉再试了一遍，测试都失败了）。
 
-**未验证：** 读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的测试 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行）、通讯组列表、这个阶段在大邮箱上要花多久、真实的 Dash 应用、单点登录服务和 Redis、真实的反向代理，以及页面在 Edge 以外的浏览器里的样子，和有真实头像服务器时的样子（替身没有：显示的是首字母）。
+**0.1.5 已验证**（2026-12-03；测试数量见 README）：新的接口 `/api/message/{id}/html` 在第 4 节访问矩阵中的表现（每一种人和每一种请求、范围之外的邮件、没有地址的人、读不出来的账号表）、它的头和文档的策略（`internal/web`）；渲染器对敌意和怪异 HTML 的处理，包括它自己的检查规则（`problemsIn`）和模糊测试（`internal/mailhtml`）；未读过滤、排版和图片在 SQL 里对真实 PostgreSQL 的验证，包括升级版本 3 的 schema（`internal/store/pg`）；页面在 Edge 里对着带虚构邮件和头像的替身服务器：沙箱框架（它带着会话 Cookie 加载、脚本不运行、没有请求发往其他主机）、左侧的一栏、清除全部、只给主人的未读按钮、位于页头和页脚之间的面板、有头像和只有首字母的人、很长的收件人名单、英文和中文、浅色和深色、窄屏；以及**对真实 Outlook 只读**（缓存的邮箱，2,222 封邮件，写入临时 schema）：排版和图片阶段，以及其中全部 1,774 份真实 HTML 文档渲染后没有违反那项检查的任何规则，并且在 Edge 里被单独打开时没有失败、没有控制台消息，也没有画不出来的图片（数量见 README）。
+
+**未验证：** 读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的测试 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行）、通讯组列表、这个阶段在大邮箱上要花多久、真实的 Dash 应用、单点登录服务和 Redis、真实的反向代理，以及页面在 Edge 以外的浏览器里的样子，和有真实头像服务器时的样子（替身没有：显示的是首字母）。0.1.5 方面：真实 Outlook 里的未读邮件（所用的邮箱里没有；已读标志是从真实的行里读出来的，但从未见过它被清零）、大型 `.pst` 上的排版阶段、Dash 应用真实的 nginx 和真实的头像文件（测试用的是替身；`nginx -t` 只在临时前缀上检查了改动后配置的语法），以及页面在 Edge 以外的浏览器里的样子。

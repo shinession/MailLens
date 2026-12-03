@@ -1,6 +1,6 @@
 // Package engine synchronises the index with the mailbox: it scans Outlook, compares the scan with the stored
 // messages, reads the text of what is new, removes what is gone, reads the recipients of the messages that have none
-// read yet, and saves the attachments. Outlook and the database
+// read yet, saves the attachments, and reads the layout and the pictures of the mail. Outlook and the database
 // are reached through the interfaces of internal/source and internal/store, so the logic is tested with fakes.
 //
 // A run is resumable by construction: everything it writes is durable batch by batch, and the next run compares
@@ -55,6 +55,9 @@ type Options struct {
 	// RecipientRetry is kept by a program that runs the engine again and again (the background sync). It makes the
 	// messages whose recipients cannot be read wait for a few runs instead of stopping every run. nil: no memory.
 	RecipientRetry *RetryMemory
+	// ContentSlice and ContentRetry are the same for reading the layout and the pictures of the messages (the content pass).
+	ContentSlice time.Duration
+	ContentRetry *RetryMemory
 }
 
 // Attachments is where and how the attachments are saved. The engine saves none without it.
@@ -116,6 +119,7 @@ type Result struct {
 	ChangeFolders    int // folders that were only scanned for what changed since their watermark
 	Recipients       RecipientsResult
 	Attachments      AttachResult
+	Content          ContentResult
 	Duration         time.Duration
 }
 
@@ -133,6 +137,7 @@ func (r *Result) add(o Result) {
 	r.ChangeFolders += o.ChangeFolders
 	r.Recipients.add(o.Recipients)
 	r.Attachments.add(o.Attachments)
+	r.Content.add(o.Content)
 }
 
 // Engine runs the synchronisation.
@@ -179,6 +184,7 @@ func storeRank(st source.Store) int {
 func (e *Engine) Run(ctx context.Context) (Result, error) {
 	started := e.now()
 	e.Opt.RecipientRetry.nextRun()
+	e.Opt.ContentRetry.nextRun()
 	var total Result
 	stores, err := e.Src.Stores(ctx)
 	if err != nil {
@@ -191,7 +197,7 @@ func (e *Engine) Run(ctx context.Context) (Result, error) {
 	var firstErr error
 	synced := 0
 	// with a limit: how many messages the rest of the run may still read, read the recipients of, and save the attachments of
-	b := budget{read: e.Opt.Limit, recipients: e.Opt.Limit, attachments: e.Opt.Limit}
+	b := budget{read: e.Opt.Limit, recipients: e.Opt.Limit, attachments: e.Opt.Limit, content: e.Opt.Limit}
 	for _, st := range stores {
 		if e.Opt.StoreFilter != "" && !containsFold(st.Key+" "+st.DisplayName, e.Opt.StoreFilter) {
 			continue
@@ -274,7 +280,7 @@ type folderScan struct {
 
 // budget is what the rest of a run with a limit may still do, counted over all stores.
 type budget struct {
-	read, recipients, attachments int
+	read, recipients, attachments, content int
 }
 
 func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Result, error) {
@@ -392,6 +398,12 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 
 	// 8. the attachments of the messages that have none saved yet
 	if err := e.saveAttachments(ctx, st, &b.attachments, &res, log); err != nil {
+		return res, err
+	}
+
+	// 9. the layout and the pictures of the messages, and who they went to with names, which the page shows as the mail
+	// looked in Outlook; last, because a mail is found and read as text without them
+	if err := e.readContent(ctx, st, &b.content, &res, log); err != nil {
 		return res, err
 	}
 	return res, nil

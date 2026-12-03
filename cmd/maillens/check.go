@@ -10,6 +10,7 @@ import (
 	"maillens/internal/attach"
 	"maillens/internal/config"
 	"maillens/internal/logx"
+	"maillens/internal/mailhtml"
 	"maillens/internal/model"
 	"maillens/internal/source"
 	"maillens/internal/source/outlook"
@@ -199,7 +200,7 @@ func readTest(ctx context.Context, src *outlook.Source, folders []source.Folder,
 		}
 		row("read test", "ok", fmt.Sprintf("%d rows scanned in %d ms; one message read in %d ms (%s characters)",
 			len(metas), scan.Milliseconds(), time.Since(start).Milliseconds(), commas(int64(len([]rune(c.Body))))))
-		return checkRecipients(ctx, src, f.StoreKey, metas, row)
+		return checkRecipients(ctx, src, f.StoreKey, metas, row) && checkLayout(ctx, src, f.StoreKey, metas, row)
 	}
 	row("read test", "warn", "the first folders are empty, nothing was read")
 	return true
@@ -247,6 +248,49 @@ func checkRecipients(ctx context.Context, src *outlook.Source, storeKey string, 
 			withAddress, recipients, messages, took))
 	default:
 		row("recipients", "ok", fmt.Sprintf("all %d recipients of %d messages have an SMTP address (%d in Bcc lists), read in %d ms", recipients, messages, bcc, took))
+	}
+	return true
+}
+
+// checkLayout reads the layout of some of the scanned messages the way the content pass does (without saving any picture)
+// and says how many of the pictures that their HTML refers to were found among their attachments. A picture that is not
+// found is not shown in the web page. It prints numbers only.
+func checkLayout(ctx context.Context, src *outlook.Source, storeKey string, metas []model.Meta, row func(label, status, detail string)) bool {
+	var messages, html, refs, found, unread int
+	start := time.Now()
+	for _, m := range metas[:min(len(metas), 20)] {
+		d, err := withTimeout(30*time.Second, "reading the layout of a message", func() (source.Display, error) {
+			return src.Display(ctx, storeKey, m.EntryID, func(source.InlineImage) (string, bool) { return "", false })
+		})
+		if errors.Is(err, source.ErrGone) {
+			continue
+		}
+		if err != nil {
+			row("layout", "FAILED", err.Error())
+			return false
+		}
+		messages++
+		if m.Unread {
+			unread++
+		}
+		if d.HTML == "" {
+			continue
+		}
+		html++
+		refs += len(mailhtml.CIDRefs(d.HTML))
+		for _, o := range d.Inline {
+			found += len(o.Refs)
+		}
+	}
+	took := time.Since(start).Milliseconds()
+	switch {
+	case messages == 0:
+		row("layout", "warn", "none of the first messages could be read again")
+	case refs > found:
+		row("layout", "warn", fmt.Sprintf("%d messages read in %d ms, %d with HTML; %d of the %d pictures that the HTML refers to were found among the attachments, the others are not shown by the page (%d unread)",
+			messages, took, html, found, refs, unread))
+	default:
+		row("layout", "ok", fmt.Sprintf("%d messages read in %d ms, %d with HTML, %d pictures referred to and found (%d of the messages are unread)", messages, took, html, refs, unread))
 	}
 	return true
 }

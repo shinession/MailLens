@@ -127,6 +127,36 @@ var migrations = [][]string{
 		`CREATE INDEX IF NOT EXISTS message_rcpt_pending_idx ON {s}.message (store_key, received_at DESC NULLS LAST, id DESC)
 			WHERE recipients_done_at IS NULL AND fetch_error = ''`,
 	},
+	{ // 4: unread mail, the HTML of a mail with its pictures, and who a mail went to (names and addresses, to show)
+		// unread: the read state of the mail in Outlook, which is the state of the owner of the mailbox. A mail is known as
+		// unread from the scan that reads its row, and the last statement of this migration makes the next run scan every
+		// folder completely, so that the mail that is unread now is found.
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS unread boolean NOT NULL DEFAULT false`,
+		`CREATE INDEX IF NOT EXISTS message_unread_idx ON {s}.message (received_at DESC NULLS LAST, id DESC) WHERE unread`,
+		// body_html: the HTML of the mail as Outlook gives it, empty for a plain text mail (and for one whose HTML is too
+		// large to keep). recipients: who the mail went to, as [{"k":1,"n":"name","a":"address"}], to show them with their
+		// pictures; who may see the mail is decided by people and never by this. content_done_at is NULL until the content
+		// pass has read the message: that is every message that was indexed before this version.
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS body_html text NOT NULL DEFAULT ''`,
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS recipients jsonb NOT NULL DEFAULT '[]'::jsonb`,
+		`ALTER TABLE {s}.message ADD COLUMN IF NOT EXISTS content_done_at timestamptz`,
+		`CREATE INDEX IF NOT EXISTS message_content_pending_idx ON {s}.message (store_key, received_at DESC NULLS LAST, id DESC)
+			WHERE content_done_at IS NULL AND fetch_error = ''`,
+		// the pictures that the HTML of a message shows inside its text, by the reference the HTML uses (a lower case
+		// content id). Their files are in the attachment folder like every attachment; uid is NULL when one was not saved.
+		`CREATE TABLE IF NOT EXISTS {s}.message_inline (
+			message_id bigint  NOT NULL REFERENCES {s}.message (id) ON DELETE CASCADE,
+			content_id text    NOT NULL,
+			position   integer NOT NULL,
+			file_name  text    NOT NULL,
+			size_bytes bigint  NOT NULL DEFAULT 0,
+			uid        text    REFERENCES {s}.attachment (uid),
+			state      text    NOT NULL,
+			PRIMARY KEY (message_id, content_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS message_inline_uid_idx ON {s}.message_inline (uid) WHERE uid IS NOT NULL`,
+		`UPDATE {s}.scan_state SET watermark = NULL, last_full_at = NULL`,
+	},
 }
 
 // Migrate creates the schema and the tables, or brings them up to date. It is safe to run again and to run from

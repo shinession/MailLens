@@ -70,7 +70,11 @@ type Options struct {
 	// the initials only.
 	PhotoURLTemplate string
 
-	// Files lets the page hand out the saved attachment files; nil: attachments cannot be downloaded here.
+	// People finds the employee codes behind e-mail addresses, for the photos of the people of a message; nil: the photos of
+	// the senders and recipients are not shown (their initials are).
+	People People
+	// Files lets the page hand out the saved attachment files; nil: attachments cannot be downloaded here, and the
+	// pictures inside a mail are not shown.
 	Files AttachmentOpener
 	// Activity says what the background sync of this process is doing; nil: the page says nothing about a sync.
 	Activity func() model.SyncActivity
@@ -152,6 +156,7 @@ func (s *Server) routes() {
 	mux.Handle("GET "+b+"/help", s.guarded(s.helpPage, true))
 	mux.Handle("GET "+b+"/api/search", s.guarded(s.apiSearch, false))
 	mux.Handle("GET "+b+"/api/message/{id}", s.guarded(s.apiMessage, false))
+	mux.Handle("GET "+b+"/api/message/{id}/html", s.guarded(s.messageHTML, false))
 	mux.Handle("GET "+b+"/api/status", s.guarded(s.apiStatus, false))
 	mux.Handle("GET "+b+"/api/folders", s.guarded(s.apiFolders, false))
 	// a download is a link that the browser follows: somebody without a session is sent to the login page and comes back

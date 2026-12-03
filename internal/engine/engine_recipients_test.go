@@ -367,8 +367,12 @@ func TestTheRecipientsAreReadBeforeTheAttachmentsAreSaved(t *testing.T) {
 	w.src.rcptErr["m1"], w.src.rcptErr["m2"] = errors.New("not now"), errors.New("not now")
 	w.mustRun(t, opts())
 
-	first := -1
+	first, seen := -1, 0
 	for i, ev := range w.src.order {
+		if strings.HasPrefix(ev, "content:") { // the pass for the layout comes after both and is not what this is about
+			continue
+		}
+		seen++
 		if strings.HasPrefix(ev, "attachments:") && first < 0 {
 			first = i
 		}
@@ -376,7 +380,7 @@ func TestTheRecipientsAreReadBeforeTheAttachmentsAreSaved(t *testing.T) {
 			t.Fatalf("a recipients read came after an attachments save: %v", w.src.order)
 		}
 	}
-	if first < 0 || len(w.src.order) != 4 {
+	if first < 0 || seen != 4 {
 		t.Errorf("both passes ran: %v", w.src.order)
 	}
 }

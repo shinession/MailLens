@@ -33,8 +33,8 @@ func moveKey(messageID string, received time.Time, size int64) string {
 //
 //   - an item the index lacks is new;
 //   - an item whose size changed has new text; so has an item that could not be read the last time when retryFailed is set;
-//   - an item that only changed its modification time or folder (reading a mail, flagging it or categorising it
-//     does this) is updated without reading it;
+//   - an item that only changed its modification time, folder or read state (reading a mail, flagging it or
+//     categorising it does this) is updated without reading it;
 //   - an item the index has but the mailbox lacks is gone, unless a new item has the same Message-ID and time of delivery:
 //     then the item was moved to another folder (which gives it a new entry id), and the stored message follows it.
 //
@@ -51,8 +51,8 @@ func buildPlan(current map[string]model.Meta, known map[string]model.Known, retr
 			added = append(added, m)
 		case k.SizeBytes != m.SizeBytes || (k.FetchFailed && retryFailed):
 			p.fetch = append(p.fetch, m)
-		case !k.ModifiedAt.Equal(m.ModifiedAt) || k.FolderPath != m.FolderPath:
-			p.update = append(p.update, model.MetaUpdate{ID: k.ID, FolderPath: m.FolderPath, ModifiedAt: m.ModifiedAt, Importance: m.Importance})
+		case !k.ModifiedAt.Equal(m.ModifiedAt) || k.FolderPath != m.FolderPath || k.Unread != m.Unread:
+			p.update = append(p.update, model.MetaUpdate{ID: k.ID, FolderPath: m.FolderPath, ModifiedAt: m.ModifiedAt, Importance: m.Importance, Unread: m.Unread})
 		default:
 			p.unchanged++
 		}

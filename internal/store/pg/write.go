@@ -62,7 +62,7 @@ func (d *DB) Lock(ctx context.Context) (func(), error) {
 // Known returns the stored messages of a store keyed by the Outlook entry id.
 func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known, error) {
 	rows, err := d.pool.Query(ctx, d.q(`
-		SELECT id, entry_id, folder_path, internet_message_id, size_bytes, received_at, modified_at, fetch_error <> ''
+		SELECT id, entry_id, folder_path, internet_message_id, size_bytes, received_at, modified_at, fetch_error <> '', unread
 		FROM {s}.message WHERE store_key = $1`), storeKey)
 	if err != nil {
 		return nil, err
@@ -73,7 +73,7 @@ func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known
 		var k model.Known
 		var entry string
 		var recv, mod *time.Time
-		if err := rows.Scan(&k.ID, &entry, &k.FolderPath, &k.InternetMessageID, &k.SizeBytes, &recv, &mod, &k.FetchFailed); err != nil {
+		if err := rows.Scan(&k.ID, &entry, &k.FolderPath, &k.InternetMessageID, &k.SizeBytes, &recv, &mod, &k.FetchFailed, &k.Unread); err != nil {
 			return nil, err
 		}
 		if recv != nil {
@@ -87,7 +87,8 @@ func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known
 	return out, rows.Err()
 }
 
-// upsertSQL stores a message. $19 says that its recipients were read: then people, bcc_names and bcc_addrs are the truth
+// upsertSQL stores a message. $23 is its read state and $24 the JSON of its recipients (to show, see EncodeRecipients).
+// $19 says that its recipients were read: then people, bcc_names, bcc_addrs and the recipients to show are the truth
 // and recipients_done_at is set. Otherwise (the recipients, or the whole item, could not be read this time) what the row
 // already knows about its recipients stays, so that a failed read never makes somebody lose a message; the sender that the
 // message has now joins its people, and recipients_done_at is cleared, so that the recipients pass reads them again
@@ -96,8 +97,8 @@ func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known
 const upsertSQL = `
 INSERT INTO {s}.message (store_key, entry_id, folder_path, internet_message_id, subject, sender_name, sender_email,
 	to_names, cc_names, received_at, modified_at, size_bytes, importance, has_attachments, attachment_names,
-	body, body_truncated, fetch_error, bcc_names, bcc_addrs, people, recipients_done_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$20,$21,$22,CASE WHEN $19::boolean THEN now() END)
+	body, body_truncated, fetch_error, bcc_names, bcc_addrs, people, recipients_done_at, unread, recipients)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$20,$21,$22,CASE WHEN $19::boolean THEN now() END,$23,$24::jsonb)
 ON CONFLICT (store_key, entry_id) DO UPDATE SET
 	folder_path = EXCLUDED.folder_path, internet_message_id = EXCLUDED.internet_message_id,
 	subject = EXCLUDED.subject, sender_name = EXCLUDED.sender_name, sender_email = EXCLUDED.sender_email,
@@ -110,6 +111,11 @@ ON CONFLICT (store_key, entry_id) DO UPDATE SET
 	people = CASE WHEN EXCLUDED.recipients_done_at IS NOT NULL THEN EXCLUDED.people
 		ELSE ARRAY(SELECT DISTINCT p FROM unnest(message.people || EXCLUDED.people) AS p ORDER BY p) END,
 	recipients_done_at = EXCLUDED.recipients_done_at,
+	recipients = CASE WHEN EXCLUDED.recipients_done_at IS NOT NULL THEN EXCLUDED.recipients ELSE message.recipients END,
+	unread = EXCLUDED.unread,
+	-- The layout and the pictures are read again only when the text of the message changed. Reading or flagging a mail
+	-- moves its size by a few hundred bytes, and that is no reason to read its HTML and save its pictures again.
+	content_done_at = CASE WHEN message.body IS DISTINCT FROM EXCLUDED.body THEN NULL ELSE message.content_done_at END,
 	indexed_at = now(),
 	-- A message that is read again has its attachments saved again only when they can have changed: another list of
 	-- names, or a size that moved by more than flags and categories explain. Reading or flagging a mail changes its size
@@ -139,7 +145,8 @@ func (d *DB) Upsert(ctx context.Context, msgs []model.Message) error {
 			cleanText(m.ToNames), cleanText(m.CcNames), nullTime(m.ReceivedAt), nullTime(m.ModifiedAt),
 			m.SizeBytes, int16(m.Importance), m.HasAttachments, cleanText(m.AttachmentNames),
 			cleanText(m.Body), m.BodyTruncated, cleanText(m.FetchError),
-			m.RecipientsRead, cleanText(m.BccNames), textArray(a.Bcc), textArray(a.People))
+			m.RecipientsRead, cleanText(m.BccNames), textArray(a.Bcc), textArray(a.People),
+			m.Unread, string(model.EncodeRecipients(rs)))
 	}
 	return d.runBatch(ctx, b, len(msgs))
 }
@@ -149,10 +156,10 @@ func (d *DB) UpdateMeta(ctx context.Context, ups []model.MetaUpdate) error {
 	if len(ups) == 0 {
 		return nil
 	}
-	sql := d.q(`UPDATE {s}.message SET folder_path = $2, modified_at = $3, importance = $4 WHERE id = $1`)
+	sql := d.q(`UPDATE {s}.message SET folder_path = $2, modified_at = $3, importance = $4, unread = $5 WHERE id = $1`)
 	b := &pgx.Batch{}
 	for _, u := range ups {
-		b.Queue(sql, u.ID, cleanText(u.FolderPath), nullTime(u.ModifiedAt), int16(u.Importance))
+		b.Queue(sql, u.ID, cleanText(u.FolderPath), nullTime(u.ModifiedAt), int16(u.Importance), u.Unread)
 	}
 	return d.runBatch(ctx, b, len(ups))
 }

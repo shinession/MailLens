@@ -80,17 +80,44 @@ SELECT count(*) FROM (
 WHERE email = lower(btrim($1)) AND activated IN ('true', 't', '1')`, nil
 }
 
+// emailsSQL finds the employee codes behind e-mail addresses ($1, lower case): the people whose newest record holds one of
+// them, newest record first. A person who changed their address is not found under the old one. It names the people for
+// their photos and nothing else: whether somebody is active has no say in whom a photo belongs to.
+func emailsSQL(schema, table string) (string, error) {
+	if !identRe.MatchString(table) || (schema != "" && !identRe.MatchString(schema)) {
+		return "", fmt.Errorf("accounts: %q.%q is not a table name", schema, table)
+	}
+	name := `"` + table + `"`
+	if schema != "" {
+		name = `"` + schema + `".` + name
+	}
+	return `
+WITH wanted AS (
+	SELECT DISTINCT upper(btrim(ee_code::text)) AS k FROM ` + name + `
+	WHERE lower(btrim(COALESCE("Email"::text, ''))) = ANY($1) AND btrim(COALESCE(ee_code::text, '')) <> ''
+), newest AS (
+	SELECT DISTINCT ON (upper(btrim(t.ee_code::text)))
+		btrim(t.ee_code::text) AS ee, lower(btrim(COALESCE(t."Email"::text, ''))) AS email, t."UpdateDate" AS updated, t."HashID" AS hash
+	FROM ` + name + ` t
+	WHERE upper(btrim(t.ee_code::text)) IN (SELECT k FROM wanted)
+	ORDER BY upper(btrim(t.ee_code::text)), t."UpdateDate" DESC NULLS LAST, t."HashID" DESC NULLS LAST
+)
+SELECT email, ee FROM newest WHERE email = ANY($1) ORDER BY updated DESC NULLS LAST, hash DESC NULLS LAST`, nil
+}
+
 // Querier is what the reader needs from a connection or a pool.
 type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 // Reader reads accounts from the table.
 type Reader struct {
-	q        Querier
-	sql      string
-	countSQL string
-	close    func()
+	q         Querier
+	sql       string
+	countSQL  string
+	emailsSQL string
+	close     func()
 }
 
 // NewReader returns a Reader on a connection or pool that is already open (the tests use it).
@@ -103,7 +130,11 @@ func NewReader(q Querier, schema, table string) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{q: q, sql: sql, countSQL: count}, nil
+	emails, err := emailsSQL(schema, table)
+	if err != nil {
+		return nil, err
+	}
+	return &Reader{q: q, sql: sql, countSQL: count, emailsSQL: emails}, nil
 }
 
 // Open connects to the account database with the settings. The whole target goes into one connection string, which is
@@ -202,9 +233,56 @@ func (r *Reader) ActiveWithEmail(ctx context.Context, email string) (int, error)
 	return n, nil
 }
 
+// maxEmailsAsked is how many addresses one question to the table may hold; a page has far fewer.
+const maxEmailsAsked = 500
+
+// NormalizeEmail is the form in which an address is looked up: without surrounding spaces, in lower case.
+func NormalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// EEsByEmail returns the employee code of the person behind each of the addresses (by NormalizeEmail), for the addresses
+// that somebody's newest record holds. When several people hold one, the newest record wins. At most maxEmailsAsked
+// addresses are looked up; the rest are left out.
+func (r *Reader) EEsByEmail(ctx context.Context, emails []string) (map[string]string, error) {
+	want := make([]string, 0, len(emails))
+	seen := map[string]bool{}
+	for _, e := range emails {
+		if e = NormalizeEmail(e); e != "" && !seen[e] && len(want) < maxEmailsAsked {
+			seen[e] = true
+			want = append(want, e)
+		}
+	}
+	out := map[string]string{}
+	if len(want) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.Query(ctx, r.emailsSQL, want)
+	if err != nil {
+		return nil, fmt.Errorf("find the people behind addresses: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var email, ee string
+		if err := rows.Scan(&email, &ee); err != nil {
+			return nil, fmt.Errorf("find the people behind addresses: %w", err)
+		}
+		if _, there := out[email]; !there && ee != "" { // the newest record comes first
+			out[email] = ee
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find the people behind addresses: %w", err)
+	}
+	return out, nil
+}
+
 // Source is where a Directory takes accounts from.
 type Source interface {
 	ByEE(ctx context.Context, ee string) (Account, bool, error)
+}
+
+// EmailSource is a Source that can also tell who is behind an address (the Reader is one).
+type EmailSource interface {
+	EEsByEmail(ctx context.Context, emails []string) (map[string]string, error)
 }
 
 // Directory remembers accounts for a short time, so that a request does not ask the database. A change in the table
@@ -215,8 +293,9 @@ type Directory struct {
 	ttl time.Duration
 	now func() time.Time
 
-	mu    sync.Mutex
-	cache map[string]entry
+	mu     sync.Mutex
+	cache  map[string]entry
+	people map[string]personEntry // the employee code behind an address
 }
 
 type entry struct {
@@ -225,11 +304,76 @@ type entry struct {
 	expires time.Time
 }
 
+type personEntry struct {
+	ee      string // empty: nobody has this address
+	expires time.Time
+}
+
+// personTTL is how long the code behind an address is remembered. It is only used to show a photo, so it can be long: a
+// change is seen after this time at most.
+const personTTL = 10 * time.Minute
+
 const maxCached = 5000
 
 // NewDirectory returns a Directory that remembers an answer for ttl.
 func NewDirectory(src Source, ttl time.Duration) *Directory {
-	return &Directory{src: src, ttl: ttl, now: time.Now, cache: map[string]entry{}}
+	return &Directory{src: src, ttl: ttl, now: time.Now, cache: map[string]entry{}, people: map[string]personEntry{}}
+}
+
+// EEsByEmail returns the employee code behind each of the addresses that somebody holds (keys are NormalizeEmail forms).
+// Answers are remembered, those of "nobody" too, and only the addresses that are not remembered are asked of the table. A
+// source that cannot tell is an empty answer; a failure to ask is an error and is not remembered.
+func (d *Directory) EEsByEmail(ctx context.Context, emails []string) (map[string]string, error) {
+	out := map[string]string{}
+	es, ok := d.src.(EmailSource)
+	if !ok {
+		return out, nil
+	}
+	now := d.now()
+	var ask []string
+	seen := map[string]bool{}
+	d.mu.Lock()
+	for _, e := range emails {
+		e = NormalizeEmail(e)
+		if e == "" || seen[e] {
+			continue
+		}
+		seen[e] = true
+		if p, hit := d.people[e]; hit && now.Before(p.expires) {
+			if p.ee != "" {
+				out[e] = p.ee
+			}
+			continue
+		}
+		ask = append(ask, e)
+	}
+	d.mu.Unlock()
+	if len(ask) == 0 {
+		return out, nil
+	}
+	found, err := es.EEsByEmail(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.people)+len(ask) > maxCached {
+		for k, p := range d.people {
+			if !now.Before(p.expires) {
+				delete(d.people, k)
+			}
+		}
+		if len(d.people)+len(ask) > maxCached {
+			d.people = map[string]personEntry{}
+		}
+	}
+	for _, e := range ask {
+		d.people[e] = personEntry{ee: found[e], expires: now.Add(personTTL)}
+		if found[e] != "" {
+			out[e] = found[e]
+		}
+	}
+	return out, nil
 }
 
 func key(ee string) string { return strings.ToUpper(strings.TrimSpace(ee)) }
