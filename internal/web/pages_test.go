@@ -278,8 +278,11 @@ func TestTheOwnerGetsTheDetailsOfTheIndexAndNobodyElseDoes(t *testing.T) {
 		}
 	}
 	// the text in the viewer for the Outlook button exists for everybody, but its address only comes with the owner's JSON
-	if !strings.Contains(pages["search person/en"], `id="open-outlook"`) || !strings.Contains(pages["search person/en"], `id="open-outlook" class="ml-btn ml-btn-small" href="#" hidden`) {
-		t.Error("the Outlook button is hidden until a message with an address is shown")
+	if !strings.Contains(pages["search person/en"], `id="open-outlook"`) || !strings.Contains(pages["search person/en"], `id="open-outlook" type="button" class="ml-btn ml-btn-small" hidden`) {
+		t.Error("the Outlook button is hidden until the owner is shown a message that can be opened")
+	}
+	if !strings.Contains(pages["search person/en"], `id="v-colors" type="button" class="ml-btn ml-btn-small" hidden`) {
+		t.Error("the button for the colours of the mail is hidden until a mail is shown on a dark page")
 	}
 }
 

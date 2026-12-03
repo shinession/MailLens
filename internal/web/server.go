@@ -23,6 +23,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"maillens/internal/access"
@@ -76,6 +77,13 @@ type Options struct {
 	// Files lets the page hand out the saved attachment files; nil: attachments cannot be downloaded here, and the
 	// pictures inside a mail are not shown.
 	Files AttachmentOpener
+	// OpenMessage opens a message in a window of the Outlook of this computer. It gets the key of the data file that holds the
+	// message and the entry id that Outlook knows it by, and returns source.ErrGone (the message is not there any more),
+	// source.ErrNoStore (the data file is not open in Outlook) or ErrOutlookUnavailable (Outlook is not running). nil: the
+	// page has no button for it.
+	OpenMessage func(ctx context.Context, storeKey, entryID string) error
+	// Office says which attachments open in Office (see office.go); it needs Files.
+	Office OfficeOptions
 	// Activity says what the background sync of this process is doing; nil: the page says nothing about a sync.
 	Activity func() model.SyncActivity
 	// Now is the clock; tests only.
@@ -94,6 +102,11 @@ type Server struct {
 	static fs.FS
 
 	login, search, help *page
+
+	office *officeKit
+	// notHere remembers the addresses of the owner that were found not to be this computer, so that the log says it once each
+	notHere  sync.Map
+	notHereN atomic.Int32
 
 	status  ttlCache[model.Status]
 	folders ttlCache[[]model.FolderCount]
@@ -122,6 +135,7 @@ func New(opt Options) (*Server, error) {
 	s.status = ttlCache[model.Status]{ttl: 30 * time.Second, max: 8}
 	s.folders = ttlCache[[]model.FolderCount]{ttl: 5 * time.Minute, max: 500}
 	s.counts = ttlCache[int64]{ttl: 30 * time.Second, max: 500}
+	s.office = newOfficeKit(opt.Office, opt.Now)
 	if len(opt.AllowedHosts) > 0 {
 		s.hosts = map[string]bool{}
 		for _, h := range opt.AllowedHosts {
@@ -157,10 +171,14 @@ func (s *Server) routes() {
 	mux.Handle("GET "+b+"/api/search", s.guarded(s.apiSearch, false))
 	mux.Handle("GET "+b+"/api/message/{id}", s.guarded(s.apiMessage, false))
 	mux.Handle("GET "+b+"/api/message/{id}/html", s.guarded(s.messageHTML, false))
+	mux.Handle("POST "+b+"/api/message/{id}/open", s.guarded(s.openMessage, false))
+	mux.Handle("POST "+b+"/api/message/{id}/attachment/{pos}/office", s.guarded(s.officeLink, false))
 	mux.Handle("GET "+b+"/api/status", s.guarded(s.apiStatus, false))
 	mux.Handle("GET "+b+"/api/folders", s.guarded(s.apiFolders, false))
 	// a download is a link that the browser follows: somebody without a session is sent to the login page and comes back
 	mux.Handle("GET "+b+"/attachment/{id}/{pos}", s.guarded(s.attachment, true))
+	// Office fetches its file without a session: the token in the address is the permission (office.go)
+	mux.HandleFunc("GET "+b+"/office/{token}/{name...}", s.officeFile)
 	if s.auth != nil {
 		s.auth.Mount(mux)
 	}

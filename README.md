@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer. Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.1.5** (see `VERSION`).
+Current version: **0.1.6** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -38,7 +38,13 @@ Current version: **0.1.5** (see `VERSION`).
   - **a real Outlook, read only** (the cached mailbox store of 2,222 messages, into a scratch schema and a scratch attachment folder; nothing was written to Outlook or to the real index): `maillens check` with its new `layout` row; a complete sync: 1,774 messages with HTML and 448 without, 588 of them with pictures, 1,883 pictures found and saved and none failed (3 references of the HTML found no picture), 40,617 recipients of which 40,615 have an SMTP address; the layout pass took 3 minutes 19 seconds for 2,072 messages (about 10 per second); a second run with nothing new took 0.45 seconds; and all 1,774 real documents rendered without breaking a rule of `problemsIn` (2,035 pictures embedded, 212 remote pictures not loaded, 3 missing; 127 documents over 1 MB because of their pictures, the largest 9.8 MB);
   - **the real documents in Edge** (the same scratch data, served by the program itself with no sign-in, on this computer; counts only, and no mail was looked at): all 1,774 documents were opened on their own, so that the policy and the sandbox applied to each, and none failed or took longer than 0.74 seconds (median 0.13 s), with no console message and no page error; none of the 2,121 pictures that were embedded failed to draw (the 68 that were not drawn have no `src`: they are remote pictures, which are never loaded, and missing ones); 38 documents are wider than a window of 1,100 px and scroll sideways, and the tallest is 32,161 px; the first 40 results were opened in the viewer: none of the panels covered the header or the footer, no popup opened, 31 showed the layout and 9 the text (plain text mail);
   - the edited nginx configuration of the Dash application passes `nginx -t` (a syntax check on a scratch prefix; nginx was not reloaded).
-- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index of about 48,800 messages (measured only on the mailbox of about 2,250 messages and on samples); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); "Open in Outlook"; `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag). For 0.1.4: reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`, which need your Outlook), distribution lists (their members are not expanded), how long the recipients pass takes on the real index of about 48,800 messages, the real Dash application, Windows sign-on service and Redis, a real reverse proxy, the pages in browsers other than Edge, and with a real picture server. For 0.1.5: an **unread** mail (the mailbox used for the test had none: the read flag was read from real rows but never seen clear; mark a mail unread in Outlook and run `maillens check`, whose `layout` row counts the unread mail among the messages it reads), the layout pass over the large `.pst` on a share (only the cached mailbox was measured), the real nginx of the Dash application and its real photo files (the test used stand-ins), and mail that does not come from this mailbox.
+- **Verified for 0.1.6 (2026-12-03):** the dark mail, "Open in Outlook" and the opening of attachments (see [docs/web.md](docs/web.md)):
+  - `gofmt`, `go vet` and `go test ./...`: 473 tests pass and 53 are skipped without databases (the counts include the subtests); the PostgreSQL tests were not run again, because no SQL changed;
+  - the dark version of a mail (`internal/mailhtml`): each of 5,832 text colours (a grid over the whole colour cube) keeps a contrast of at least 4.5 against the dark page, every background of that grid ends up dark (OKLab lightness at most 0.51) and every border can be seen, the hue of eight sample brand colours stays within 6 degrees, the colours that a style sheet, a `style` attribute, `bgcolor` and `<font color>` write (names, `#rgb`, `rgb()`, `hsl()`, system colours such as `windowtext`, gradients, `!important`; what is inside `url()`, strings and comments is left alone) are changed by what they are for, the table of hostile inputs of the renderer and its Go fuzzing (30 seconds, 632,329 runs, no finding) now run on the dark document as well, and a mail of 2.2 MB is written in 142 ms on the white page and 167 ms on the dark one;
+  - the rules of the new calls, in the web tests: "Open in Outlook" (only the owner on the computer that runs the program: nobody signed in, another person, the owner at another computer, a request without the header of the page, from another site or marked cross-site, a message that does not exist or has no Outlook item, every kind of answer of Outlook, and the page without a sign-in) and the links for Office (who can make one, that a link is for one attachment, ends after ten minutes, ends with the account of the person it was made for, gives nothing for a wrong address, and only sends types that a browser never shows); a PDF is shown by the browser only when the file starts like one. Each of those protections was taken out in turn and a test failed;
+  - **a real Outlook** (your running classic Outlook, one mail that was read already; no mail was read out or printed): the new `Show` opened it in a window, Outlook reported exactly one window that shows the item (a new one: 3 windows against 2 before), the window was closed again and the two windows of the person were not touched;
+  - the page in Edge (Playwright, against a stand-in server with invented mail, 46 checks, English and Chinese, light and dark): the frame asks for the page of the theme, the buttons for the original colours and the dark ones, the switch of the theme while a mail is open, a plain text mail has no such button; the links for Office (the address scheme gets the whole address, and the request of Office, with no cookie, gets the file), the PDF in the viewer of the browser, the arrow that downloads; "Open in Outlook" and the message for a data file that is not open; no script error.
+- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index of about 48,800 messages (measured only on the mailbox of about 2,250 messages and on samples); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag). For 0.1.4: reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`, which need your Outlook), distribution lists (their members are not expanded), how long the recipients pass takes on the real index of about 48,800 messages, the real Dash application, Windows sign-on service and Redis, a real reverse proxy, the pages in browsers other than Edge, and with a real picture server. For 0.1.5: an **unread** mail (the mailbox used for the test had none: the read flag was read from real rows but never seen clear; mark a mail unread in Outlook and run `maillens check`, whose `layout` row counts the unread mail among the messages it reads), the layout pass over the large `.pst` on a share (only the cached mailbox was measured), the real nginx of the Dash application and its real photo files (the test used stand-ins), and mail that does not come from this mailbox. For 0.1.6: a file opened by **real Office** through `ms-excel:`, `ms-word:` and `ms-powerpoint:` (the side of the server is tested and the address schemes are registered on this computer, but no Office window was opened: whether Office takes the address, treats `ofv` as a read only copy, opens it in Protected View, and what the browser asks, depends on the Office and the security zones of the computer), the dark version of **real mail** (only invented mail was looked at in Edge, so how the odd mails of real life look, with black pictures on a transparent ground or a picture as a background, is not seen), whether opening an **unread** mail with the button marks it read in Outlook (the live test used a mail that was read already, so that the mailbox stayed as it was), and browsers other than Edge.
 
 ## Requirements
 
@@ -70,6 +76,13 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.1.5
+
+1. Stop `maillens serve`, replace `maillens.exe` and start it. There is no migration, and the configuration needs nothing new: `web.office_open` has defaults (the table below).
+2. **Open in Outlook** no longer uses the address `outlook:`, which this computer did not have registered, so the button did nothing. The program now asks the Outlook that runs on its own computer to open the message. The button is for the owner of the mailbox, on the computer that runs MailLens, while Outlook is running and the message is still in it; elsewhere it is not shown. Nothing has to be registered.
+3. **Excel, Word and PowerPoint attachments** open in the program on the computer of the person who reads the mail, through the address schemes `ms-excel:`, `ms-word:` and `ms-powerpoint:` (the way the Dash application does it, with the same file types, but read only: `web.office_open.mode`). Office fetches the file itself and has no cookie of the browser, so the page first asks for a link that is good for ten minutes and for one attachment: `https://<host>/maillens/office/<token>/<name>`. If the reverse proxy passes everything below `/maillens/` to the program (the `location /maillens/` of 0.1.5), nothing has to change. A PDF opens in a tab of the browser. Details and the security rules: [docs/web.md](docs/web.md), 6.2.
+4. **A mail in the dark theme** is shown with colours changed to fit it; a button above the mail switches to the original colours (6.1).
 
 ## Upgrading from 0.1.4
 
@@ -109,11 +122,11 @@ With `attachments.dir` the attachments of every message are saved, after its tex
 
 - One file per distinct content: the file is named `<md5>.<type>` (the MD5 of the content and the extension, lower case) and sits in a sub folder named after the first two characters of the MD5. Mails that carry the same file share it; the database links each mail to the file and keeps the name the mail gave it. The database holds the name of the file, not a path, so every machine can set its own `attachments.dir`.
 - Not saved, but recorded with their name and why: file types of `attachments.skip_types` (by default programs and scripts: `exe dll com scr pif msi msp bat cmd ps1 vbs vbe js jse wsf wsh hta jar lnk reg cpl`; `[]` saves everything), files larger than `attachments.max_size_mb` (0: no limit), and links. Not listed at all: the numbered signature pictures (`image001.png`) and the pictures that a mail shows inside its text. A mail attached to a mail is saved as a `.msg` file.
-- The search page lists the attachments of a message and lets you download the files (only as a download, never shown by the browser).
+- The search page lists the attachments of a message. A click on a file of an Excel, Word or PowerPoint type opens it in that program on your computer (read only; `web.office_open`), a click on a PDF opens it in a tab of the browser, any other click is a download, and the small arrow next to a name that a click opens saves the file instead. A file is only handed to a person who may see its message, and the browser never shows a file of another type (it is sent as a download).
 - Messages that were indexed before the attachments were saved (version 0.1.1) get theirs in the first run that has `attachments.dir`; that can take an hour or more. It can be stopped and continued, and in `serve` it happens in slices of `attachments.slice_minutes`, so that new mail is still picked up in between.
 - **Deleting a message does not delete its files.** `maillens gc` removes the files that no message refers to (and that are at least `attachments.gc_min_age_hours` old); `serve` runs it every `attachments.gc_interval_hours`. A file that several mails carry stays until the last of them is gone. `gc` refuses to remove more than 100 files and more than 25 % at once (`-allow-mass-delete`).
 - Saving stops when the disk has less than `attachments.min_free_mb` free.
-- The folder holds files that came in mail: protect it like the mailbox (readable by you only, disk encryption). Nothing here opens an attachment.
+- The folder holds files that came in mail: protect it like the mailbox (readable by you only, disk encryption). MailLens itself never opens or runs an attachment; it hands the file to the program of the person who asks (the browser, or Office through a link that lasts ten minutes).
 
 ## The mail as it looked in Outlook
 
@@ -123,6 +136,8 @@ The search page shows a mail the way Outlook shows it: its layout, colours, tabl
 - the pictures that are part of the mail (`cid:` in its HTML: logos, signatures, pictures pasted into the text) as files in the attachment folder, like attachments: one copy of the same picture however many mails carry it, and the same rules (`attachments.skip_types`, `attachments.max_size_mb`, the free space). This needs `attachments.dir`: without it the pass does not run, and a mail is shown as text and its people by name only (no address, no photo). A mail whose HTML is longer than `sync.body_max_chars` is shown as text too.
 
 The page shows the mail in a frame that cannot run a script, send a request or reach the page, with a policy of its own, and the HTML is cleaned before: scripts, frames, forms, event attributes and unsafe addresses are dropped. Pictures that a mail would load from other websites are **never** loaded; a box above the mail says so. Details: [docs/web.md](docs/web.md), section 6.1.
+
+In the dark theme of the page the mail is shown on a dark page, and the colours that the mail sets are changed to fit it, one by one, by what they are for: light backgrounds become dark, dark text becomes light, borders stay visible, and a colour that suits a dark page already (white text on a navy header) stays as it is; the hue is kept. Pictures are not changed (a black logo on a transparent ground stays black). The button above the mail, **Original colours**, shows the mail as it was written and **Dark colours** brings the conversion back; the choice is for that mail only.
 
 The mail that was indexed before 0.1.5 gets its layout in the background after the update (newest first; until then it is shown as text). `maillens sync` does it too: `-limit N` limits it, and `-retry-failed` tries again a picture that failed. Measured on the cached mailbox store of 2,222 messages: the layout and the pictures of 2,072 messages took 3 minutes 19 seconds (about 10 messages per second; 565 new picture files of 93.5 MB, and 1,234 pictures that were in the folder already); at that rate 48,800 messages take about 80 minutes (not measured on the large `.pst`).
 
@@ -144,18 +159,18 @@ Without the `auth` settings the page is for you alone: it listens on a loopback 
 
 With `auth.enabled` the page can be served to other people, behind a reverse proxy that ends TLS (`web.base_path`, `web.trusted_proxies`, `web.allowed_hosts`). Nothing is shown before a sign-in: an account and a password that the Dash application checks, or Windows single sign-on. The person is found in the table `T_USER_ALL` by employee code, and:
 
-- the **active** account whose e-mail address is `auth.owner_email` (the owner of the mailbox) is the **administrator**: it sees all mail, the Bcc lists, which mail is unread (the **Unread** button), the state of the index and "Open in Outlook";
+- the **active** account whose e-mail address is `auth.owner_email` (the owner of the mailbox) is the **administrator**: it sees all mail, the Bcc lists, which mail is unread (the **Unread** button), the state of the index and "Open in Outlook" (on the computer that runs MailLens);
 - every other active account sees only the mail in which its e-mail address is the sender or a To, Cc or Bcc recipient (matched by address, never by display name); it sees no Bcc list except its own address, and only the folders and counts of that mail;
 - an account without an e-mail address, a deactivated account, and a table that cannot be read show nothing.
 
 The SMTP addresses of the recipients are read from Outlook: for new mail together with the mail, for the mail indexed before 0.1.4 by a pass in the background (newest first, in the slices of `attachments.slice_minutes`), so until that pass has finished people see less than they will. A distribution list is one recipient: only mail addressed to the list itself matches its address.
 
-The page has the search and its filters in a column on the left and the results beside it. The filters are the sender, the dates and attachments, a **Clear all** button (it removes the search words and every filter and shows the newest mail again, `web.page_size` to a page) and, for the owner of the mailbox only, an **Unread** button (only the mail that is not read yet in Outlook; the read state is the owner's, so nobody else is told it). A person is shown the same way everywhere: the photo on the left, the name at the top right and the address below it. A mail opens in a panel on the right that stays between the header and the footer. Setup, an nginx example, every key, the rules in detail and what is not verified: [docs/web.md](docs/web.md).
+The page has the search and its filters in a column on the left and the results beside it. The filters are the sender, the dates and attachments, a **Clear all** button (it removes the search words and every filter and shows the newest mail again, `web.page_size` to a page) and, for the owner of the mailbox only, an **Unread** button (only the mail that is not read yet in Outlook; the read state is the owner's, so nobody else is told it). A person is shown the same way everywhere: the photo on the left, the name at the top right and the address below it. A mail opens in a panel on the right that stays between the header and the footer; above the mail are **Open in Outlook** (for the owner, on the computer that runs MailLens) and, on a dark page, **Original colours**. Setup, an nginx example, every key, the rules in detail and what is not verified: [docs/web.md](docs/web.md).
 
 ## Privacy and security
 
 - Mail text never leaves your computer. The network connections of maillens are those to your PostgreSQL and, with `auth.enabled`, those of the sign-in: the Dash application (the account and password a person types, nothing else), the Windows sign-on service, Redis (the sessions) and the table of accounts (read only, its password column is never read).
-- Without `auth.enabled` the search page listens on a loopback address only (other values of `web.listen` are refused), answers only requests addressed to a loopback name, only reads, and sets no CORS headers. With `auth.enabled` it may listen on another address, behind a reverse proxy that ends TLS; every page and every call then needs a signed-in person, and a person sees only the mail they were part of. An attachment is only sent as a download, and only to a person who may see its message.
+- Without `auth.enabled` the search page listens on a loopback address only (other values of `web.listen` are refused), answers only requests addressed to a loopback name, only reads, and sets no CORS headers. With `auth.enabled` it may listen on another address, behind a reverse proxy that ends TLS; every page and every call then needs a signed-in person, and a person sees only the mail they were part of. An attachment is only sent to a person who may see its message: as a download, as a PDF for the viewer of the browser, or (an Excel, Word or PowerPoint file) through a link that holds a random token, is good for ten minutes and for one attachment, and is checked again against the account of the person who asked.
 - The HTML of a mail is somebody else's markup, so it is shown in a frame that cannot run scripts, send requests, submit forms or reach the page (`sandbox`, and a policy of its own for the document), after the server cleaned it; pictures that a mail would load from other websites are never loaded. Whether a mail is unread is shown to the owner of the mailbox only.
 - Logs and error messages contain counts, folder paths, error codes, the employee code of the person asking and the id of a message, never subjects, bodies, addresses, attachment names or what was searched for.
 - **The database holds the text of all your mail in clear, and the attachment folder holds all your attachments in clear.** Protect both like the mailbox (disk encryption, access rights; the attachment folder must not be readable by groups that can read your other folders). If your backup scripts cover these folders, decide whether they belong in them.
@@ -198,6 +213,9 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | `web.trusted_proxies` | `["127.0.0.1", "::1"]` | proxies (addresses or networks such as `10.0.0.0/8`) whose `X-Forwarded-For` is believed |
 | `web.allowed_hosts` | `[]` | with `auth.enabled`: the host names the page answers to; empty: any |
 | `web.photo_url_template` | `/api/static/hr/{ee_code}.webp` | the picture of a person, an address below the same host; empty: initials only |
+| `web.office_open.enabled` | `true` | a click on an Excel, Word or PowerPoint attachment opens it in that program (it needs `attachments.dir`) |
+| `web.office_open.mode` | `ofv` | `ofv`: Office opens a read only copy; `ofe`: for editing (it is a copy: nothing is saved back into the mail) |
+| `web.office_open.excel` / `word` / `powerpoint` | the lists of the Dash application | the file types (without the dot) that open in each program, for example `["xlsx", "csv"]`; a type that is in none of them is downloaded |
 | `auth.enabled` | `false` | turns the sign-in on |
 | `auth.owner_email` | empty | the e-mail address of the mailbox owner: the active account with this address is the administrator |
 | `auth.session_hours` | `24` | how long an idle sign-in stays valid (1 to 168) |
@@ -230,6 +248,8 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | `another sync is already running` | `maillens serve` or another `maillens sync` is working on the same database. |
 | `refusing to remove this many messages` | A store or folder may be missing from Outlook (a detached `.pst`?). Check with `maillens check -v`; if the removal is intended: `maillens sync -allow-mass-delete`. |
 | an attachment cannot be downloaded: "not in the attachment folder of this machine" | The file was saved by another machine: set `attachments.dir` to its folder (a share), or run `maillens sync` here. |
+| the **Open in Outlook** button is not there, or says it cannot | It is for the owner of the mailbox on the computer that runs MailLens (behind nginx too: the address that nginx passes in `X-Forwarded-For` must be one of that computer). Outlook has to be running at the privilege level of maillens, and the message has to be in it: a message of a `.pst` that was taken out of Outlook is not. When the owner misses the button, the log says so once for each address (`Open in Outlook is not offered ... client=<address>`). |
+| a click on an Excel, Word or PowerPoint attachment does nothing, or Office reports that the file is not found | The browser asked whether to open the program and was answered no, or Office is not installed (the arrow next to the name saves the file). A link ends after ten minutes (click again), and Office has to reach the page at the same host name as the browser, below `/maillens/office/` (a proxy that asks for a sign-in there stops it). |
 | no result for a word | Words such as "the" or "after" are ignored; try another word, or sort by newest first when the page says the ranking was cut. |
 | no photos of people, only initials | The page was opened at the address of the program and not through the reverse proxy at the host name of the Dash application (the photos are found below that host name), `web.photo_url_template` is empty, or the person has no photo. |
 | a mail is shown as text and not as it looked in Outlook | Its layout is not read yet (the status of the owner says how many wait), it is a plain text mail, its HTML is longer than `sync.body_max_chars`, or `attachments.dir` is not set. |
@@ -238,7 +258,7 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 
 ## Limits
 
-Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; "Open in Outlook" is a best-effort link; on a page with a sign-in a person is matched to mail by e-mail address only, so mail to a distribution list that they are in is not theirs, and until the recipients pass has finished (after the update to 0.1.4) people see less mail than they will. The layout of a mail is shown only with `attachments.dir` (otherwise the mail is shown as text), pictures from other websites are never loaded, and whether a mail is unread is shown to the owner of the mailbox only. Full list: `docs/design.md` and `docs/web.md`.
+Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; "Open in Outlook" only works on the computer that runs MailLens, for its owner, with Outlook running and the message still in it; on a page with a sign-in a person is matched to mail by e-mail address only, so mail to a distribution list that they are in is not theirs, and until the recipients pass has finished (after the update to 0.1.4) people see less mail than they will. The layout of a mail is shown only with `attachments.dir` (otherwise the mail is shown as text), pictures from other websites are never loaded, and whether a mail is unread is shown to the owner of the mailbox only. Full list: `docs/design.md` and `docs/web.md`.
 
 ## Development
 
@@ -263,7 +283,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.1.5**（见 `VERSION`）。
+当前版本：**0.1.6**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -297,7 +317,13 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - **真实 Outlook，只读**（缓存的邮箱存储，2,222 封邮件，写入临时的 schema 和临时的附件文件夹；没有向 Outlook 或真实索引写入任何东西）：`maillens check` 及其新的 `layout` 行；一次完整同步：1,774 封有 HTML、448 封没有，其中 588 封带图片，找到并保存了 1,883 张图片，没有失败（HTML 里有 3 个引用没有找到图片），40,617 个收件人里有 40,615 个有 SMTP 地址；2,072 封邮件的排版阶段用了 3 分 19 秒（约每秒 10 封）；没有新邮件的第二次运行用了 0.45 秒；全部 1,774 份真实文档渲染后没有违反 `problemsIn` 的任何规则（嵌入 2,035 张图片，212 张远程图片没有加载，3 张缺失；127 份文档因图片而超过 1 MB，最大的 9.8 MB）；
   - **Edge 里的真实文档**（同样的临时数据，由程序自己在这台电脑上提供，没有登录；只有数量，没有看过任何邮件）：全部 1,774 份文档都被单独打开，使策略和沙箱对每一份都生效，没有一份失败，也没有一份超过 0.74 秒（中位数 0.13 秒），没有控制台消息，也没有页面错误；嵌入的 2,121 张图片没有一张画不出来（没有画出来的 68 张没有 `src`：它们是从不加载的远程图片和缺失的图片）；38 份文档比 1,100 px 的窗口更宽，需要横向滚动，最高的 32,161 px；前 40 条结果在查看面板里打开：没有一次面板盖住页头或页脚，没有弹出窗口，31 封显示排版，9 封显示文字（纯文本邮件）；
   - 改过的 Dash 应用 nginx 配置通过了 `nginx -t`（在临时前缀上的语法检查；没有重新加载 nginx）。
-- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引（约 48,800 封邮件）的附件（只在约 2,250 封邮件的邮箱和抽样上测量过）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；"在 Outlook 中打开"；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。0.1.4 方面：读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行，这两项需要你的 Outlook）、通讯组列表（成员不会被展开）、收件人阶段在约 48,800 封邮件的真实索引上要花多久、真实的 Dash 应用、Windows 单点登录服务和 Redis、真实的反向代理、页面在 Edge 以外的浏览器里的样子，以及有真实头像服务器时的样子。0.1.5 方面：**未读**的邮件（测试所用的邮箱里没有：已读标志是从真实的行里读出来的，但从未见过它被清零；请在 Outlook 里把一封邮件标为未读再运行 `maillens check`，它的 `layout` 行会在读到的邮件中数出未读的邮件）、大型共享 `.pst` 上的排版阶段（只测量了缓存的邮箱）、Dash 应用真实的 nginx 和它真实的头像文件（测试用的是替身），以及不是来自这个邮箱的邮件。
+- **0.1.6 已验证（2026-12-03）：** 深色邮件、"在 Outlook 中打开"和附件的打开方式（见 [docs/web.md](docs/web.md)）：
+  - `gofmt`、`go vet` 和 `go test ./...`：473 个测试通过，没有数据库时跳过 53 个（数量包含子测试）；没有再运行 PostgreSQL 的测试，因为没有改动任何 SQL；
+  - 邮件的深色版本（`internal/mailhtml`）：覆盖整个色彩立方体的网格上的 5,832 种文字颜色，每一种与深色页面的对比度都不低于 4.5；这个网格里的每一种背景色都变成深色（OKLab 亮度不超过 0.51），每一种边框都看得见，八种样本品牌色的色相保持在 6 度以内；样式表、`style` 属性、`bgcolor` 和 `<font color>` 里写的颜色（颜色名、`#rgb`、`rgb()`、`hsl()`、`windowtext` 这类系统颜色、渐变、`!important`；`url()`、字符串和注释里的内容不动）按用途被转换；渲染器原有的恶意输入表和它的 Go 模糊测试（30 秒，632,329 次运行，没有发现问题）现在也对深色文档运行；一封 2.2 MB 的邮件，白色版写出用 142 毫秒，深色版用 167 毫秒；
+  - 新调用的规则（网页测试）："在 Outlook 中打开"（只有运行程序的那台电脑上的主人：没有登录的人、其他人、在别的电脑上的主人、没有页面自己的请求头的请求、来自其他网站或被标为跨站的请求、不存在的邮件或没有 Outlook 项目的邮件、Outlook 的各种回答，以及没有登录的页面），以及给 Office 的链接（谁能生成、一个链接只对应一个附件、十分钟后失效、随生成它的人的账号一起失效、错误的地址什么也得不到、只发送浏览器绝不会显示的类型）；浏览器显示 PDF 只在文件开头确实像 PDF 时才会发生。每一项保护都逐个拿掉过，都有测试因此失败；
+  - **真实的 Outlook**（你正在运行的经典版 Outlook，一封已读的邮件；没有读出或打印任何邮件内容）：新的 `Show` 用一个窗口打开了它，Outlook 报告恰好有一个窗口显示这个项目（是新窗口：3 个窗口，之前是 2 个），之后窗口被关掉，你自己的那两个窗口没有被碰；
+  - 页面在 Edge 里（Playwright，对着带虚构邮件的替身服务器，46 项检查，英文和中文，浅色和深色）：框架请求与主题相符的页面，"原始颜色"和"深色配色"按钮，打开邮件时切换主题，纯文本邮件没有这个按钮；给 Office 的链接（地址方案得到完整地址，Office 不带 Cookie 的请求能取到文件），浏览器自带查看器里的 PDF，下载箭头；"在 Outlook 中打开"和数据文件未打开的邮件的提示；没有脚本错误。
+- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引（约 48,800 封邮件）的附件（只在约 2,250 封邮件的邮箱和抽样上测量过）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。0.1.4 方面：读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行，这两项需要你的 Outlook）、通讯组列表（成员不会被展开）、收件人阶段在约 48,800 封邮件的真实索引上要花多久、真实的 Dash 应用、Windows 单点登录服务和 Redis、真实的反向代理、页面在 Edge 以外的浏览器里的样子，以及有真实头像服务器时的样子。0.1.5 方面：**未读**的邮件（测试所用的邮箱里没有：已读标志是从真实的行里读出来的，但从未见过它被清零；请在 Outlook 里把一封邮件标为未读再运行 `maillens check`，它的 `layout` 行会在读到的邮件中数出未读的邮件）、大型共享 `.pst` 上的排版阶段（只测量了缓存的邮箱）、Dash 应用真实的 nginx 和它真实的头像文件（测试用的是替身），以及不是来自这个邮箱的邮件。0.1.6 方面：用**真实 Office** 通过 `ms-excel:`、`ms-word:`、`ms-powerpoint:` 打开文件（服务器一侧有测试，这些地址方案也已注册在这台电脑上，但没有打开过任何 Office 窗口：Office 是否接受这个地址、是否把 `ofv` 当作只读副本、是否用受保护的视图打开，以及浏览器会问什么，取决于这台电脑的 Office 和安全区域设置）、**真实邮件**的深色版本（在 Edge 里只看过虚构的邮件，所以现实中那些奇怪的邮件——透明底的黑色图片、用图片做背景——的效果没有看过），用这个按钮打开一封**未读**邮件是否会在 Outlook 里把它标为已读（实机测试用的是已经读过的邮件，所以邮箱保持原样），以及 Edge 以外的浏览器。
 
 ## 要求
 
@@ -329,6 +355,13 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.1.5 升级
+
+1. 停止 `maillens serve`，替换 `maillens.exe` 并启动它。没有迁移，配置也不需要新增任何东西：`web.office_open` 有默认值（见下面的配置表）。
+2. **在 Outlook 中打开**不再使用 `outlook:` 地址（这台电脑没有注册它，所以按钮什么也不做）。现在程序会请它所在电脑上运行的 Outlook 打开这封邮件。这个按钮只给邮箱主人，并且只在运行 MailLens 的那台电脑上、Outlook 正在运行、邮件还在 Outlook 里时才出现；其他情况下不显示。不需要注册任何东西。
+3. **Excel、Word、PowerPoint 附件**会通过地址方案 `ms-excel:`、`ms-word:`、`ms-powerpoint:` 在读邮件的人自己电脑上的相应程序里打开（和 Dash 应用的做法一样，文件类型也相同，但是只读：`web.office_open.mode`）。文件是由 Office 自己去取的，它没有浏览器的 Cookie，所以页面会先要一个只对一个附件、十分钟内有效的链接：`https://<主机>/maillens/office/<令牌>/<文件名>`。只要反向代理把 `/maillens/` 之下的一切都转给程序（0.1.5 的 `location /maillens/`），就不需要改动。PDF 会在浏览器的新标签页里打开。细节和安全规则：[docs/web.md](docs/web.md) 的 6.2。
+4. **深色主题下的邮件**会用调整过的颜色显示；邮件上方的按钮可以换成原始颜色（6.1）。
 
 ## 从 0.1.4 升级
 
@@ -368,11 +401,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 - 相同内容只存一个文件：文件名是 `<md5>.<类型>`（内容的 MD5 加扩展名，小写），放在以 MD5 前两个字符命名的子文件夹里。带有同一个文件的邮件共用它；数据库把每封邮件链接到该文件，并保留邮件给它起的名字。数据库里存的是文件名而不是路径，所以每台机器可以设置自己的 `attachments.dir`。
 - 不保存，但会连同名字和原因一起记录：`attachments.skip_types` 里的文件类型（默认是程序和脚本：`exe dll com scr pif msi msp bat cmd ps1 vbs vbe js jse wsf wsh hta jar lnk reg cpl`；`[]` 表示全部保存）、大于 `attachments.max_size_mb` 的文件（0：不限）和链接。根本不列出的：带编号的签名图片（`image001.png`）和邮件正文里显示的图片。附加在邮件里的邮件保存为 `.msg` 文件。
-- 搜索页会列出一封邮件的附件，并让你下载文件（只作为下载，浏览器绝不会直接显示）。
+- 搜索页会列出一封邮件的附件。点击 Excel、Word 或 PowerPoint 类型的文件，会在你电脑上的相应程序里打开（只读；`web.office_open`），点击 PDF 会在浏览器的新标签页里打开，点击其他文件就是下载；点击会打开的文件名旁边的小箭头则是保存文件。文件只会交给能看到所属邮件的人；其他类型的文件浏览器绝不会显示（作为下载发送）。
 - 在附件保存功能出现之前（0.1.1）就已索引的邮件，会在第一次设置了 `attachments.dir` 的运行里补上附件；这可能要一个小时或更久。可以停下再继续；在 `serve` 里它按 `attachments.slice_minutes` 一片一片地做，所以中间仍会收新邮件。
 - **删除邮件不会删除它的文件。** `maillens gc` 删除没有任何邮件引用的文件（并且文件至少已存在 `attachments.gc_min_age_hours`）；`serve` 每隔 `attachments.gc_interval_hours` 运行一次。多封邮件共有的文件，要等最后一封都没了才会删。`gc` 一次要删除超过 100 个文件并且超过 25 % 时会拒绝（`-allow-mass-delete`）。
 - 磁盘剩余空间低于 `attachments.min_free_mb` 时，保存会停止。
-- 这个文件夹里是随邮件来的文件：要像保护邮箱一样保护它（只有你能读，磁盘加密）。这里没有任何东西会打开附件。
+- 这个文件夹里是随邮件来的文件：要像保护邮箱一样保护它（只有你能读，磁盘加密）。MailLens 自己绝不打开或运行附件；它只把文件交给提出请求的那个人用的程序（浏览器，或者通过十分钟有效的链接交给 Office）。
 
 ## 邮件在 Outlook 中的样子
 
@@ -382,6 +415,8 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 - 属于邮件的图片（它的 HTML 里的 `cid:`：标志、签名、粘贴到正文里的图片），像附件一样保存为附件文件夹里的文件：同一张图片无论多少封邮件带着它都只保存一份，规则也相同（`attachments.skip_types`、`attachments.max_size_mb`、剩余空间）。这需要 `attachments.dir`：没有它，这个阶段不会运行，邮件只显示文字，邮件里的人只按姓名显示（没有地址，没有头像）。HTML 超过 `sync.body_max_chars` 的邮件也只显示文字。
 
 页面把邮件显示在一个不能运行脚本、不能发出请求、也够不到页面的框架里，文档有它自己的策略，而且 HTML 在这之前已经被清理：脚本、框架、表单、事件属性和不安全的地址都会被去掉。邮件想从其他网站加载的图片**绝不**加载；邮件上方的一个框会说明这一点。细节：[docs/web.md](docs/web.md) 第 6.1 节。
+
+在页面的深色主题下，邮件显示在深色的页面上，邮件设置的颜色会按用途逐个调整：浅色背景变深，深色文字变浅，边框仍然看得见，已经适合深色页面的颜色（海军蓝标题栏上的白字）保持不变；色相保持不变。图片不会被改动（透明底上的黑色标志仍然是黑的）。邮件上方的按钮**原始颜色**按邮件原本的样子显示，**深色配色**则换回转换后的样子；这个选择只对当前这封邮件有效。
 
 0.1.5 之前索引的邮件，在更新之后会在后台补上排版（最新的在前；在此之前只显示文字）。`maillens sync` 也会做这件事：`-limit N` 会限制它，`-retry-failed` 会重试失败的图片。在缓存的邮箱存储（2,222 封邮件）上的实测：2,072 封邮件的排版和图片用了 3 分 19 秒（约每秒 10 封；新增 565 个图片文件共 93.5 MB，另有 1,234 张图片已经在文件夹里）；按这个速度，48,800 封邮件约需 80 分钟（没有在大的 `.pst` 上测量过）。
 
@@ -403,18 +438,18 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 设置 `auth.enabled` 后，页面可以提供给其他人，放在终结 TLS 的反向代理后面（`web.base_path`、`web.trusted_proxies`、`web.allowed_hosts`）。登录之前什么也不显示：账号加口令（由 Dash 应用检查），或 Windows 单点登录。这个人会按工号在表 `T_USER_ALL` 里找到，然后：
 
-- 邮箱地址等于 `auth.owner_email` 的**已启用**账号（邮箱的主人）是**管理员**：看到全部邮件、密送（Bcc）名单、哪些邮件未读（**未读**按钮）、索引的状态和"在 Outlook 中打开"；
+- 邮箱地址等于 `auth.owner_email` 的**已启用**账号（邮箱的主人）是**管理员**：看到全部邮件、密送（Bcc）名单、哪些邮件未读（**未读**按钮）、索引的状态和"在 Outlook 中打开"（在运行 MailLens 的那台电脑上）；
 - 其他已启用账号只看到邮箱地址是发件人，或 To、Cc、Bcc 收件人的邮件（按地址匹配，绝不按显示名）；除了自己的地址，看不到密送名单，文件夹和数量也只涉及这些邮件；
 - 没有邮箱地址的账号、已停用的账号，以及读不出来的账号表，什么也不显示。
 
 收件人的 SMTP 地址是从 Outlook 读出来的：新邮件随邮件一起读，0.1.4 之前索引的邮件由后台的一个阶段补读（最新的在前，按 `attachments.slice_minutes` 的时间片），所以在这个阶段完成之前，人们能看到的比最终的少。通讯组列表是一个收件人：只有发给列表本身的邮件才匹配列表的地址。
 
-页面把搜索和它的过滤条件放在左侧的一栏，结果在旁边。过滤条件有发件人、日期和附件，一个**清除全部**按钮（清除搜索词和所有过滤条件，并重新显示最新的邮件，每页 `web.page_size` 封），以及只给邮箱主人的**未读**按钮（只显示在 Outlook 中还没读的邮件；已读状态是主人的，所以不会告诉其他人）。人在所有地方都用同样的方式显示：头像在左，姓名在右上，地址在姓名下面。邮件在右侧的面板中打开，面板始终位于页头和页脚之间。安装、nginx 示例、每个配置键、详细规则以及未验证的内容：[docs/web.md](docs/web.md)。
+页面把搜索和它的过滤条件放在左侧的一栏，结果在旁边。过滤条件有发件人、日期和附件，一个**清除全部**按钮（清除搜索词和所有过滤条件，并重新显示最新的邮件，每页 `web.page_size` 封），以及只给邮箱主人的**未读**按钮（只显示在 Outlook 中还没读的邮件；已读状态是主人的，所以不会告诉其他人）。人在所有地方都用同样的方式显示：头像在左，姓名在右上，地址在姓名下面。邮件在右侧的面板中打开，面板始终位于页头和页脚之间；面板上方有给邮箱主人（在运行 MailLens 的那台电脑上）的**在 Outlook 中打开**按钮，在深色页面上还有**原始颜色**按钮。安装、nginx 示例、每个配置键、详细规则以及未验证的内容：[docs/web.md](docs/web.md)。
 
 ## 隐私与安全
 
 - 邮件文本绝不离开你的电脑。maillens 的网络连接是连到你的 PostgreSQL，以及（`auth.enabled` 时）登录用的那些：Dash 应用（人输入的账号和口令，别无他物）、Windows 单点登录服务、Redis（会话）和账号表（只读，从不读它的口令列）。
-- 没有 `auth.enabled` 时，搜索页只监听回环地址（`web.listen` 的其他取值会被拒绝），只应答发往回环名称的请求，只读，并且不设置 CORS 头。有 `auth.enabled` 时，它可以在终结 TLS 的反向代理后面监听其他地址；这时每个页面和每次调用都需要已登录的人，而一个人只能看到自己参与的邮件。附件只作为下载发送，而且只发给能看到所属邮件的人。
+- 没有 `auth.enabled` 时，搜索页只监听回环地址（`web.listen` 的其他取值会被拒绝），只应答发往回环名称的请求，只读，并且不设置 CORS 头。有 `auth.enabled` 时，它可以在终结 TLS 的反向代理后面监听其他地址；这时每个页面和每次调用都需要已登录的人，而一个人只能看到自己参与的邮件。附件只发给能看到所属邮件的人：作为下载，作为给浏览器查看器的 PDF，或者（Excel、Word、PowerPoint 文件）通过一个带随机令牌的链接，这个链接十分钟内有效、只对一个附件有效，并且会再对照提出请求的人的账号检查一次。
 - 邮件的 HTML 是别人写的标记，所以它在服务器清理之后，显示在一个不能运行脚本、不能发出请求、不能提交表单、也够不到页面的框架里（`sandbox`，文档还有自己的策略）；邮件想从其他网站加载的图片绝不加载。邮件是否未读只给邮箱主人看。
 - 日志和错误信息里只有数量、文件夹路径、错误码、提问者的工号和邮件的 id，绝不包含主题、正文、地址、附件名或搜索的内容。
 - **数据库里是你全部邮件的明文，附件文件夹里是你全部附件的明文。** 要像保护邮箱一样保护两者（磁盘加密、访问权限；附件文件夹不要让能读你其他文件夹的组也能读）。如果你的备份脚本覆盖了这些文件夹，请决定它们是否应该被备份。
@@ -457,6 +492,9 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `web.trusted_proxies` | `["127.0.0.1", "::1"]` | 其 `X-Forwarded-For` 会被相信的代理（地址或 `10.0.0.0/8` 这样的网段） |
 | `web.allowed_hosts` | `[]` | `auth.enabled` 时：页面应答的主机名；空：任意 |
 | `web.photo_url_template` | `/api/static/hr/{ee_code}.webp` | 人的头像，同一主机之下的地址；空：只显示首字母 |
+| `web.office_open.enabled` | `true` | 点击 Excel、Word 或 PowerPoint 附件时用相应程序打开（需要 `attachments.dir`） |
+| `web.office_open.mode` | `ofv` | `ofv`：Office 打开只读副本；`ofe`：用于编辑（是副本：不会存回邮件） |
+| `web.office_open.excel` / `word` / `powerpoint` | Dash 应用的列表 | 用各个程序打开的文件类型（不带点），例如 `["xlsx", "csv"]`；不在任何一个列表里的类型就是下载 |
 | `auth.enabled` | `false` | 打开登录 |
 | `auth.owner_email` | 空 | 邮箱主人的邮箱地址：地址等于它的已启用账号是管理员 |
 | `auth.session_hours` | `24` | 空闲的登录保持有效多久（1 到 168） |
@@ -489,6 +527,8 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `another sync is already running` | `maillens serve` 或另一个 `maillens sync` 正在处理同一个数据库。 |
 | `refusing to remove this many messages` | 可能是 Outlook 里缺了某个存储或文件夹（`.pst` 被卸载了？）。用 `maillens check -v` 检查；如果确实要删除：`maillens sync -allow-mass-delete`。 |
 | 附件无法下载："not in the attachment folder of this machine" | 文件是别的机器保存的：把 `attachments.dir` 设为它的文件夹（共享），或者在这里运行 `maillens sync`。 |
+| **在 Outlook 中打开**按钮没有出现，或者提示无法打开 | 它只给邮箱主人，并且只在运行 MailLens 的那台电脑上（通过 nginx 时也一样：nginx 在 `X-Forwarded-For` 里传来的地址必须是那台电脑的地址）。Outlook 必须在与 maillens 相同的权限级别上运行，邮件还必须在里面：已从 Outlook 中移除的 `.pst` 里的邮件不在其中。主人看不到按钮时，日志会对每个地址说一次（`Open in Outlook is not offered ... client=<地址>`）。 |
+| 点击 Excel、Word 或 PowerPoint 附件没有反应，或者 Office 报告找不到文件 | 浏览器问是否打开该程序时被回答了"否"，或者没有安装 Office（文件名旁边的箭头可以保存文件）。链接十分钟后失效（再点一次），而且 Office 必须能用与浏览器相同的主机名访问到 `/maillens/office/` 之下的页面（在那里要求登录的代理会挡住它）。 |
 | 某个词没有结果 | "the"、"after" 这类词会被忽略；换一个词，或者在页面提示排序被截断时改为按最新排序。 |
 | 没有人员头像，只有首字母 | 页面是用程序自己的地址打开的，而不是通过反向代理、用 Dash 应用的主机名打开的（头像在那个主机名之下），`web.photo_url_template` 为空，或者这个人没有头像。 |
 | 邮件显示为文字，而不是它在 Outlook 中的样子 | 它的排版尚未读取（主人的状态里会说明还有多少封在等待）、它是纯文本邮件、它的 HTML 超过 `sync.body_max_chars`，或者没有设置 `attachments.dir`。 |
@@ -497,7 +537,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 ## 限制
 
-只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；"在 Outlook 中打开"是尽力而为的链接；有登录的页面只按邮箱地址把人与邮件对应起来，所以发给他所在的通讯组列表的邮件不算他的，而且在收件人阶段完成之前（升级到 0.1.4 之后），人们能看到的邮件比最终的少。邮件的排版只有在设置了 `attachments.dir` 时才会显示（否则邮件只显示文字），其他网站的图片绝不加载，邮件是否未读只给邮箱主人看。完整列表见 `docs/design.md` 和 `docs/web.md`。
+只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；"在 Outlook 中打开"只在运行 MailLens 的那台电脑上对邮箱主人有效，要求 Outlook 正在运行、邮件还在里面；有登录的页面只按邮箱地址把人与邮件对应起来，所以发给他所在的通讯组列表的邮件不算他的，而且在收件人阶段完成之前（升级到 0.1.4 之后），人们能看到的邮件比最终的少。邮件的排版只有在设置了 `attachments.dir` 时才会显示（否则邮件只显示文字），其他网站的图片绝不加载，邮件是否未读只给邮箱主人看。完整列表见 `docs/design.md` 和 `docs/web.md`。
 
 ## 开发
 

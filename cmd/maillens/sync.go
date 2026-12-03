@@ -311,6 +311,11 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	opt := web.Options{
 		Reader: db, Log: log, PageSize: cfg.Web.PageSize, Version: version.Version, BasePath: cfg.Web.BasePath,
 		AllowedHosts: cfg.Web.AllowedHosts, PhotoURLTemplate: cfg.Web.PhotoURLTemplate,
+		OpenMessage: outlookOpener(cfg, log),
+		Office: web.OfficeOptions{
+			Enabled: cfg.Web.OfficeOpen.Enabled, Mode: cfg.Web.OfficeOpen.Mode,
+			Excel: cfg.Web.OfficeOpen.Excel, Word: cfg.Web.OfficeOpen.Word, PowerPoint: cfg.Web.OfficeOpen.PowerPoint,
+		},
 	}
 	if cfg.Auth.Enabled {
 		stack, err := openAuth(ctx, cfg, log)

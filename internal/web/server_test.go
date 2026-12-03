@@ -324,7 +324,7 @@ func TestMessageEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || rec.Code != 200 {
 		t.Fatalf("%d %v %s", rec.Code, err, rec.Body)
 	}
-	if m.Subject != "Hello" || m.Body != "Hi there" || m.Attachments != "a.pdf" || m.OutlookURL != "outlook:ENTRY" || m.BodyCut || m.Cc != "Ben" {
+	if m.Subject != "Hello" || m.Body != "Hi there" || m.Attachments != "a.pdf" || m.OpenOutlook || m.BodyCut || m.Cc != "Ben" {
 		t.Errorf("message: %+v", m)
 	}
 	if m.Bcc != "Cleo" {

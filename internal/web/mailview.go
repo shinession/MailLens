@@ -43,13 +43,21 @@ func setMailDocumentHeaders(h http.Header) {
 	h.Set("Cache-Control", "private, no-store")
 }
 
+// wantsDark says whether the document of a mail is asked for the dark page (?theme=dark): the page asks for it when it is in
+// its dark theme and the person has not asked for the mail as it was written. Anything else is the white page.
+func wantsDark(r *http.Request) bool { return r.URL.Query().Get("theme") == "dark" }
+
 // frameNotice answers a request for the document of a mail with a small document of our own text (it is shown inside the
 // frame, so the person sees what is wrong).
 func frameNotice(w http.ResponseWriter, r *http.Request, status int, key string) {
 	setMailDocumentHeaders(w.Header())
 	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><body style="margin:0;padding:12px 16px;font:14px/1.45 'Segoe UI','Microsoft YaHei UI',Arial,sans-serif;color:#667">%s`,
-		html.EscapeString(i18n.T(r.Context(), key, nil)))
+	scheme, back, ink := "light", "#fff", "#667"
+	if wantsDark(r) {
+		scheme, back, ink = "dark", "#222", "#a9b0bd"
+	}
+	_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="%s"><body style="margin:0;padding:12px 16px;background:%s;font:14px/1.45 'Segoe UI','Microsoft YaHei UI',Arial,sans-serif;color:%s">%s`,
+		scheme, back, ink, html.EscapeString(i18n.T(r.Context(), key, nil)))
 }
 
 // messageHTML shows a message the way it looked in Outlook: its HTML, with the pictures that came with it put inside and
@@ -86,6 +94,7 @@ func (s *Server) messageHTML(w http.ResponseWriter, r *http.Request, who access.
 	}
 
 	res := mailhtml.Render(doc.HTML, mailhtml.Options{
+		Dark:  wantsDark(r),
 		Image: s.pictureLoader(doc.Inline),
 		Notice: func(r2 mailhtml.Result) string {
 			switch {

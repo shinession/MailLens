@@ -19,6 +19,7 @@
   var page = 1;
   var unreadOnly = false;
   var searchToken = 0; // a slow answer must not overwrite a newer one
+  var viewing = null; // the message in the viewer: { id, htmlURL (null when it is shown as text), original (its own colours) }
   var PEOPLE_SHOWN = 6; // a list of recipients shows this many people, and a button for the rest
 
   // ---- helpers -------------------------------------------------------------------------------------------------
@@ -233,10 +234,11 @@
         note.textContent = t('msg.body_cut');
         note.hidden = false;
       }
+      viewing = { id: m.id, htmlURL: m.html_url && !m.fetch_failed ? m.html_url : null, original: false };
       showBody(m);
       var open = $('open-outlook');
-      open.hidden = !m.outlook_url;
-      if (m.outlook_url) { open.href = m.outlook_url; }
+      open.hidden = !m.open_outlook; // the owner, on the computer that runs the program, for a message that has an Outlook item
+      open.disabled = false;
       var v = $('viewer');
       v.hidden = false;
       v.scrollTop = 0;
@@ -251,17 +253,40 @@
   function showBody(m) {
     var frame = $('v-frame');
     var pre = $('v-body');
-    if (m.html_url && !m.fetch_failed) {
+    if (viewing && viewing.htmlURL) {
       pre.hidden = true;
       pre.textContent = '';
       frame.hidden = false;
-      frame.src = m.html_url;
+      loadFrame();
     } else {
       frame.hidden = true;
       frame.src = 'about:blank';
       pre.hidden = false;
       pre.textContent = m.body;
+      updateColorsButton();
     }
+  }
+
+  // The page is dark when the person (or the system) says so; the mail is written for a white page, so on a dark page the
+  // server changes its colours to fit, unless the person asked for the mail as it was written.
+  function pageTheme() { return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'; }
+
+  function loadFrame() {
+    var theme = viewing.original ? 'light' : pageTheme();
+    var frame = $('v-frame');
+    frame.classList.toggle('dark', theme === 'dark'); // the colour behind the frame while the document loads
+    frame.src = viewing.htmlURL + (viewing.htmlURL.indexOf('?') < 0 ? '?' : '&') + 'theme=' + theme;
+    updateColorsButton();
+  }
+
+  // The button that switches between the colours of the dark theme and the ones the mail was written with. It is there for a
+  // mail that is shown as a document, on a dark page: nowhere else is there a choice.
+  function updateColorsButton() {
+    var btn = $('v-colors');
+    btn.hidden = !(viewing && viewing.htmlURL && pageTheme() === 'dark');
+    if (btn.hidden) { return; }
+    btn.textContent = t(viewing.original ? 'msg.colors_dark' : 'msg.colors_original');
+    btn.title = t(viewing.original ? 'msg.colors_dark_title' : 'msg.colors_original_title');
   }
 
   // What became of an attachment, in words.
@@ -287,9 +312,27 @@
       var li = el('li');
       if (a.url) {
         var link = el('a', '', a.name);
-        link.href = a.url;
-        link.setAttribute('download', '');
+        link.href = a.url; // without a script a click is the download
+        if (a.open === 'pdf') {
+          link.href = a.open_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.title = t('msg.att_open_pdf');
+        } else if (a.open) {
+          link.title = t('msg.att_open_in', { app: t('msg.app_' + a.open) });
+          link.addEventListener('click', function (ev) { ev.preventDefault(); openInOffice(a); });
+        } else {
+          link.setAttribute('download', '');
+        }
         li.append(link);
+        if (a.open) { // a file that a click opens can still be saved
+          var save = el('a', 'ml-att-save', '↓');
+          save.href = a.url;
+          save.setAttribute('download', '');
+          save.title = t('msg.att_download');
+          save.setAttribute('aria-label', t('msg.att_download') + ': ' + a.name);
+          li.append(' ', save);
+        }
       } else {
         li.append(el('span', '', a.name));
       }
@@ -305,9 +348,41 @@
     meta.append(el('dt', '', t('msg.attachments')), dd);
   }
 
+  // A click on an Excel, Word or PowerPoint attachment: the server makes a link that is good for ten minutes, and the address
+  // scheme of the program hands it over (ms-excel:ofv|u|<address of the file>). The browser may ask whether to open the
+  // program. Where nothing opens (the program is not installed), the arrow next to the name is the download.
+  function openInOffice(a) {
+    d.toast(t('msg.att_office_opening', { app: t('msg.app_' + a.open) }), 'ok');
+    d.call('POST', a.open_url).then(function (r) {
+      var go = document.createElement('a'); // a click on a link leaves this page where it is, whatever the browser does with the address
+      go.href = r.launch + new URL(r.path, window.location.href).href;
+      document.body.append(go);
+      go.click();
+      go.remove();
+    }, function (e) {
+      if (e.status === 401) { window.location.assign(d.loginURL(null, e.code === 'no_access' ? 'error=no_access' : 'expired=1')); return; }
+      d.toast(e.message, 'err');
+    });
+  }
+
+  // "Open in Outlook": the program opens the message in a window of the Outlook of the computer it runs on.
+  function openInOutlook() {
+    if (!viewing) { return; }
+    var btn = $('open-outlook');
+    btn.disabled = true;
+    d.call('POST', d.base + '/api/message/' + viewing.id + '/open').then(function () {
+      d.toast(t('msg.outlook_opened'), 'ok');
+    }, function (e) {
+      if (e.status === 401) { window.location.assign(d.loginURL(null, e.code === 'no_access' ? 'error=no_access' : 'expired=1')); return; }
+      d.toast(e.message, 'err');
+    }).then(function () { btn.disabled = false; });
+  }
+
   function closeViewer() {
     $('viewer').hidden = true;
     $('v-frame').src = 'about:blank'; // nothing of the mail stays loaded behind the closed panel
+    viewing = null;
+    updateColorsButton();
   }
 
   // ---- the footer and the details of the index -----------------------------------------------------------------
@@ -378,6 +453,14 @@
   $('prev').addEventListener('click', function () { runSearch(page - 1); window.scrollTo(0, 0); });
   $('next').addEventListener('click', function () { runSearch(page + 1); window.scrollTo(0, 0); });
   $('close-viewer').addEventListener('click', closeViewer);
+  $('open-outlook').addEventListener('click', openInOutlook);
+  $('v-colors').addEventListener('click', function () {
+    if (viewing && viewing.htmlURL) { viewing.original = !viewing.original; loadFrame(); }
+  });
+  // a message that is open follows the theme when the person switches it
+  new MutationObserver(function () {
+    if (viewing && viewing.htmlURL) { viewing.original = false; loadFrame(); }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   $('clear').addEventListener('click', clearAll);
   if (fields.unread) {
     fields.unread.addEventListener('click', function () { setUnread(!unreadOnly); runSearch(1); });

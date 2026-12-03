@@ -260,8 +260,8 @@ func TestTheOwnerOfTheMailboxSeesEverything(t *testing.T) {
 	var m messageDTO
 	rec := e.get(base+"/api/message/10", sid)
 	decode(t, rec, &m)
-	if rec.Code != 200 || m.Subject != "Not for Una" || m.OutlookURL != "outlook:ENTRY" {
-		t.Errorf("the owner reads every message and may open it in Outlook: %d %+v", rec.Code, m)
+	if rec.Code != 200 || m.Subject != "Not for Una" {
+		t.Errorf("the owner reads every message: %d %+v", rec.Code, m)
 	}
 	m = messageDTO{}
 	decode(t, e.get(base+"/api/message/9", sid), &m)
@@ -340,8 +340,8 @@ func TestWhatThePersonSeesOfAMessage(t *testing.T) {
 	if rec.Code != 200 || m.Subject != "Hello" || m.Body != "Hi there" {
 		t.Fatalf("a message they are part of: %d %s", rec.Code, rec.Body)
 	}
-	if m.OutlookURL != "" || strings.Contains(rec.Body.String(), "ENTRY") || strings.Contains(rec.Body.String(), "outlook:") {
-		t.Errorf("only the owner can open a message in Outlook: %s", rec.Body)
+	if m.OpenOutlook || strings.Contains(rec.Body.String(), "ENTRY") || strings.Contains(rec.Body.String(), "open_outlook") {
+		t.Errorf("only the owner can open a message in Outlook, and nobody is told how Outlook knows it: %s", rec.Body)
 	}
 	if m.Bcc != "" || strings.Contains(rec.Body.String(), "Cleo") || strings.Contains(rec.Body.String(), "cleo@") {
 		t.Errorf("somebody who is not in the Bcc list does not see it: %s", rec.Body)

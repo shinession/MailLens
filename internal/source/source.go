@@ -127,6 +127,9 @@ var (
 	ErrPartial = errors.New("incomplete result")
 	// ErrGone means the item was deleted or moved between the scan and the read.
 	ErrGone = errors.New("item no longer exists")
+	// ErrNoStore means the data file that holds the item is not open in the source (a .pst file that was taken out of the
+	// Outlook profile, for instance).
+	ErrNoStore = errors.New("the data file of the item is not open")
 	// ErrNoFilter means the source cannot scan by modification time.
 	ErrNoFilter = errors.New("the source cannot filter by modification time")
 )

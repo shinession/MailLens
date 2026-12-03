@@ -134,6 +134,31 @@ type Web struct {
 	// PhotoURLTemplate is where the pictures of people are, {ee_code} is replaced by the employee code. It must be an
 	// address below the same host (the page only loads pictures from itself). Empty shows the initials only.
 	PhotoURLTemplate string `json:"photo_url_template"`
+	// OfficeOpen lets a click on the name of an Excel, Word or PowerPoint attachment open it in that program.
+	OfficeOpen OfficeOpen `json:"office_open"`
+}
+
+// OfficeOpen is the opening of attachments in Office. The page asks this program for a link that is good for ten minutes
+// and hands it to Office through the address scheme of the program (ms-excel:, ms-word: or ms-powerpoint:), the way the
+// Dash application does. It needs the Office programs on the computer of the person who reads the mail, and
+// attachments.dir.
+type OfficeOpen struct {
+	Enabled bool `json:"enabled"`
+	// Mode is how Office opens the file: "ofv" (view: the file is only read) or "ofe" (edit). A file that is opened from an
+	// address is a copy, so what is edited is not saved back into the mail either way.
+	Mode string `json:"mode"`
+	// Excel, Word and PowerPoint are the file types (the extension, lower case, without the dot) that open in each
+	// program. The lists are those of the Dash application. A type that is in none of them is downloaded.
+	Excel      []string `json:"excel"`
+	Word       []string `json:"word"`
+	PowerPoint []string `json:"powerpoint"`
+}
+
+// DefaultOfficeTypes are the file types that the Dash application opens in Office (EXTENSION_DICT of its configuration).
+var DefaultOfficeTypes = struct{ Excel, Word, PowerPoint []string }{
+	Excel:      []string{"xlsx", "xls", "csv", "xlsm", "xlsb", "xltx", "xltm", "xlt", "xlam", "xla", "xlw", "xlr", "xlk"},
+	Word:       []string{"doc", "docx", "docm", "dot", "dotm", "dotx", "odt", "rtf", "wps", "xml", "xps"},
+	PowerPoint: []string{"ppt", "pptx", "ppsx", "pptm", "potx", "potm", "ppsm", "pps", "ppam", "ppa"},
 }
 
 // Search tunes the queries.
@@ -164,6 +189,10 @@ func Default() Config {
 		Web: Web{
 			Listen: "127.0.0.1:8765", PageSize: 50,
 			TrustedProxies: []string{"127.0.0.1", "::1"}, PhotoURLTemplate: DefaultPhotoURLTemplate,
+			OfficeOpen: OfficeOpen{
+				Enabled: true, Mode: "ofv", Excel: slices.Clone(DefaultOfficeTypes.Excel), Word: slices.Clone(DefaultOfficeTypes.Word),
+				PowerPoint: slices.Clone(DefaultOfficeTypes.PowerPoint),
+			},
 		},
 		Auth: Auth{
 			SessionHours: 24, PasswordLogin: true, SSORequireSameIP: true,

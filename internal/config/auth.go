@@ -94,6 +94,13 @@ func (c *Config) normalizeWebAndAuth() {
 		c.Web.TrustedProxies[i] = strings.TrimSpace(p)
 	}
 	c.Web.PhotoURLTemplate = strings.TrimSpace(c.Web.PhotoURLTemplate)
+	o := &c.Web.OfficeOpen
+	o.Mode = strings.ToLower(strings.TrimSpace(o.Mode))
+	for _, list := range []*[]string{&o.Excel, &o.Word, &o.PowerPoint} {
+		for i, e := range *list {
+			(*list)[i] = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e), "."))
+		}
+	}
 	a := &c.Auth
 	a.OwnerEmail = strings.ToLower(strings.TrimSpace(a.OwnerEmail))
 	a.DashAPIURL = strings.TrimSpace(a.DashAPIURL)
@@ -145,6 +152,29 @@ func (c *Config) validateWeb() error {
 	if t := w.PhotoURLTemplate; t != "" {
 		if !strings.HasPrefix(t, "/") || strings.HasPrefix(t, "//") || strings.Contains(t, `\`) || !strings.Contains(t, "{ee_code}") {
 			return fmt.Errorf("web.photo_url_template %q must be an address below this host that contains {ee_code}, for example %s", t, DefaultPhotoURLTemplate)
+		}
+	}
+	return w.OfficeOpen.validate()
+}
+
+var officeTypeRe = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
+
+// validate checks the opening of attachments in Office: the mode, and that every file type is written as a bare extension and
+// is in one list only (a file cannot open in two programs).
+func (o OfficeOpen) validate() error {
+	if o.Mode != "ofv" && o.Mode != "ofe" {
+		return fmt.Errorf("web.office_open.mode %q must be ofv (view) or ofe (edit)", o.Mode)
+	}
+	seen := map[string]string{}
+	for app, list := range map[string][]string{"excel": o.Excel, "word": o.Word, "powerpoint": o.PowerPoint} {
+		for _, e := range list {
+			if !officeTypeRe.MatchString(e) {
+				return fmt.Errorf("web.office_open.%s: %q must be a file type such as xlsx (letters and digits, no dot)", app, e)
+			}
+			if other, dup := seen[e]; dup {
+				return fmt.Errorf("web.office_open: the file type %q is in %s and in %s: it can open in one program only", e, other, app)
+			}
+			seen[e] = app
 		}
 	}
 	return nil

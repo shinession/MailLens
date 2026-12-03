@@ -31,6 +31,63 @@ func TestParseKeepsDefaultsForMissingKeysAndRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestOpeningAttachmentsInOfficeIsOnByDefaultAsAViewWithTheTypesOfDash(t *testing.T) {
+	cfg, err := parse([]byte(`{"postgres": {"password": "pw"}}`), filepath.Join(t.TempDir(), "config", "maillens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := cfg.Web.OfficeOpen
+	if !o.Enabled || o.Mode != "ofv" {
+		t.Errorf("on, and as a view: the file is a copy and nothing is saved back: %+v", o)
+	}
+	for prog, c := range map[string]struct{ got, want []string }{
+		"excel": {o.Excel, DefaultOfficeTypes.Excel}, "word": {o.Word, DefaultOfficeTypes.Word}, "powerpoint": {o.PowerPoint, DefaultOfficeTypes.PowerPoint},
+	} {
+		if strings.Join(c.got, " ") != strings.Join(c.want, " ") || len(c.got) < 8 {
+			t.Errorf("%s: %v", prog, c.got)
+		}
+	}
+	// the lists are copies: a change of the configuration of one program does not reach the defaults
+	cfg.Web.OfficeOpen.Excel[0] = "changed"
+	if DefaultOfficeTypes.Excel[0] != "xlsx" || Default().Web.OfficeOpen.Excel[0] != "xlsx" {
+		t.Error("the defaults were changed through a configuration")
+	}
+
+	// a file changes what it names and keeps the rest
+	cfg, err = parse([]byte(`{"postgres": {"password": "pw"}, "web": {"office_open": {"mode": " OFE ", "word": [".DOCX", " rtf "], "excel": []}}}`),
+		filepath.Join(t.TempDir(), "config", "maillens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o = cfg.Web.OfficeOpen
+	if !o.Enabled || o.Mode != "ofe" || strings.Join(o.Word, " ") != "docx rtf" || len(o.Excel) != 0 || len(o.PowerPoint) != len(DefaultOfficeTypes.PowerPoint) {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestOpeningAttachmentsInOfficeIsCheckedWhenTheFileIsLoaded(t *testing.T) {
+	for name, c := range map[string]struct{ json, want string }{
+		"a mode that is none":      {`{"mode": "view"}`, "ofv"},
+		"an empty mode":            {`{"mode": ""}`, "ofv"},
+		"a type with a dot inside": {`{"excel": ["x.lsx"]}`, "x.lsx"},
+		"a type with a slash":      {`{"word": ["../doc"]}`, "web.office_open.word"},
+		"an empty type":            {`{"word": [""]}`, "web.office_open.word"},
+		"a type that is too long":  {`{"word": ["abcdefghijk"]}`, "abcdefghijk"},
+		"one type in two programs": {`{"excel": ["csv"], "word": ["csv"]}`, "csv"},
+		"an unknown key":           {`{"pdf": ["pdf"]}`, "pdf"},
+	} {
+		_, err := parse([]byte(`{"postgres": {"password": "pw"}, "web": {"office_open": `+c.json+`}}`), filepath.Join(t.TempDir(), "config", "maillens.json"))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// switched off, and with no types at all, is a valid way of not opening anything in Office
+	if _, err := parse([]byte(`{"postgres": {"password": "pw"}, "web": {"office_open": {"enabled": false, "excel": [], "word": [], "powerpoint": []}}}`),
+		filepath.Join(t.TempDir(), "config", "maillens.json")); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestParseToleratesByteOrderMarkAndResolvesTheLogFolder(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config", "maillens.json")

@@ -63,7 +63,10 @@ type messageDTO struct {
 	BodyCut        bool   `json:"body_cut"` // the stored body was cut at sync time, or is cut for this view
 	FetchFailed    bool   `json:"fetch_failed"`
 	FetchError     string `json:"fetch_error,omitempty"` // what went wrong in Outlook: for the owner only
-	OutlookURL     string `json:"outlook_url,omitempty"` // opens the item in the Outlook of this computer: for the owner only
+	// OpenOutlook says that the message can be opened in the Outlook of this computer (POST {base}/api/message/{id}/open): it is
+	// the owner's Outlook, and the window opens on the screen of the computer that runs this program, so it is offered to the owner
+	// when the page is open on that computer.
+	OpenOutlook bool `json:"open_outlook,omitempty"`
 
 	// The people of the message as the page shows them. To and Cc are what everybody who can see the message got; the Bcc
 	// list is the owner's (the owner sees all of it, anybody else only themselves). The text fields above stay as they were.
@@ -87,6 +90,11 @@ type attachmentDTO struct {
 	SizeBytes int64  `json:"size_bytes"`
 	State     string `json:"state"` // saved, skipped_type, skipped_size, link or error
 	URL       string `json:"url,omitempty"`
+	// Open says what a click on the name does instead of a download: "excel", "word" or "powerpoint" open the file in that
+	// program (OpenURL is where to ask for the link, see officeLink), "pdf" shows it in a tab of the browser (OpenURL is the
+	// address of that). Empty: the click is the download. Only a file that can be downloaded has it.
+	Open    string `json:"open,omitempty"`
+	OpenURL string `json:"open_url,omitempty"`
 }
 
 // statusDTO is the state of the index, for the owner of the mailbox.
@@ -170,13 +178,6 @@ func SnippetHTML(raw string) string {
 	esc := html.EscapeString(raw)
 	esc = strings.ReplaceAll(esc, model.MarkStart, "<mark>")
 	return strings.ReplaceAll(esc, model.MarkEnd, "</mark>")
-}
-
-func outlookURL(entryID string) string {
-	if entryID == "" {
-		return ""
-	}
-	return "outlook:" + entryID
 }
 
 // scopeKey names a scope for the caches: the answer for the owner is not the answer for somebody else. Every address
@@ -361,7 +362,12 @@ func (s *Server) apiMessage(w http.ResponseWriter, r *http.Request, who access.P
 		out.HTMLURL = s.base + "/api/message/" + strconv.FormatInt(m.ID, 10) + "/html"
 	}
 	if who.Admin {
-		out.FetchError, out.OutlookURL = m.FetchError, outlookURL(m.EntryID)
+		out.FetchError = m.FetchError
+		if s.opt.OpenMessage != nil && m.EntryID != "" {
+			if out.OpenOutlook = s.fromThisComputer(r); !out.OpenOutlook {
+				s.noteNotHere(r)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -383,6 +389,7 @@ func (s *Server) attachmentFiles(ctx context.Context, who access.Principal, m mo
 		if a.UID != "" && s.opt.Files != nil {
 			if _, there := s.opt.Files.Size(a.UID); there {
 				d.URL = s.base + "/attachment/" + strconv.FormatInt(m.ID, 10) + "/" + strconv.Itoa(a.Position)
+				d.Open, d.OpenURL = s.openWith(m.ID, a.Position, a.FileName, d.URL)
 			}
 		}
 		out = append(out, d)
@@ -409,8 +416,9 @@ func downloadName(name string) string {
 	return out
 }
 
-// attachment hands out the saved file of an attachment of a message the person may see. It is only ever sent as a
-// download, never shown by the browser.
+// attachment hands out the saved file of an attachment of a message the person may see. It is sent as a download, which is
+// never shown by the browser; the one exception is a PDF file that the page asks to show (inline=1): it is sent as a PDF, for
+// the viewer of the browser, when it starts like one. Whatever else a file is called, it stays a download.
 func (s *Server) attachment(w http.ResponseWriter, r *http.Request, who access.Principal) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	pos, err2 := strconv.Atoi(r.PathValue("pos"))
@@ -458,6 +466,14 @@ func (s *Server) attachment(w http.ResponseWriter, r *http.Request, who access.P
 			return
 		}
 		h := w.Header()
+		if r.URL.Query().Get("inline") == "1" && fileType(a.FileName) == "pdf" && looksLikePDF(f) {
+			h.Set("Content-Type", "application/pdf")
+			if cd := mime.FormatMediaType("inline", map[string]string{"filename": downloadName(a.FileName)}); cd != "" {
+				h.Set("Content-Disposition", cd)
+			}
+			http.ServeContent(w, r, "", fi.ModTime(), f)
+			return
+		}
 		h.Set("Content-Type", "application/octet-stream")
 		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": downloadName(a.FileName)}); cd != "" {
 			h.Set("Content-Disposition", cd)

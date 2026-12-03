@@ -26,7 +26,7 @@ The index holds the text of all of the user's mail.
 - Never write subjects, bodies, addresses (not even those of the signed-in person), attachment names or query strings to logs, error messages or test output. Counts, folder paths, error codes, the employee code (`ee`) of a person and the id of a message are fine.
 - Tests use invented mail and invented people only (`example.com`). Never put real mail or real people into the repository, a test, a document or a commit message.
 - Another agent that is asked for help (a review, a design, a piece of work) gets no mail, no configuration, no logs and no attachments: only a snapshot of files that could be committed to this repository (5.1).
-- The attachment folder (`attachments.dir`) holds the files of the user's attachments, which are as private as the mail. It is never inside the repository (the example setting is empty), nothing but the web page hands the files out, only to a person who may see the message they belong to and only as a download, and nothing in this program opens, runs or sends them.
+- The attachment folder (`attachments.dir`) holds the files of the user's attachments, which are as private as the mail. It is never inside the repository (the example setting is empty), nothing but the web page hands the files out, only to a person who may see the message they belong to, as a download, as a PDF for the viewer of the browser (only when the file starts like one) or, for the Excel, Word and PowerPoint types, through a link of ten minutes for one attachment and one person that Office presents without a session (web.md 6.2); nothing in this program opens, runs, converts or sends them anywhere else.
 
 ## 3. Configuration and Secrets
 
@@ -49,7 +49,9 @@ Verify in proportion to the risk: unit tests, then the PostgreSQL tests against 
 - The rules of access (`internal/access`, the scope in `internal/store/pg`, the guards in `internal/web` and `internal/auth`) are tested for the whole matrix: nobody signed in, the administrator, a person, a person without an address, a deactivated account, an account table that cannot be read; for every kind of request (page, search, message, attachment, folders, status). Change them only together with a test that fails without the change.
 - The renderer of mail HTML (`internal/mailhtml`) is tested with hostile and odd input and by fuzzing (`go test -fuzz FuzzRender ./internal/mailhtml`). A rule that is changed needs a case in `TestWhatCanRunIsTakenOut` (or a test of its own), and `problemsIn`, the check of every rendered document, must stay at least as strict as the rules. Real mail may be used for this only in a scratch schema and a scratch attachment folder, and only counts are reported.
 - The COM adapter (`internal/source/outlook`) can only be exercised against a running Outlook at the same privilege level; the pure parts (`convert.go`) are unit tested. Say clearly what was run against a real Outlook and what was not.
-- Code that writes to Outlook (creating, moving, deleting mail) exists only in `internal/source/outlook/*_windows_test.go`, behind `MAILLENS_TEST_OUTLOOK=1`, and works on the scratch store only (10.9). The program itself only reads Outlook.
+- Code that writes to Outlook (creating, moving, deleting mail) exists only in `internal/source/outlook/*_windows_test.go`, behind `MAILLENS_TEST_OUTLOOK=1`, and works on the scratch store only (10.9). The program itself only reads Outlook, with one exception: "Open in Outlook" displays an item in a window (`Show`, 10.26).
+- The calls that act outside the page, `POST /api/message/{id}/open` and the link for Office (`POST .../attachment/{pos}/office`, `GET /office/{token}/{name}`), are in the access matrix like the reads: nobody signed in, the owner, a person, the owner at another computer, a request without the header of the script of the page or from another site, a message outside the scope, and the page without a sign-in. Take each protection out in turn and see a test fail; a test that stays green proves nothing.
+- The dark version of a mail (`internal/mailhtml/dark.go`) is tested with sweeps of colours (contrast, lightness, hue), a table of the ways a colour is written and the hostile inputs on the dark document. The numbers do not show a bad palette: when the mapping changes, look at invented mail (a Word mail, a newsletter) in a browser, in both themes.
 - Do not modify or weaken a test to hide a real failure.
 
 ### 5.1 Calling other agents
@@ -220,6 +222,18 @@ The HTML refers to a picture as `cid:<id>`, and the attachment that has that id 
 
 The last statement of migration 4 clears the watermarks and the time of the last complete scan, so that the next run scans every folder completely and learns which mail is unread; with a large `.pst` that is the cost of the first run (minutes of Outlook being busy answering). The layout of the mail that is indexed already is read by a pass of the sync afterwards (about 10 messages per second on a cached mailbox, hours for a large index), newest first, in the time slices of `attachments.slice_minutes`; until then a mail is shown as text. The HTML is kept in the database (15 KB on average per mail) and the pictures in the attachment folder, so look at the free space before an update. Without `attachments.dir` the pass does not run.
 
+### 10.26 Opening a message in Outlook is not reading it
+
+`Show` (`internal/source/outlook/show_windows.go`) takes the item with `GetItemFromID` and calls `Display`. (1) The window is a real window on the screen of the computer that runs the program, so the button is for the owner, on that computer, and a test of it must not leave windows behind: a live test counts the windows in `Application.Inspectors` before and after, finds the new one by the entry id that **the item reports**, and closes only a window that was not there before; the windows of the person are never touched (a first version of the test could not find its window, left it open, and had to clean up after itself). (2) The entry id of the bulk table (48 hexadecimal characters in the test) and the one an item reports (140) are not the same text; `GetItemFromID` takes the first, and a comparison of ids has to use the second. (3) Outlook may treat the opening as the person reading the message: an unread message may be marked read (not tried: the live test used a mail that was read already; do the same, and never open an unread mail to test). (4) Outlook must be running at the privilege level of the program; the button never starts it. (5) The window may come up behind the browser; the program only asks the inspector to activate.
+
+### 10.27 Office fetches a file by itself, and has no cookie
+
+The Dash application opens a file in Office by handing it an address through `ms-excel:ofe|u|<address>`, and Office downloads the file itself. The download of this program needs a session, which Office does not have, so the page first asks for a link (`POST`) and the program keeps a random token in memory for ten minutes, for one attachment and one person. Things that matter: the last part of the address must be the file name with its extension (Office finds the type by it; the server ignores it); the address goes through the reverse proxy and into its log, which is why the token lives for ten minutes only; the answer has no `Content-Disposition`, like the files of the Dash application (whether Office refuses one with `attachment` was not tried); the type of the answer comes from a table of the Office types and is an octet stream for everything else, never `text/html`, `text/xml` or `image/svg+xml`, whatever the list in the configuration says; the link is checked again against the account when it is used. The address scheme is registered by Office on the computer of the reader (`ms-excel`, `ms-word`, `ms-powerpoint`); `outlook:` is not registered by Outlook, which is why the first "Open in Outlook" did nothing.
+
+### 10.28 The dark version of a mail changes colours by what they are used for
+
+Colours are changed in OKLab, as text, background or border (`internal/mailhtml/dark.go`). Things that were found while building it: (1) a colour that suits the dark page already has to come back **exactly** as it was; a first version that rebuilt every colour turned a navy `#003366` into `#093461`. (2) The lightness of OKLab is not the contrast of WCAG: a violet or a blue at the same lightness as a grey is a good deal darker, so the text colours keep a contrast of 4.7 against the page as well (the sweep of the tests found `#e10fff` at 4.34). (3) Keep the page colour out of a cycle: the text function needs it and it is made by the background function, so the background is a function of its own (Go refuses an initialisation cycle). (4) The attributes of old HTML (`bgcolor="FFFFFF"` without the sign) are read the way a browser reads them (the rules for a legacy colour value), or the colour that is changed is not the one that was shown. (5) A picture is not a colour: a black logo on a transparent ground stays black on the dark page; the button for the original colours is the answer, not a filter.
+
 ---
 
 # 中文
@@ -242,7 +256,7 @@ The last statement of migration 4 clears the watermarks and the time of the last
 - 不要把主题、正文、地址（包括已登录者自己的地址）、附件名或查询字符串写进日志、错误信息或测试输出。数量、文件夹路径、错误码、某人的工号（`ee`）和邮件的 id 可以写。
 - 测试只用虚构的邮件和虚构的人（`example.com`）。不要把真实邮件或真实的人放进仓库、测试、文档或提交信息。
 - 被请求帮忙（审查、设计、做一部分工作）的其他 agent 拿不到邮件、配置、日志和附件：只能拿到可以提交到本仓库的文件的快照（5.1）。
-- 附件文件夹（`attachments.dir`）里是用户附件的文件，与邮件一样属于隐私。它绝不放在仓库里（示例配置里是空的），只有网页能把文件交出去，只交给能看到所属邮件的人，而且只作为下载；本程序里没有任何东西会打开、运行或发送它们。
+- 附件文件夹（`attachments.dir`）里是用户附件的文件，与邮件一样属于隐私。它绝不放在仓库里（示例配置里是空的），只有网页能把文件交出去，只交给能看到所属邮件的人，方式是：作为下载，作为给浏览器查看器的 PDF（只在文件开头确实像 PDF 时），或者（Excel、Word、PowerPoint 类型）通过一个十分钟有效、只对一个附件和一个人有效、由 Office 不带会话出示的链接（web.md 6.2）；本程序里没有任何东西会在别处打开、运行、转换或发送它们。
 
 ## 3. 配置与机密
 
@@ -265,7 +279,9 @@ The last statement of migration 4 clears the watermarks and the time of the last
 - 访问规则（`internal/access`、`internal/store/pg` 里的范围、`internal/web` 和 `internal/auth` 里的守卫）要对整个矩阵测试：没有登录的人、管理员、普通人、没有地址的人、已停用的账号、读不出来的账号表；对每一种请求（页面、搜索、邮件、附件、文件夹、状态）。修改它们时，必须同时带一个没有这次修改就会失败的测试。
 - 邮件 HTML 的渲染器（`internal/mailhtml`）用敌意的和怪异的输入以及模糊测试（`go test -fuzz FuzzRender ./internal/mailhtml`）来测试。修改一条规则，要在 `TestWhatCanRunIsTakenOut` 里加一个用例（或写一个单独的测试），而检查每一份渲染结果的 `problemsIn` 至少要和这些规则一样严格。真实邮件只能在临时 schema 和临时附件文件夹里用于这件事，而且只报告数量。
 - COM 适配层（`internal/source/outlook`）只能在与 Outlook 相同权限级别、且 Outlook 正在运行时才能实际运行；纯逻辑部分（`convert.go`）有单元测试。要明确说明哪些对真实 Outlook 运行过，哪些没有。
-- 会写入 Outlook 的代码（创建、移动、删除邮件）只存在于 `internal/source/outlook/*_windows_test.go`，需要 `MAILLENS_TEST_OUTLOOK=1`，并且只对临时存储操作（10.9）。程序本身只读取 Outlook。
+- 会写入 Outlook 的代码（创建、移动、删除邮件）只存在于 `internal/source/outlook/*_windows_test.go`，需要 `MAILLENS_TEST_OUTLOOK=1`，并且只对临时存储操作（10.9）。程序本身只读取 Outlook，只有一个例外："在 Outlook 中打开"会把一个项目显示在窗口里（`Show`，10.26）。
+- 在页面之外起作用的调用，`POST /api/message/{id}/open` 和给 Office 的链接（`POST .../attachment/{pos}/office`、`GET /office/{token}/{name}`），像读取一样放进访问矩阵：没有登录的人、主人、其他人、在另一台电脑上的主人、没有页面脚本请求头或来自其他网站的请求、范围之外的邮件，以及没有登录的页面。把每一项保护逐个拿掉，看有测试失败；一个一直是绿色的测试什么也证明不了。
+- 邮件的深色版本（`internal/mailhtml/dark.go`）用对颜色的扫描（对比度、亮度、色相）、颜色写法的表，以及深色文档上的恶意输入来测试。数字看不出一个糟糕的配色：映射改变时，要在浏览器里、在两种主题下看虚构的邮件（一封 Word 邮件、一封通讯邮件）。
 - 不要为了掩盖真实失败而修改或削弱测试。
 
 ### 5.1 调用其他 agent
@@ -435,3 +451,15 @@ HTML 用 `cid:<id>` 引用图片，具有该 id（`PR_ATTACH_CONTENT_ID`，`0x37
 ### 10.25 迁移 4 让下一次运行扫描一切，排版阶段要花几个小时
 
 迁移 4 的最后一条语句清除水位线和上次完整扫描的时间，所以下一次运行会完整扫描每个文件夹，并得知哪些邮件未读；对于大的 `.pst`，这就是第一次运行的代价（Outlook 要忙于应答几分钟）。已经索引的邮件的排版，随后由同步的一个阶段读取（缓存邮箱上约每秒 10 封，大的索引要几个小时），最新的在前，按 `attachments.slice_minutes` 的时间片进行；在此之前邮件只显示文字。HTML 保存在数据库里（平均每封邮件 15 KB），图片保存在附件文件夹里，所以更新之前要看一下剩余空间。没有 `attachments.dir` 时，这个阶段不会运行。
+
+### 10.26 在 Outlook 中打开一封邮件，不等于读取它
+
+`Show`（`internal/source/outlook/show_windows.go`）用 `GetItemFromID` 取出项目，再调用 `Display`。（1）这个窗口是运行程序的那台电脑屏幕上的真实窗口，所以这个按钮只给主人、只在那台电脑上，而它的测试也不能留下窗口：实机测试会在前后数一数 `Application.Inspectors` 里的窗口，用**项目自己报告的** entry id 找到新窗口，并且只关闭之前不存在的窗口；这个人自己的窗口绝不碰（测试的第一个版本找不到自己的窗口，把它留着没关，只好事后清理）。（2）批量表给出的 entry id（测试里是 48 个十六进制字符）和项目自己报告的（140 个）不是同一段文字；`GetItemFromID` 接受前者，而比较 id 时必须用后者。（3）Outlook 可能把这次打开当作这个人在读邮件：一封未读的邮件可能被标为已读（没有试过：实机测试用的是已经读过的邮件；请照做，绝不要为了测试去打开未读的邮件）。（4）Outlook 必须以与程序相同的权限级别在运行；这个按钮绝不会启动它。（5）窗口可能在浏览器后面出现；程序只是请求查看窗口激活。
+
+### 10.27 Office 自己取文件，而且没有 Cookie
+
+Dash 应用打开 Office 文件的办法，是通过 `ms-excel:ofe|u|<地址>` 把一个地址交给它，由 Office 自己下载文件。本程序的下载需要会话，Office 没有，所以页面先去要一个链接（`POST`），程序把一个随机令牌放在内存里十分钟，只对一个附件和一个人有效。要点：地址的最后一段必须是带扩展名的文件名（Office 靠它判断类型；服务器忽略它）；地址会经过反向代理并进入它的日志，所以令牌只活十分钟；应答没有 `Content-Disposition`，和 Dash 应用的文件一样（Office 是否会拒绝带 `attachment` 的应答，没有试过）；应答的类型来自一张 Office 类型的表，其他一切都是八位字节流，绝不会是 `text/html`、`text/xml` 或 `image/svg+xml`，无论配置里的列表怎么写；链接在使用时会再按账号检查一次。地址方案由 Office 在读邮件的人的电脑上注册（`ms-excel`、`ms-word`、`ms-powerpoint`）；`outlook:` 并不是 Outlook 注册的，这就是第一版的"在 Outlook 中打开"什么也不做的原因。
+
+### 10.28 邮件的深色版本按用途改变颜色
+
+颜色在 OKLab 里改变，按文字、背景或边框分别处理（`internal/mailhtml/dark.go`）。做的过程中发现的事：（1）已经适合深色页面的颜色必须**原样**回来；第一个版本把每个颜色都重建了一遍，把海军蓝 `#003366` 变成了 `#093461`。（2）OKLab 的亮度不是 WCAG 的对比度：同样亮度的紫色或蓝色比灰色暗得多，所以文字颜色与页面还要保持 4.7 的对比度（测试里的扫描发现 `#e10fff` 只有 4.34）。（3）别让页面颜色陷进循环：文字函数需要它，而它由背景函数做出，所以背景是单独的一个函数（Go 不允许初始化循环）。（4）老式 HTML 的属性（不带 `#` 的 `bgcolor="FFFFFF"`）要按浏览器的读法来读（"旧式颜色值的解析规则"），否则被改变的颜色就不是原来显示的那个。（5）图片不是颜色：透明底上的黑色标志在深色页面上仍然是黑的；答案是"原始颜色"按钮，而不是滤镜。

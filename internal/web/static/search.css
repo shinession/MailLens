@@ -72,6 +72,7 @@ input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, 
 }
 .ml-viewer[hidden] { display: none; }
 .ml-viewer-bar { display: flex; justify-content: space-between; gap: .6rem; flex: none; }
+.ml-viewer-tools { display: flex; flex-wrap: wrap; gap: .5rem; }
 .ml-viewer h2 { margin: .9rem 0 .6rem; font-size: 1.2rem; overflow-wrap: anywhere; flex: none; }
 
 .ml-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .45rem .8rem; margin: 0 0 .7rem; font-size: .88rem; flex: none; align-items: start; }
@@ -79,10 +80,14 @@ input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, 
 .ml-meta dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
 .ml-attachments { list-style: none; margin: 0; padding: 0; }
 .ml-attachments li { margin: 0 0 .15rem; }
+/* the arrow next to the name of a file that a click opens: the download of it */
+.ml-att-save { display: inline-block; padding: 0 .35rem; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; line-height: 1.35; }
+.ml-att-save:hover { background: var(--soft); }
 .ml-viewer #v-note { flex: none; margin: 0 0 .6rem; }
 
 /* the message as it looked in Outlook is a document of its own in a frame; the text is the fallback */
 .ml-frame { flex: 1 0 auto; width: 100%; min-height: 24rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.ml-frame.dark { background: #222; } /* what white becomes in a dark mail (internal/mailhtml), so that nothing flashes */
 .ml-body {
   white-space: pre-wrap; overflow-wrap: anywhere; font: .86rem/1.55 var(--mono);
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; margin: 0;

@@ -42,7 +42,14 @@
     "base_path": "",
     "trusted_proxies": ["127.0.0.1", "::1"],
     "allowed_hosts": [],
-    "photo_url_template": "/api/static/hr/{ee_code}.webp"
+    "photo_url_template": "/api/static/hr/{ee_code}.webp",
+    "office_open": {
+      "enabled": true,
+      "mode": "ofv",
+      "excel": ["xlsx", "xls", "csv", "xlsm", "xlsb", "xltx", "xltm", "xlt", "xlam", "xla", "xlw", "xlr", "xlk"],
+      "word": ["doc", "docx", "docm", "dot", "dotm", "dotx", "odt", "rtf", "wps", "xml", "xps"],
+      "powerpoint": ["ppt", "pptx", "ppsx", "pptm", "potx", "potm", "ppsm", "pps", "ppam", "ppa"]
+    }
   },
   "auth": {
     "enabled": false,

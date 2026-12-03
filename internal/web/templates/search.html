@@ -43,7 +43,10 @@
 
 <aside id="viewer" class="ml-viewer" hidden aria-label="{{.T "msg.label"}}">
   <div class="ml-viewer-bar">
-    <a id="open-outlook" class="ml-btn ml-btn-small" href="#" hidden>{{.T "msg.open_outlook"}}</a>
+    <div class="ml-viewer-tools">
+      <button id="open-outlook" type="button" class="ml-btn ml-btn-small" hidden>{{.T "msg.open_outlook"}}</button>
+      <button id="v-colors" type="button" class="ml-btn ml-btn-small" hidden></button>
+    </div>
     <button id="close-viewer" type="button" class="ml-btn ml-btn-small">{{.T "msg.close"}}</button>
   </div>
   <h2 id="v-subject"></h2>

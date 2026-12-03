@@ -74,6 +74,9 @@ type Options struct {
 	// Image returns the picture for a reference in the form of CIDKey. ok is false when there is none (it was never saved,
 	// or it is not a picture of a kind that may be shown).
 	Image func(key string) (Image, bool)
+	// Dark writes the document for the dark theme of the page: the colours that the mail sets are changed to fit a dark page
+	// (see dark.go) and the page behind the mail is dark. Without it the mail is on a white page, as its author saw it.
+	Dark bool
 	// Notice, when it is set, is asked for a line of text once the document is written, with what became of the pictures. A
 	// text that it returns is shown above the mail, in a box of its own, as text: it can say that pictures from other sites
 	// were not loaded. An empty text shows nothing.
@@ -176,11 +179,19 @@ var (
 	cssBadRe    = regexp.MustCompile(`(?i)expression\s*\(|behaviou?r\s*:|-moz-binding\s*:|(?:java|vb)script\s*:|(?:-webkit-)?image-set\s*\(`)
 )
 
-// baseCSS is what the document says before the mail does: a white page like the one of a mail program, so that the mail
-// looks as its author saw it in the dark theme of this site too, and pictures that do not outgrow the frame.
-const baseCSS = `html{background:#fff;color:#000}body{margin:0;padding:12px 16px;font:14px/1.45 Calibri,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",Arial,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}a{color:#0563c1}`
+// pageCSS is what the document says before the mail does, whatever the colours: the margins and the font of a mail program, and
+// pictures that do not outgrow the frame.
+const pageCSS = `body{margin:0;padding:12px 16px;font:14px/1.45 Calibri,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",Arial,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}`
+
+// baseCSS adds a white page like the one of a mail program, so that the mail looks as its author saw it in the dark theme of
+// this site too.
+const baseCSS = `html{background:#fff;color:#000}` + pageCSS + `a{color:#0563c1}`
 
 const prologue = `<meta charset="utf-8"><meta name="color-scheme" content="light"><style>` + baseCSS + `</style>`
+
+// darkPrologue is the same for the dark theme: the page is what white becomes in a dark mail, the text what black becomes.
+var darkPrologue = `<meta charset="utf-8"><meta name="color-scheme" content="dark"><style>html{background:` + darkPage + `;color:` + darkInk +
+	`;color-scheme:dark}` + pageCSS + `a{color:` + darkLink + `}</style>`
 
 // cssLT is how a "<" is written in a style sheet: as the escape of the character, which means the same to a browser and
 // is not markup.
@@ -188,6 +199,7 @@ const cssLT = `\3c `
 
 type renderer struct {
 	opt      Options
+	dk       *darker // changes the colours of the mail for a dark page, nil for the white one
 	out      strings.Builder
 	res      Result
 	images   map[string]string // the data address of a picture by its key, "" for a key that has none
@@ -199,6 +211,9 @@ type renderer struct {
 // Render writes the HTML of a mail as a document for the sandboxed frame.
 func Render(src string, opt Options) Result {
 	r := &renderer{opt: opt, images: map[string]string{}, noteAt: -1}
+	if opt.Dark {
+		r.dk = &darker{}
+	}
 	r.out.Grow(len(src) + 1024)
 	r.out.WriteString("<!doctype html>")
 	l := &lexer{s: src}
@@ -244,7 +259,11 @@ func Render(src string, opt Options) Result {
 	doc := r.out.String()
 	if opt.Notice != nil && r.noteAt >= 0 {
 		if text := strings.TrimSpace(opt.Notice(r.res)); text != "" {
-			doc = doc[:r.noteAt] + noticeOpen + html.EscapeString(text) + "</div>" + doc[r.noteAt:]
+			open := noticeOpen
+			if r.dk != nil {
+				open = noticeOpenDark
+			}
+			doc = doc[:r.noteAt] + open + html.EscapeString(text) + "</div>" + doc[r.noteAt:]
 		}
 	}
 	r.res.Document = doc
@@ -255,13 +274,24 @@ func Render(src string, opt Options) Result {
 // style sheet of the mail could meet it.
 const noticeOpen = `<div style="margin:0 0 12px;padding:6px 10px;border:1px solid #e0c36a;background:#fff8e1;color:#5c4a00;font:13px/1.4 'Segoe UI','Microsoft YaHei UI',Arial,sans-serif">`
 
+// noticeOpenDark is the box of the notice on a dark page.
+const noticeOpenDark = `<div style="margin:0 0 12px;padding:6px 10px;border:1px solid #6b5a22;background:#2d2810;color:#e6d9a2;font:13px/1.4 'Segoe UI','Microsoft YaHei UI',Arial,sans-serif">`
+
+// head is what the document says before the mail does.
+func (r *renderer) head() string {
+	if r.dk != nil {
+		return darkPrologue
+	}
+	return prologue
+}
+
 // ensureHead writes the head of the document, with what comes before the mail, when the mail has not opened one.
 func (r *renderer) ensureHead() {
 	if r.injected {
 		return
 	}
 	r.injected = true
-	r.out.WriteString("<head>" + prologue + "</head>")
+	r.out.WriteString("<head>" + r.head() + "</head>")
 	r.noteAt = r.out.Len() // a mail without a head is all body: the notice goes first
 }
 
@@ -272,7 +302,7 @@ func (r *renderer) start(tok token) {
 	case "head":
 		if !r.injected {
 			r.injected = true
-			r.out.WriteString("<head>" + prologue)
+			r.out.WriteString("<head>" + r.head())
 			return
 		}
 	default:
@@ -308,6 +338,9 @@ func (r *renderer) start(tok token) {
 		case attrsPicture[a.name]:
 			val, keep = r.picture(a.val)
 		default:
+			if r.dk != nil {
+				val = r.dk.attribute(tok.name, a.name, val) // bgcolor, the colour of a font, the colours of a body
+			}
 			val = strings.ReplaceAll(val, `"`, "&quot;")
 		}
 		if !keep {
@@ -382,7 +415,7 @@ func (r *renderer) cid(ref string) string {
 func (r *renderer) cleanCSS(css string) string {
 	css = cssImportRe.ReplaceAllString(css, "")
 	css = cssBadRe.ReplaceAllString(css, "x-blocked:")
-	return cssURLRe.ReplaceAllStringFunc(css, func(m string) string {
+	css = cssURLRe.ReplaceAllStringFunc(css, func(m string) string {
 		inner := cssURLRe.FindStringSubmatch(m)[1]
 		inner = strings.Trim(inner, `"'`)
 		switch kind, u := classifyURL(inner); kind {
@@ -397,4 +430,8 @@ func (r *renderer) cleanCSS(css string) string {
 		}
 		return "none"
 	})
+	if r.dk != nil {
+		css = r.dk.css(css) // the pictures are in by now: what is inside url() is not read as a colour
+	}
+	return css
 }

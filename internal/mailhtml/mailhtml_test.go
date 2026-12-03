@@ -232,9 +232,11 @@ func TestWhatCanRunIsTakenOut(t *testing.T) {
 		"joined in a style":   `<style></st@import a;yle><img src=x onerror=alert(1)></style>`,
 		"joined in an attr":   `<div style="}</st@import a;yle><img src=x onerror=1>">x</div>`,
 	} {
-		doc := Render(in, Options{}).Document
-		if problems := problemsIn(doc); len(problems) > 0 {
-			t.Errorf("%s: %s\ninput:  %s\noutput: %s", name, strings.Join(problems, "; "), in, doc)
+		for _, dark := range []bool{false, true} {
+			doc := Render(in, Options{Dark: dark}).Document
+			if problems := problemsIn(doc); len(problems) > 0 {
+				t.Errorf("%s (dark %v): %s\ninput:  %s\noutput: %s", name, dark, strings.Join(problems, "; "), in, doc)
+			}
 		}
 	}
 }
@@ -385,7 +387,8 @@ func ourMeta(tok token) bool {
 	if len(tok.attrs) == 1 && tok.attrs[0].name == "charset" && tok.attrs[0].val == "utf-8" {
 		return true
 	}
-	return len(tok.attrs) == 2 && tok.attrs[0].name == "name" && tok.attrs[0].val == "color-scheme" && tok.attrs[1].name == "content" && tok.attrs[1].val == "light"
+	return len(tok.attrs) == 2 && tok.attrs[0].name == "name" && tok.attrs[0].val == "color-scheme" && tok.attrs[1].name == "content" &&
+		(tok.attrs[1].val == "light" || tok.attrs[1].val == "dark")
 }
 
 // problemsIn reads a document that Render wrote with the lexer of this package and names everything in it that a document
@@ -477,12 +480,15 @@ func FuzzRender(f *testing.F) {
 	opt := images(map[string][]byte{"a@1": png1x1})
 	opt.Notice = func(r Result) string { return "<b onclick=x>" + strings.Repeat("n", r.Remote%3) + "</b>" } // the box of the notice is checked too
 	f.Fuzz(func(t *testing.T, in string) {
-		doc := Render(in, opt).Document
-		if p := problemsIn(doc); len(p) > 0 {
-			t.Fatalf("%s\ninput:  %q\noutput: %q", strings.Join(p, "; "), in, doc)
-		}
-		if !bytes.Contains([]byte(doc), []byte("<!doctype html>")) {
-			t.Fatalf("no doctype: %q", doc)
+		for _, dark := range []bool{false, true} {
+			opt.Dark = dark
+			doc := Render(in, opt).Document
+			if p := problemsIn(doc); len(p) > 0 {
+				t.Fatalf("%s\ninput (dark %v): %q\noutput: %q", strings.Join(p, "; "), dark, in, doc)
+			}
+			if !bytes.Contains([]byte(doc), []byte("<!doctype html>")) {
+				t.Fatalf("no doctype: %q", doc)
+			}
 		}
 	})
 }
