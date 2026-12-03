@@ -9,4 +9,7 @@
   <symbol id="explore" viewBox="0 0 24 24"><path fill="currentColor" d="M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z"/></symbol>
   <!-- A circle with the letter i cut out of it (the details of the index). -->
   <symbol id="info" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v2h-2V7zm0 4h2v6h-2v-6z"/></symbol>
+  <!-- An arrow that leaves (the mail that you sent) and one that arrives (the mail that was sent to you): the marks of the results. -->
+  <symbol id="arrow-out" viewBox="0 0 24 24"><path fill="currentColor" d="M9 5v2h6.59L4 18.59 5.41 20 17 8.41V15h2V5z"/></symbol>
+  <symbol id="arrow-in" viewBox="0 0 24 24"><path fill="currentColor" d="M20 5.41L18.59 4 7 15.59V9H5v10h10v-2H8.41z"/></symbol>
 </svg>

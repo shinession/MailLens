@@ -36,6 +36,10 @@ type hitDTO struct {
 	SenderEE string `json:"sender_ee,omitempty"`
 	// Unread is the read state in Outlook, which is the owner's: only the owner of the mailbox is told.
 	Unread bool `json:"unread,omitempty"`
+	// Role is what the person who asks is in the message: "sender" (they sent it), "to", "cc", "bcc", or "named" (it is about
+	// them, and the lists of recipients do not say how). It is absent when they are none of these, and for a person whose
+	// account has no address to compare with.
+	Role string `json:"role,omitempty"`
 }
 
 type searchResponse struct {
@@ -224,6 +228,7 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 		// the read state is the owner's: asked by anybody else it is not even looked at, so nobody learns from the answer
 		// which of their mail the owner has read
 		Unread: who.Admin && q.Get("unread") == "1",
+		Me:     meOf(who),
 	}
 	if q.Get("sort") == "date" {
 		p.Sort = "date"
@@ -277,11 +282,20 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 			ID: h.ID, Subject: h.Subject, SenderName: h.SenderName, SenderEmail: h.SenderEmail,
 			ReceivedAt: rfc3339(h.ReceivedAt), Folder: h.FolderPath, HasAttachments: h.HasAttachments,
 			SizeBytes: h.SizeBytes, SnippetHTML: SnippetHTML(h.Snippet),
-			SenderEE: person(codes, "", h.SenderEmail).EE, Unread: who.Admin && h.Unread,
+			SenderEE: person(codes, "", h.SenderEmail).EE, Unread: who.Admin && h.Unread, Role: h.Role,
 		}
 		out.Hits = append(out.Hits, d)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// meOf is the address that says what a person is in a message (the sender, in To, in Cc, in Bcc): the address of their
+// account, when it is one. Nobody else's address is ever looked for, and it decides nothing about what the person may see.
+func meOf(who access.Principal) []string {
+	if !who.HasAddress() {
+		return nil
+	}
+	return []string{model.NormalizeAddress(who.Email)}
 }
 
 // parseDay reads a date typed as YYYY-MM-DD in the local time zone, plus addDays; empty is no limit.

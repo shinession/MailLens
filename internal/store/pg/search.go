@@ -21,6 +21,28 @@ func escapeLike(s string) string {
 	return strings.ReplaceAll(s, "_", "!_")
 }
 
+// roleCol is the column that says what the person with the addresses me (a placeholder with its type, "" for nobody) is in a
+// message of the table with the given alias: the sender, the To list, the Cc list or the Bcc list, in that order, or only
+// "named" when the people of the message include the person and the lists do not say how. Who a message went to is kept as
+// JSON for the page ({"k":1,"n":name,"a":address}, k being 1 for To, 2 for Cc and 3 for Bcc) and, for the Bcc list, in
+// bcc_addrs too. It says nothing about who may see the message: that is the scope, and the person only learns about
+// themselves from it.
+func roleCol(alias, me string) string {
+	if me == "" {
+		return `''::text`
+	}
+	in := func(kind string) string {
+		return `EXISTS (SELECT 1 FROM jsonb_array_elements(` + alias + `.recipients) AS r WHERE r->>'k' = '` + kind + `' AND lower(r->>'a') = ANY(` + me + `))`
+	}
+	return `CASE
+		WHEN lower(` + alias + `.sender_email) = ANY(` + me + `) THEN '` + model.RoleSender + `'
+		WHEN ` + in("1") + ` THEN '` + model.RoleTo + `'
+		WHEN ` + in("2") + ` THEN '` + model.RoleCc + `'
+		WHEN ` + alias + `.bcc_addrs && ` + me + ` OR ` + in("3") + ` THEN '` + model.RoleBcc + `'
+		WHEN ` + alias + `.people && ` + me + ` THEN '` + model.RoleNamed + `'
+		ELSE '' END`
+}
+
 // buildSearchSQL builds the statement of one search and its arguments. Three shapes:
 //
 //   - a query sorted by relevance: the newest maxCand matches are ranked (ranking needs the whole text search column
@@ -35,6 +57,11 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
+	}
+
+	me := "" // the placeholder of the person's addresses, for what the person is in a message
+	if addrs := (model.Scope{Addrs: p.Me}).Matchable(); len(addrs) > 0 {
+		me = arg(addrs) + "::text[]"
 	}
 
 	hasQuery := strings.TrimSpace(p.Query) != ""
@@ -74,7 +101,8 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
-	const cols = `m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id, m.unread`
+	cols := `m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id, m.unread, ` +
+		roleCol("m", me)
 	const byDate = `m.received_at DESC NULLS LAST, m.id DESC`
 	limit := arg(p.Limit + 1) // one more than the page, to know whether there is a next page
 	offset := arg(p.Offset)
@@ -106,8 +134,14 @@ FROM page p JOIN ` + tbl + ` m ON m.id = p.id
 ORDER BY ` + byDate, args
 
 	default:
-		return `SELECT ` + cols + `, left(m.body, 300) AS snippet, 0::real AS rank, 0::bigint AS candidates
-FROM ` + tbl + ` m` + where + ` ORDER BY ` + byDate + ` LIMIT ` + limit + ` OFFSET ` + offset, args
+		// the page is chosen first and only then described: what the person is in each message is worked out for the
+		// messages of the page, not for the ones that an offset skips
+		return `WITH page AS (
+	SELECT m.id FROM ` + tbl + ` m` + where + ` ORDER BY ` + byDate + ` LIMIT ` + limit + ` OFFSET ` + offset + `
+)
+SELECT ` + cols + `, left(m.body, 300) AS snippet, 0::real AS rank, 0::bigint AS candidates
+FROM page p JOIN ` + tbl + ` m ON m.id = p.id
+ORDER BY ` + byDate, args
 	}
 }
 
@@ -137,7 +171,7 @@ func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResu
 		var received *time.Time
 		var rank float32
 		if err := rows.Scan(&h.ID, &h.Subject, &h.SenderName, &h.SenderEmail, &received, &h.FolderPath,
-			&h.HasAttachments, &h.SizeBytes, &h.EntryID, &h.Unread, &h.Snippet, &rank, &candidates); err != nil {
+			&h.HasAttachments, &h.SizeBytes, &h.EntryID, &h.Unread, &h.Role, &h.Snippet, &rank, &candidates); err != nil {
 			return model.SearchResult{}, err
 		}
 		if received != nil {

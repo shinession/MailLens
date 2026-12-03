@@ -122,6 +122,13 @@ func checkOutlook(ctx context.Context, cfg *config.Config, verbose bool, out io.
 	defer src.Close()
 	row("Outlook", "ok", "version "+src.Version())
 
+	// Outlook records no sender address on most of the mail that the account sent itself; the scan fills it in from here.
+	if id, err := withTimeout(30*time.Second, "reading the account of Outlook", func() (outlook.Identity, error) { return src.Identity(ctx), nil }); err == nil && id.Known() {
+		row("own address", "ok", "known: the mail that you sent yourself shows it as the sender")
+	} else {
+		row("own address", "warn", "Outlook does not say which address this account has (is it an account that is not an Exchange account?): the mail that you sent yourself may show no sender address")
+	}
+
 	stores, err := withTimeout(60*time.Second, "listing the stores", func() ([]source.Store, error) { return src.Stores(ctx) })
 	if err != nil {
 		row("stores", "FAILED", err.Error())

@@ -266,6 +266,15 @@ type Known struct {
 	ModifiedAt        time.Time
 	FetchFailed       bool
 	Unread            bool
+	SenderEmail       string // empty for a message whose sender had no address when it was read
+}
+
+// SenderUpdate gives a stored message the sender address that it lacked. It is for a message that was read before the scan
+// knew the address of the sender: the mail that the account itself sent has none in Outlook's table, see
+// outlook.Identity.
+type SenderUpdate struct {
+	ID    int64
+	Email string
 }
 
 // MetaUpdate changes the cheap fields of a stored message that Outlook changes without touching the text
@@ -399,6 +408,28 @@ type DuplicateReport struct {
 	Removed    int64            // what the removal took away (0 unless it was applied)
 }
 
+// SenderReport says what "maillens fixsenders" found: the messages whose sender has no address, and with -apply what it
+// did. Outlook records no sender address on most of the mail that the account sent itself, so such a message shows only the
+// name of the sender and no picture, and cannot be told from mail of other people. All of it is counts, plus the names that
+// the messages that are not the owner's go by (the owner's own console shows them; they are what tells whether the
+// assumption that these are the owner's messages holds).
+type SenderReport struct {
+	Messages   int64            // messages in the index
+	NoAddress  int64            // messages whose sender has no address
+	ByStore    map[string]int64 // the same, by store key
+	OwnName    int64            // of them: the name of the sender is one that the owner's address has in the index
+	OtherName  int64            // of them: another name, or none
+	OtherNames []NameCount      // the names that are most frequent among those, most frequent first
+	Fix        int64            // what the owner's address is given to: the ones with the owner's name, or all of them
+	Fixed      int64            // what was changed (0 unless it was applied)
+}
+
+// NameCount is a sender name and how many messages have it.
+type NameCount struct {
+	Name string
+	N    int64
+}
+
 // RunRecord is the summary of one sync run, kept in the database for the status page.
 type RunRecord struct {
 	StartedAt  time.Time
@@ -428,7 +459,21 @@ type SearchParams struct {
 	// Scope is the mail the person may see. Its zero value lets nothing through: a search that forgot to say who is
 	// asking finds nothing instead of everything.
 	Scope Scope
+
+	// Me is the person's own address, in lower case, to say what the person is in each hit (Hit.Role). It is no permission:
+	// what the person may see is the scope. Empty for a person without an address, and then no hit has a role.
+	Me []string
 }
+
+// What the person who asks is in a message (Hit.Role). The first that is true counts: a mail that the person sent to
+// themselves is one that they sent.
+const (
+	RoleSender = "sender" // the person sent it
+	RoleTo     = "to"     // the person is in the To list
+	RoleCc     = "cc"     // in the Cc list
+	RoleBcc    = "bcc"    // in the Bcc list
+	RoleNamed  = "named"  // the message is about the person, but the lists of recipients do not say how (they are not read yet)
+)
 
 // Hit is one search result.
 type Hit struct {
@@ -442,6 +487,7 @@ type Hit struct {
 	SizeBytes      int64
 	EntryID        string
 	Unread         bool
+	Role           string // what the person who asked is in the message: one of the Role constants, "" when nothing (or nobody asked)
 	Snippet        string // plain text; matches are wrapped in the control characters MarkStart and MarkEnd
 	Rank           float64
 }

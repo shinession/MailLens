@@ -103,6 +103,24 @@
     return box;
   }
 
+  // What the person is in a message, as a round mark that is seen at a glance: an arrow that leaves for the mail they sent, an
+  // arrow that arrives for the mail that was sent to them, and the word Cc or Bcc for those lists. The server says which (the
+  // role of a hit); a message that is none of these has no mark. The same mark is in the list and above the message.
+  function hasRole(role) { return role === 'sender' || role === 'to' || role === 'cc' || role === 'bcc' || role === 'named'; }
+
+  function roleMark(role) {
+    if (!hasRole(role)) { return null; }
+    var mark = el('span', 'ml-role ' + role);
+    var label = t('msg.role_' + role);
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', label);
+    mark.title = label;
+    if (role === 'cc') { mark.append(el('b', '', t('msg.cc'))); }
+    else if (role === 'bcc') { mark.append(el('b', '', t('msg.bcc'))); }
+    else { mark.append(d.icon(role === 'sender' ? 'arrow-out' : 'arrow-in')); }
+    return mark;
+  }
+
   // ---- the form and the address bar ----------------------------------------------------------------------------
 
   function setUnread(on) {
@@ -165,15 +183,19 @@
   function render(data, query) {
     var list = $('results');
     list.replaceChildren();
+    // the column of the marks is there when at least one of the results has one: for a page that knows nobody's address
+    // (no sign-in) it would be an empty column
+    list.classList.toggle('has-roles', data.hits.some(function (h) { return hasRole(h.role); }));
     data.hits.forEach(function (h) {
       var li = el('li', 'ml-result' + (h.unread ? ' is-unread' : ''));
+      li.append(roleMark(h.role) || el('span', 'ml-role-gap'));
       li.append(person({ name: h.sender_name, email: h.sender_email, ee: h.sender_ee }));
 
       var what = el('div', 'what');
       var head = el('div', 'head');
       var a = el('a', 'subject', h.subject || t('search.no_subject'));
       a.href = '#m' + h.id;
-      a.addEventListener('click', function (ev) { ev.preventDefault(); openMessage(h.id); });
+      a.addEventListener('click', function (ev) { ev.preventDefault(); openMessage(h.id, h.role); });
       var when = [fmtDate(h.received_at)];
       if (h.has_attachments) { when.push(t('search.has_attachment')); }
       if (h.unread) { when.unshift(t('search.unread_mark')); }
@@ -206,9 +228,15 @@
 
   // ---- one message ---------------------------------------------------------------------------------------------
 
-  function openMessage(id) {
+  // role is what the person is in the message, from the result that was clicked (the list and the message say the same).
+  function openMessage(id, role) {
     return api('/api/message/' + id).then(function (m) {
       $('v-subject').textContent = m.subject || t('search.no_subject');
+      var line = $('v-role');
+      var mark = roleMark(role);
+      line.replaceChildren();
+      line.hidden = !mark;
+      if (mark) { line.append(mark, el('span', '', t('msg.role_' + role))); }
       var meta = $('v-meta');
       meta.replaceChildren();
       var addPeople = function (k, list) {
@@ -242,6 +270,7 @@
       var v = $('viewer');
       v.hidden = false;
       v.scrollTop = 0;
+      document.body.classList.add('has-viewer'); // the search and the list make room for it (search.css)
       $('close-viewer').focus();
     }, function (e) {
       $('summary').textContent = t('search.error', { message: e.message });
@@ -380,6 +409,7 @@
 
   function closeViewer() {
     $('viewer').hidden = true;
+    document.body.classList.remove('has-viewer');
     $('v-frame').src = 'about:blank'; // nothing of the mail stays loaded behind the closed panel
     viewing = null;
     updateColorsButton();

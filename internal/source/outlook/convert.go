@@ -68,9 +68,46 @@ func ModifiedFilter(t time.Time) string {
 	return `@SQL="` + modifiedProp + `" > '` + t.UTC().Format("2006-01-02 15:04:05") + `'`
 }
 
+// Identity is the account that runs the Outlook that is read: its Exchange address (the distinguished name, /O=.../CN=...)
+// and its SMTP address. Outlook does not record the SMTP address of the sender on most of the items that the account sent
+// itself (the copies in Sent Items), only the Exchange address, and that one is the account's own. The zero Identity knows
+// nothing, and then such a sender stays without an address.
+type Identity struct {
+	DN   string
+	SMTP string
+}
+
+// Known says that the identity can fill in the sender address of the account's own items.
+func (id Identity) Known() bool {
+	return strings.TrimSpace(id.DN) != "" && strings.Contains(id.SMTP, "@")
+}
+
+// senderAddress is the SMTP address of the sender of a table row: the SMTP address property, else the plain sender address
+// when that is an SMTP address, else the address of the account when the sender's Exchange address is the account's own. An
+// Exchange address of somebody else is useless for searching and gives none.
+func senderAddress(smtpProp, plain string, me Identity) string {
+	smtpProp, plain = strings.TrimSpace(smtpProp), strings.TrimSpace(plain)
+	if strings.Contains(smtpProp, "@") {
+		return smtpProp
+	}
+	if strings.Contains(plain, "@") {
+		return plain
+	}
+	if plain != "" && me.Known() && strings.EqualFold(plain, strings.TrimSpace(me.DN)) {
+		return strings.TrimSpace(me.SMTP)
+	}
+	return ""
+}
+
 // MetaFromRow turns the values of one table row into a Meta. ok is false for a row that is not a mail item.
 // The table returns times in UTC.
 func MetaFromRow(vals []interface{}, folderPath string) (model.Meta, bool) {
+	return MetaFromRowAs(vals, folderPath, Identity{})
+}
+
+// MetaFromRowAs is MetaFromRow for a mailbox of the account me: the sender address of the items that the account sent is
+// filled in (see Identity).
+func MetaFromRowAs(vals []interface{}, folderPath string, me Identity) (model.Meta, bool) {
 	if len(vals) < len(tableColumns) {
 		return model.Meta{}, false
 	}
@@ -82,14 +119,8 @@ func MetaFromRow(vals []interface{}, folderPath string) (model.Meta, bool) {
 		return model.Meta{}, false
 	}
 	// The SMTP address property is empty for some items; the plain sender address is then an Exchange distinguished
-	// name (/O=.../CN=...) that is useless for searching, so it is dropped.
-	email := strings.TrimSpace(asString(vals[colSenderSMTP]))
-	if !strings.Contains(email, "@") {
-		email = strings.TrimSpace(asString(vals[colSenderEmail]))
-		if !strings.Contains(email, "@") {
-			email = ""
-		}
-	}
+	// name (/O=.../CN=...) that is useless for searching, unless it is the account's own (senderAddress).
+	email := senderAddress(asString(vals[colSenderSMTP]), asString(vals[colSenderEmail]), me)
 	imp := 1 // normal, also when the table has no value
 	if vals[colImportance] != nil {
 		if n := int(asInt64(vals[colImportance])); n >= 0 && n <= 2 {

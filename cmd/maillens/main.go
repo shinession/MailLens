@@ -34,6 +34,8 @@ Commands:
   gc         remove the attachment files that no message refers to any more
   dedupe     show the copies of a mail that another store holds (a mail backed up into a .pst is in the index
              twice); dedupe -apply removes them and keeps the mailbox's
+  fixsenders give the mail that has a sender name but no sender address (the mail you sent yourself) the address of
+             the owner of the mailbox; fixsenders -apply changes the messages
   search     search from the command line
   status     show what the index holds and how the last sync went
   version    print the version
@@ -71,6 +73,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdGC(rest, stdout, stderr)
 	case "dedupe":
 		return cmdDedupe(rest, stdout, stderr)
+	case "fixsenders":
+		return cmdFixSenders(rest, stdout, stderr)
 	case "search":
 		return cmdSearch(rest, stdout, stderr)
 	case "status":

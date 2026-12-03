@@ -121,6 +121,9 @@ func printResult(w io.Writer, r engine.Result, dry bool) {
 	if r.Duplicates > 0 {
 		fmt.Fprintf(w, ", copies not indexed %s", commas(int64(r.Duplicates)))
 	}
+	if r.SendersFilled > 0 {
+		fmt.Fprintf(w, ", sender addresses filled in %s", commas(int64(r.SendersFilled)))
+	}
 	fmt.Fprintln(w)
 	if r.FullFolders+r.ChangeFolders > 0 {
 		fmt.Fprintf(w, "folders: %d scanned completely, %d for changes only\n", r.FullFolders, r.ChangeFolders)

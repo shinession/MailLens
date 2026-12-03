@@ -77,11 +77,19 @@
         <li><strong>Unread</strong> (owner of the mailbox only): only the mail that is not read yet in Outlook. This is the read state of the mailbox in Outlook: a message that you open here stays unread until it is read in Outlook. Press the button again to turn it off.</li>
         <li><strong>Clear all:</strong> removes the search words and every filter, and shows the newest mail again, from the first page.</li>
       </ul>
+      <p>Each result shows the sender (photo, name and address), the subject, the date and a snippet. The <strong>round mark</strong> on the left of a result says what <em>you</em> are in that message:</p>
+      <ul class="ml-doc-roles">
+        <li><span class="ml-role sender" aria-hidden="true">{{template "icon" (.Icon "arrow-out")}}</span> <strong>An arrow out (blue):</strong> you sent the message.</li>
+        <li><span class="ml-role to" aria-hidden="true">{{template "icon" (.Icon "arrow-in")}}</span> <strong>An arrow in (green):</strong> the message was sent to you: you are in its <em>To</em> list (or the lists do not say how it reached you).</li>
+        <li><span class="ml-role cc" aria-hidden="true"><b>Cc</b></span> You are in the <em>Cc</em> list.</li>
+        <li><span class="ml-role bcc" aria-hidden="true"><b>Bcc</b></span> You are in the <em>Bcc</em> list.</li>
+      </ul>
+      <p>A message without a mark does not name you, for example one that was sent to a distribution list (the owner of the mailbox sees such mail too). The marks go by the e-mail address of your account.</p>
     </section>
 
     <section id="message" class="ml-doc-section">
       <h2>Reading a message</h2>
-      <p>Click the subject of a result. The message opens in a panel on the right with its sender, recipients, date, attachments, size and text, shown the way it looked in Outlook: with its layout, its colours and the pictures that are part of the text. Press <strong>Close</strong> or <kbd>Esc</kbd> to close it.</p>
+      <p>Click the subject of a result. The message opens in a panel on the right with its sender, recipients, date, attachments, size and text, shown the way it looked in Outlook: with its layout, its colours and the pictures that are part of the text. Press <strong>Close</strong> or <kbd>Esc</kbd> to close it. On a wide window the search and the results move to the left to make room for the panel and move back when it closes; on a narrower window the panel covers the right side of the page. The mark that says what you are in the message (see <a href="#search">Searching</a>) is shown above its details.</p>
       <p>In the dark theme the colours of the message are changed to fit it: light backgrounds become dark, dark text becomes light, and the colours of a company keep their hue. The pictures are not changed. When a message does not look right that way, the <strong>Original colours</strong> button shows it as it was written, and <strong>Dark colours</strong> brings the dark version back; it applies to the message that is open. The setting of the theme in the header decides which version a message opens with.</p>
       <ul>
         <li><strong>People:</strong> the sender and every recipient are shown with their photo (their initials when there is none), the name and the address. A long list shows the first few and a button for the rest.</li>
@@ -213,11 +221,19 @@
         <li><strong>未读</strong>（仅邮箱所有者）：只显示在 Outlook 中尚未阅读的邮件。这是邮箱在 Outlook 中的已读状态：在这里打开的邮件，在 Outlook 中阅读之前仍然是未读。再按一次按钮即可关闭。</li>
         <li><strong>清除全部：</strong>清除搜索词和所有筛选条件，并重新显示最新的邮件，从第一页开始。</li>
       </ul>
+      <p>每条结果显示发件人（头像、姓名和地址）、主题、日期和摘要。结果左边的<strong>圆形标记</strong>说明<em>你</em>在这封邮件里的身份：</p>
+      <ul class="ml-doc-roles">
+        <li><span class="ml-role sender" aria-hidden="true">{{template "icon" (.Icon "arrow-out")}}</span> <strong>向外的箭头（蓝色）：</strong>这封邮件是你发出的。</li>
+        <li><span class="ml-role to" aria-hidden="true">{{template "icon" (.Icon "arrow-in")}}</span> <strong>向内的箭头（绿色）：</strong>这封邮件是发给你的：你在它的<em>收件人</em>里（或者名单没有说明邮件是怎样到你这里的）。</li>
+        <li><span class="ml-role cc" aria-hidden="true"><b>抄送</b></span> 你在<em>抄送</em>名单里。</li>
+        <li><span class="ml-role bcc" aria-hidden="true"><b>密送</b></span> 你在<em>密送</em>名单里。</li>
+      </ul>
+      <p>没有标记的邮件没有点你的名，例如发给通讯组列表的邮件（邮箱所有者也能看到这样的邮件）。标记是按你账号里的邮箱地址判断的。</p>
     </section>
 
     <section id="message" class="ml-doc-section">
       <h2>阅读邮件</h2>
-      <p>点击某条结果的主题，邮件会在右侧的面板中打开，显示发件人、收件人、日期、附件、大小和正文，并且与在 Outlook 中看到的一样：保留排版、颜色，以及正文里的图片。点击<strong>关闭</strong>或按 <kbd>Esc</kbd> 即可关闭。</p>
+      <p>点击某条结果的主题，邮件会在右侧的面板中打开，显示发件人、收件人、日期、附件、大小和正文，并且与在 Outlook 中看到的一样：保留排版、颜色，以及正文里的图片。点击<strong>关闭</strong>或按 <kbd>Esc</kbd> 即可关闭。窗口足够宽时，搜索框和结果列表会整体向左移动，给面板让出位置，关闭后再移回来；窗口较窄时，面板会盖住页面的右侧。说明你在这封邮件里身份的标记（见<a href="#search">搜索</a>）显示在详情的上方。</p>
       <p>在深色主题下，邮件的颜色会随之调整：浅色背景变深，深色文字变浅，企业色保持原来的色相，图片不变。如果某封邮件这样显示效果不好，点击<strong>原始颜色</strong>按钮就按邮件原本的样子显示，点击<strong>深色配色</strong>则换回深色版本；这只对当前打开的这封邮件有效。邮件一开始用哪个版本，由页眉里的主题设置决定。</p>
       <ul>
         <li><strong>人员：</strong>发件人和每位收件人都显示头像（没有头像时显示姓名的首字母）、姓名和邮箱地址。名单很长时先显示前几位，其余的用一个按钮展开。</li>

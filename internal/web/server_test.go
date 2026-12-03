@@ -562,12 +562,20 @@ func TestEveryIconTheTemplatesUseIsInTheSprite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range regexp.MustCompile(`\.Icon "([a-z]+)"`).FindAllStringSubmatch(string(b), -1) {
+		for _, m := range regexp.MustCompile(`\.Icon "([a-z-]+)"`).FindAllStringSubmatch(string(b), -1) {
 			used[m[1]] = true
 		}
 	}
-	if len(used) < 5 {
-		t.Fatalf("the templates use icons: %v", used)
+	// the marks of the results are drawn by the script of the search page
+	js, err := embedded.ReadFile("static/search.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`'(arrow-[a-z]+)'`).FindAllStringSubmatch(string(js), -1) {
+		used[m[1]] = true
+	}
+	if len(used) < 5 || !used["arrow-out"] || !used["arrow-in"] {
+		t.Fatalf("the templates and the script use icons: %v", used)
 	}
 	for name := range used {
 		if !strings.Contains(sprite, `<symbol id="`+name+`"`) {

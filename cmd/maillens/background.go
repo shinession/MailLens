@@ -120,7 +120,7 @@ func (b *background) loop(ctx context.Context) {
 		default:
 			lastProblem = ""
 			b.log.Info("sync finished", "added", res.Added, "updated", res.Updated, "moved", res.Moved, "deleted", res.Deleted,
-				"unchanged", res.Unchanged, "duplicates", res.Duplicates, "failed", res.Failed, "full_folders", res.FullFolders, "change_folders", res.ChangeFolders,
+				"unchanged", res.Unchanged, "duplicates", res.Duplicates, "senders_filled", res.SendersFilled, "failed", res.Failed, "full_folders", res.FullFolders, "change_folders", res.ChangeFolders,
 				"recipients_read", res.Recipients.Messages, "recipients_messages_left", res.Recipients.Remaining+res.Recipients.Abandoned,
 				"recipients_waiting", res.Recipients.Waiting,
 				"content_read", res.Content.Messages, "content_messages_left", res.Content.Remaining+res.Content.Abandoned, "content_waiting", res.Content.Waiting,

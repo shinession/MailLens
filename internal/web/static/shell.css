@@ -34,6 +34,11 @@
   --ok-line: #7cc58a;
 
   --mark: #fff0a8;
+  /* the round marks of the results: what the person is in a message (sent it, is in To, Cc or Bcc), white on these colours */
+  --role-sender: #2557d6;
+  --role-to: #1a7a37;
+  --role-cc: #0b7a87;
+  --role-bcc: #7b3fb5;
   --toast-bg: #ffffff;
   --shadow: 0 6px 24px rgba(20, 24, 28, .18);
   --backdrop: rgba(20, 24, 28, .5);
@@ -72,6 +77,10 @@
   --ok-line: #31572c;
 
   --mark: #5c4d00;
+  --role-sender: #3f73f5;
+  --role-to: #2a9a4a;
+  --role-cc: #0e8a96;
+  --role-bcc: #8d52cc;
   --toast-bg: #222a35;
   --shadow: 0 6px 24px rgba(0, 0, 0, .5);
   --backdrop: rgba(0, 0, 0, .65);
@@ -157,6 +166,20 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .avatar.sm { width: 34px; height: 34px; border-width: 2px; font-size: .8rem; }
 .avatar.xs { width: 24px; height: 24px; border-width: 1px; font-size: .65rem; }
 .ml-user .avatar { width: 1.6rem; height: 1.6rem; border-width: 1px; font-size: .65rem; }
+
+/* what the person is in a message, as a round mark that is seen at a glance: an arrow that leaves for the mail they sent, an
+   arrow that arrives for the mail that was sent to them, and the word Cc or Bcc for the lists (see search.js, roleMark, and
+   the user guide) */
+.ml-role {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%;
+  color: #fff; font-size: .68rem; line-height: 1; box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+}
+.ml-role .ml-icon { width: 1.35rem; height: 1.35rem; }
+.ml-role b { font-weight: 800; letter-spacing: -.01em; }
+.ml-role.sender { background: var(--role-sender); }
+.ml-role.to, .ml-role.named { background: var(--role-to); }
+.ml-role.cc { background: var(--role-cc); }
+.ml-role.bcc { background: var(--role-bcc); }
 
 /* ---- buttons, toast, dialog --------------------------------------------------------------------------------- */
 
@@ -255,6 +278,10 @@ dialog .dlg-actions { display: flex; justify-content: flex-end; gap: .6rem; }
 .ml-doc-body ul, .ml-doc-body ol { padding-left: 1.4rem; }
 .ml-doc-body li { margin-bottom: .3rem; }
 .ml-doc-body li > ul, .ml-doc-body li > ol { margin: .3rem 0 0; }
+/* the marks of the results, shown with what they say */
+.ml-doc-body ul.ml-doc-roles { list-style: none; padding-left: .2rem; }
+.ml-doc-roles li { margin-bottom: .55rem; }
+.ml-doc-roles .ml-role { vertical-align: middle; margin-right: .6rem; }
 
 .ml-doc-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .ml-doc-table { width: 100%; border-collapse: collapse; font-size: .9rem; line-height: 1.5; }

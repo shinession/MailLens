@@ -44,6 +44,8 @@ type Source struct {
 	// owned by the COM goroutine
 	app, ns *obj
 	stores  map[string]*storeRef
+	me      Identity // the account of this Outlook, see identity
+	meNoted bool     // the log said that it is not known
 }
 
 type job struct {
@@ -460,6 +462,7 @@ func (s *Source) ListMeta(ctx context.Context, f source.Folder, opt source.ListO
 			_ = v.Clear()
 		}
 
+		me := s.identity() // the sender address of the mail that this account sent itself is not in the table
 		vals := make([]interface{}, len(tableColumns))
 		for {
 			if err := ctx.Err(); err != nil {
@@ -486,7 +489,7 @@ func (s *Source) ListMeta(ctx context.Context, f source.Folder, opt source.ListO
 				_ = cell.Clear()
 			}
 			row.release()
-			m, ok := MetaFromRow(vals, f.Path)
+			m, ok := MetaFromRowAs(vals, f.Path, me)
 			if !ok {
 				continue
 			}

@@ -62,7 +62,7 @@ func (d *DB) Lock(ctx context.Context) (func(), error) {
 // Known returns the stored messages of a store keyed by the Outlook entry id.
 func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known, error) {
 	rows, err := d.pool.Query(ctx, d.q(`
-		SELECT id, entry_id, folder_path, internet_message_id, size_bytes, received_at, modified_at, fetch_error <> '', unread
+		SELECT id, entry_id, folder_path, internet_message_id, size_bytes, received_at, modified_at, fetch_error <> '', unread, sender_email
 		FROM {s}.message WHERE store_key = $1`), storeKey)
 	if err != nil {
 		return nil, err
@@ -73,7 +73,7 @@ func (d *DB) Known(ctx context.Context, storeKey string) (map[string]model.Known
 		var k model.Known
 		var entry string
 		var recv, mod *time.Time
-		if err := rows.Scan(&k.ID, &entry, &k.FolderPath, &k.InternetMessageID, &k.SizeBytes, &recv, &mod, &k.FetchFailed, &k.Unread); err != nil {
+		if err := rows.Scan(&k.ID, &entry, &k.FolderPath, &k.InternetMessageID, &k.SizeBytes, &recv, &mod, &k.FetchFailed, &k.Unread, &k.SenderEmail); err != nil {
 			return nil, err
 		}
 		if recv != nil {
@@ -160,6 +160,24 @@ func (d *DB) UpdateMeta(ctx context.Context, ups []model.MetaUpdate) error {
 	b := &pgx.Batch{}
 	for _, u := range ups {
 		b.Queue(sql, u.ID, cleanText(u.FolderPath), nullTime(u.ModifiedAt), int16(u.Importance), u.Unread)
+	}
+	return d.runBatch(ctx, b, len(ups))
+}
+
+// UpdateSenders gives stored messages the sender address that they lack: only a message whose sender address is empty is
+// touched, so a sender that is known is never replaced. The sender joins the people of the message, who may see it (the
+// same rule as a failed read of the recipients: nobody is removed), and the search column, which is made from the sender,
+// follows by itself.
+func (d *DB) UpdateSenders(ctx context.Context, ups []model.SenderUpdate) error {
+	if len(ups) == 0 {
+		return nil
+	}
+	sql := d.q(`UPDATE {s}.message SET sender_email = $2,
+		people = ARRAY(SELECT DISTINCT p FROM unnest(people || $3::text[]) AS p ORDER BY p)
+		WHERE id = $1 AND sender_email = ''`)
+	b := &pgx.Batch{}
+	for _, u := range ups {
+		b.Queue(sql, u.ID, cleanText(u.Email), textArray(model.AddressesOf(u.Email, nil).People))
 	}
 	return d.runBatch(ctx, b, len(ups))
 }

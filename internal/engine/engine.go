@@ -114,6 +114,7 @@ type Result struct {
 	Failed           int // items that could not be read (stored without a body)
 	Skipped          int // items that vanished between the scan and the read
 	Duplicates       int // new items that were not indexed: the index holds the same mail from another store (SkipDuplicates)
+	SendersFilled    int // stored messages that got the sender address they lacked
 	DeletionsBlocked int // stored messages that were not removed because of a safeguard or the setting
 	Unchanged        int
 	ScanErrors       int // folders that could not be listed or scanned: the run is incomplete
@@ -134,6 +135,7 @@ func (r *Result) add(o Result) {
 	r.Failed += o.Failed
 	r.Skipped += o.Skipped
 	r.Duplicates += o.Duplicates
+	r.SendersFilled += o.SendersFilled
 	r.DeletionsBlocked += o.DeletionsBlocked
 	r.Unchanged += o.Unchanged
 	r.FullFolders += o.FullFolders
@@ -363,7 +365,7 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 	}
 	log.Info("scan finished", "folders", len(folders), "full_folders", res.FullFolders, "change_folders", res.ChangeFolders,
 		"items", len(current), "stored", len(known),
-		"new_or_changed", len(p.fetch), "updated", len(p.update), "moved", len(p.move), "gone", len(p.remove),
+		"new_or_changed", len(p.fetch), "updated", len(p.update), "senders", len(p.senders), "moved", len(p.move), "gone", len(p.remove),
 		"duplicates", res.Duplicates)
 	if e.Opt.DryRun {
 		return res, nil
@@ -378,6 +380,10 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 		return res, fmt.Errorf("update messages: %w", err)
 	}
 	res.Updated = len(p.update)
+	if err := chunks(p.senders, 2000, func(c []model.SenderUpdate) error { return e.DB.UpdateSenders(ctx, c) }); err != nil {
+		return res, fmt.Errorf("fill in the senders: %w", err)
+	}
+	res.SendersFilled = len(p.senders)
 
 	// 4. read the text of what is new, newest first
 	unread, err := e.fetchAll(ctx, st, p.fetch, known, &b.read, &res, log)
@@ -661,7 +667,13 @@ func (e *Engine) fetchAll(ctx context.Context, st source.Store, items []model.Me
 			msg.FetchError = shorten(err.Error(), 300)
 			log.Warn("an item could not be read; it is stored without its text", "folder", m.FolderPath, "error", err)
 		}
-		_, replaced := known[m.EntryID]
+		k, replaced := known[m.EntryID]
+		if replaced && msg.SenderEmail == "" && k.SenderEmail != "" {
+			// A sender that the index knows is not given up because the scan has none this time (Outlook did not say which
+			// address the account has, or the address was filled in by "maillens fixsenders"): the people of the message
+			// would lose it as well.
+			msg.SenderEmail = k.SenderEmail
+		}
 		batch = append(batch, msg)
 		counted = append(counted, replaced)
 		bytes += len(msg.Body)

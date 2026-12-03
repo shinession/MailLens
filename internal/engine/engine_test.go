@@ -228,6 +228,9 @@ type fakeDB struct {
 
 	heldCalls int   // how often HeldElsewhere was asked
 	heldErr   error // HeldElsewhere fails with this
+
+	senderUpdates int   // how many messages UpdateSenders was asked to fill in
+	senderErr     error // UpdateSenders fails with this
 }
 
 func newFakeDB() *fakeDB {
@@ -409,7 +412,8 @@ func (d *fakeDB) Known(_ context.Context, storeKey string) (map[string]model.Kno
 	for _, r := range d.rows {
 		if r.m.StoreKey == storeKey {
 			out[r.m.EntryID] = model.Known{ID: r.id, FolderPath: r.m.FolderPath, InternetMessageID: r.m.InternetMessageID,
-				SizeBytes: r.m.SizeBytes, ReceivedAt: r.m.ReceivedAt, ModifiedAt: r.m.ModifiedAt, FetchFailed: r.m.FetchError != "", Unread: r.m.Unread}
+				SizeBytes: r.m.SizeBytes, ReceivedAt: r.m.ReceivedAt, ModifiedAt: r.m.ModifiedAt, FetchFailed: r.m.FetchError != "", Unread: r.m.Unread,
+				SenderEmail: r.m.SenderEmail}
 		}
 	}
 	return out, nil
@@ -467,6 +471,28 @@ func (d *fakeDB) UpdateMeta(_ context.Context, ups []model.MetaUpdate) error {
 			return fmt.Errorf("no row %d", u.ID)
 		}
 		r.m.FolderPath, r.m.ModifiedAt, r.m.Importance, r.m.Unread = u.FolderPath, u.ModifiedAt, u.Importance, u.Unread
+	}
+	return nil
+}
+func (d *fakeDB) UpdateSenders(_ context.Context, ups []model.SenderUpdate) error {
+	if d.senderErr != nil {
+		return d.senderErr
+	}
+	d.senderUpdates += len(ups)
+	for _, u := range ups {
+		r := d.byID(u.ID)
+		if r == nil {
+			return fmt.Errorf("no row %d", u.ID)
+		}
+		if r.m.SenderEmail != "" { // the rule of the real table: a sender that is known is never replaced
+			continue
+		}
+		r.m.SenderEmail = u.Email
+		for _, p := range model.AddressesOf(u.Email, nil).People {
+			if !slices.Contains(r.people, p) {
+				r.people = append(r.people, p)
+			}
+		}
 	}
 	return nil
 }

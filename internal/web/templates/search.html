@@ -1,4 +1,5 @@
 {{define "content"}}
+<div class="ml-stage" id="stage">
 <main class="ml-page ml-split">
   <aside class="ml-side" data-tour-sticky>
     <form id="search-form" class="ml-search" autocomplete="off" data-role="{{if .Data.Owner}}owner{{else}}person{{end}}">
@@ -40,6 +41,7 @@
     </nav>
   </section>
 </main>
+</div>
 
 <aside id="viewer" class="ml-viewer" hidden aria-label="{{.T "msg.label"}}">
   <div class="ml-viewer-bar">
@@ -50,6 +52,7 @@
     <button id="close-viewer" type="button" class="ml-btn ml-btn-small">{{.T "msg.close"}}</button>
   </div>
   <h2 id="v-subject"></h2>
+  <p id="v-role" class="ml-roleline" hidden></p>
   <dl id="v-meta" class="ml-meta"></dl>
   <p id="v-note" class="muted" hidden></p>
   <iframe id="v-frame" class="ml-frame" title="{{.T "msg.frame_title"}}" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>

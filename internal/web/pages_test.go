@@ -210,6 +210,10 @@ func TestEveryTextTheFilesAskForIsInTheCatalogInBothLanguages(t *testing.T) {
 	for _, k := range []string{"popup", "timeout", "cancelled", "error", "busy", "no_user", "denied", "mismatch", "expired", "unavailable"} {
 		has("login.js", "login.sso_"+k)
 	}
+	// the texts that search.js builds from the role of a hit
+	for _, k := range []string{"sender", "to", "cc", "bcc", "named"} {
+		has("search.js", "msg.role_"+k)
+	}
 	// ui.* texts of the shell scripts
 	for _, k := range []string{"ui.network_error", "ui.request_failed", "ui.tour_back", "ui.tour_next", "ui.tour_done", "ui.tour_close", "ui.tour_dialog", "ui.tour_step"} {
 		has("shell.js and tour.js", k)

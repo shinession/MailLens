@@ -104,6 +104,22 @@
     return holder;
   }
 
+  // ---- icons ---------------------------------------------------------------------------------------------------
+
+  // icon returns an icon of the sprite (static/icons.svg), drawn in the colour of the text around it. The templates draw the
+  // same icons with the "icon" template.
+  function icon(name) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'ml-icon');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    var use = doc.createElementNS(ns, 'use');
+    use.setAttribute('href', BASE + '/static/icons.svg#' + name);
+    svg.appendChild(use);
+    return svg;
+  }
+
   // ---- sign-in -------------------------------------------------------------------------------------------------
 
   // loginURL is the address of the login page that comes back to next (this page by default). extra is one more query
@@ -193,7 +209,7 @@
   });
 
   window.mailLens = {
-    t: t, call: call, toast: toast, avatar: avatar, photoURL: photoURL, initials: initials,
+    t: t, call: call, toast: toast, avatar: avatar, photoURL: photoURL, initials: initials, icon: icon,
     loginURL: loginURL, logout: logout, base: BASE, lang: doc.documentElement.lang
   };
 

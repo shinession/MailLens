@@ -12,10 +12,11 @@ import (
 
 // plan is what a run has to do for one store, worked out from the scan of the mailbox and the stored messages.
 type plan struct {
-	fetch     []model.Meta       // new items, and items whose size changed: their text is read, newest first
-	update    []model.MetaUpdate // items that only changed their flags or folder: no need to read them again
-	move      []model.MoveUpdate // items moved to another folder: the stored message follows
-	remove    []int64            // stored messages whose item is gone from the mailbox
+	fetch     []model.Meta         // new items, and items whose size changed: their text is read, newest first
+	update    []model.MetaUpdate   // items that only changed their flags or folder: no need to read them again
+	senders   []model.SenderUpdate // stored messages that lack the sender address that the scan has now
+	move      []model.MoveUpdate   // items moved to another folder: the stored message follows
+	remove    []int64              // stored messages whose item is gone from the mailbox
 	unchanged int
 }
 
@@ -46,6 +47,11 @@ func buildPlan(current map[string]model.Meta, known map[string]model.Known, retr
 	var added []model.Meta
 	for id, m := range current {
 		k, ok := known[id]
+		if ok && k.SenderEmail == "" && m.SenderEmail != "" {
+			// A message that was read when its sender had no address (the mail that the account sent itself): the address is
+			// all that is missing, and a read again would only repeat what the index holds.
+			p.senders = append(p.senders, model.SenderUpdate{ID: k.ID, Email: m.SenderEmail})
+		}
 		switch {
 		case !ok:
 			added = append(added, m)
@@ -98,6 +104,7 @@ func buildPlan(current map[string]model.Meta, known map[string]model.Known, retr
 
 	sort.Slice(p.fetch, func(i, j int) bool { return newer(p.fetch[i], p.fetch[j]) })
 	sort.Slice(p.update, func(i, j int) bool { return p.update[i].ID < p.update[j].ID })
+	sort.Slice(p.senders, func(i, j int) bool { return p.senders[i].ID < p.senders[j].ID })
 	sort.Slice(p.move, func(i, j int) bool { return p.move[i].ID < p.move[j].ID })
 	slices.Sort(p.remove)
 	return p

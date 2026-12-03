@@ -73,6 +73,48 @@ func TestSenderAddressFallsBackAndDropsExchangeNames(t *testing.T) {
 	}
 }
 
+// The account's own sent mail has an Exchange address as its sender and no SMTP address (what a real Outlook gives for the
+// copies in Sent Items). The address is filled in from the account, and only for the account's own Exchange address.
+func TestTheAccountsOwnSentMailGetsTheAccountsAddress(t *testing.T) {
+	const dn = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=0123abcd-jane"
+	me := Identity{DN: dn, SMTP: "jane.doe@example.com"}
+	own := func(smtp, plain interface{}) []interface{} {
+		return row(map[int]interface{}{colSenderSMTP: smtp, colSenderEmail: plain})
+	}
+	cases := []struct {
+		name string
+		vals []interface{}
+		id   Identity
+		want string
+	}{
+		{"own Exchange address, no SMTP address", own(nil, dn), me, "jane.doe@example.com"},
+		{"empty SMTP address", own("", dn), me, "jane.doe@example.com"},
+		{"the case of an Exchange address is not the same everywhere", own(nil, "/O=EXCHANGELABS/OU=EXCHANGE ADMINISTRATIVE GROUP (FYDIBOHF23SPDLT)/CN=RECIPIENTS/CN=0123ABCD-JANE"), me, "jane.doe@example.com"},
+		{"somebody else's Exchange address", own(nil, "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=9999-bob"), me, ""},
+		{"the SMTP address of the item wins", own("bob@corp.example", dn), me, "bob@corp.example"},
+		{"a plain SMTP sender address wins", own(nil, "carol@corp.example"), me, "carol@corp.example"},
+		{"nothing is known about the account", own(nil, dn), Identity{}, ""},
+		{"only the Exchange address of the account is known", own(nil, dn), Identity{DN: dn}, ""},
+		{"only the SMTP address of the account is known", own(nil, dn), Identity{SMTP: "jane.doe@example.com"}, ""},
+		{"no sender address at all does not match an account without an Exchange address", own(nil, nil), Identity{SMTP: "jane.doe@example.com"}, ""},
+		{"no sender address at all", own(nil, nil), me, ""},
+		{"a blank sender address", own("  ", "  "), me, ""},
+	}
+	for _, c := range cases {
+		m, ok := MetaFromRowAs(c.vals, "f", c.id)
+		if !ok {
+			t.Fatalf("%s: the row was not taken", c.name)
+		}
+		if m.SenderEmail != c.want {
+			t.Errorf("%s: sender address %q, want %q", c.name, m.SenderEmail, c.want)
+		}
+	}
+	// without an identity the conversion is what it was: the Exchange address gives nothing
+	if m, _ := MetaFromRow(own(nil, dn), "f"); m.SenderEmail != "" {
+		t.Errorf("MetaFromRow knows nobody, got %q", m.SenderEmail)
+	}
+}
+
 func TestImportanceIsClamped(t *testing.T) {
 	m, _ := MetaFromRow(row(map[int]interface{}{colImportance: int32(7)}), "f")
 	if m.Importance != 1 {

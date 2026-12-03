@@ -51,6 +51,9 @@ type Writer interface {
 	// attachments saved again.
 	Upsert(ctx context.Context, msgs []model.Message) error
 	UpdateMeta(ctx context.Context, ups []model.MetaUpdate) error
+	// UpdateSenders gives stored messages the sender address that they lack. A message that has a sender address is never
+	// changed by it.
+	UpdateSenders(ctx context.Context, ups []model.SenderUpdate) error
 	Move(ctx context.Context, mvs []model.MoveUpdate) error
 	Delete(ctx context.Context, ids []int64) error
 	RecordRun(ctx context.Context, r model.RunRecord) error
