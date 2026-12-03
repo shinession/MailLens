@@ -33,6 +33,7 @@ type Options struct {
 	MassDeletePercent int           // see massDelete
 	MassDeleteMin     int           //
 	AllowMassDelete   bool          // apply a mass deletion anyway
+	SkipDuplicates    bool          // do not index an item of a .pst when the index holds the same mail from another store
 	DryRun            bool          // scan and compare, change nothing
 	Pause             time.Duration // after every message read, to keep Outlook responsive
 	BodyMaxChars      int           // longer bodies are cut
@@ -112,6 +113,7 @@ type Result struct {
 	Deleted          int
 	Failed           int // items that could not be read (stored without a body)
 	Skipped          int // items that vanished between the scan and the read
+	Duplicates       int // new items that were not indexed: the index holds the same mail from another store (SkipDuplicates)
 	DeletionsBlocked int // stored messages that were not removed because of a safeguard or the setting
 	Unchanged        int
 	ScanErrors       int // folders that could not be listed or scanned: the run is incomplete
@@ -131,6 +133,7 @@ func (r *Result) add(o Result) {
 	r.Deleted += o.Deleted
 	r.Failed += o.Failed
 	r.Skipped += o.Skipped
+	r.Duplicates += o.Duplicates
 	r.DeletionsBlocked += o.DeletionsBlocked
 	r.Unchanged += o.Unchanged
 	r.FullFolders += o.FullFolders
@@ -350,6 +353,9 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 	// 2. compare with the index
 	p := buildPlan(current, known, e.Opt.RetryFailed, func(folderPath string) bool { return !changeOnly[folderPath] })
 	res.Unchanged = p.unchanged
+	if e.Opt.SkipDuplicates && st.Kind != "mailbox" {
+		res.Duplicates = e.dropDuplicates(ctx, st, &p, known, log)
+	}
 	for id, k := range known {
 		if _, seen := current[id]; !seen && changeOnly[k.FolderPath] {
 			res.Unchanged++ // in a folder that was scanned for changes only, and did not change
@@ -357,7 +363,8 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 	}
 	log.Info("scan finished", "folders", len(folders), "full_folders", res.FullFolders, "change_folders", res.ChangeFolders,
 		"items", len(current), "stored", len(known),
-		"new_or_changed", len(p.fetch), "updated", len(p.update), "moved", len(p.move), "gone", len(p.remove))
+		"new_or_changed", len(p.fetch), "updated", len(p.update), "moved", len(p.move), "gone", len(p.remove),
+		"duplicates", res.Duplicates)
 	if e.Opt.DryRun {
 		return res, nil
 	}
@@ -407,6 +414,46 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 		return res, err
 	}
 	return res, nil
+}
+
+// dropDuplicates takes out of the plan the new items that the index holds already as a message of another store. A mail that
+// was copied into a .pst is the same mail, one copy is enough, and reading the copy would cost what reading any mail costs
+// (the first run over a large .pst of backups takes hours). It looks at items the index does not know and that were not
+// found to be moved, never at one that is stored already, and it indexes the item when the question cannot be answered: a
+// copy in the index is a nuisance (maillens dedupe removes it), a mail that is not there is a loss. It returns how many
+// items it took out.
+//
+// It decides again in every complete scan of the folder, so that a copy is indexed when the mail it was left out for is
+// gone from the other store.
+func (e *Engine) dropDuplicates(ctx context.Context, st source.Store, p *plan, known map[string]model.Known, log *slog.Logger) int {
+	var fresh []model.Meta
+	for _, m := range p.fetch {
+		if _, stored := known[m.EntryID]; !stored && m.InternetMessageID != "" && !m.ReceivedAt.IsZero() {
+			fresh = append(fresh, m)
+		}
+	}
+	if len(fresh) == 0 {
+		return 0
+	}
+	held, err := e.DB.HeldElsewhere(ctx, st.Key, fresh)
+	if err != nil {
+		log.Warn("could not check whether the new items are copies of mail that another store holds: they are indexed", "error", err)
+		return 0
+	}
+	if len(held) == 0 {
+		return 0
+	}
+	kept := p.fetch[:0]
+	n := 0
+	for _, m := range p.fetch {
+		if _, stored := known[m.EntryID]; !stored && held[m.EntryID] {
+			n++
+			continue
+		}
+		kept = append(kept, m)
+	}
+	p.fetch = kept
+	return n
 }
 
 // scanOne scans one folder, completely or for changes. It leaves fs.ok false when the scan failed.

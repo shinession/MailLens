@@ -2,7 +2,7 @@
 
 # The web page, the sign-in and who sees what
 
-**Updated:** 2026-12-03 (maillens version 0.1.5). This describes `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi`, `internal/mailhtml`, and the recipients part of `internal/engine`, `internal/source/outlook` and `internal/store/pg`. The rest of the program is in [design.md](design.md).
+**Updated:** 2026-12-03 (maillens version 0.1.7). This describes `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi`, `internal/mailhtml`, and the recipients part of `internal/engine`, `internal/source/outlook` and `internal/store/pg`. The rest of the program is in [design.md](design.md).
 
 ## 1. Two ways to run the page
 
@@ -264,7 +264,7 @@ Verified by tests (no real Outlook, Dash application, Redis or reverse proxy is 
 
 # 网页、登录以及谁能看什么
 
-**更新日期：** 2026-12-03（maillens 版本 0.1.5）。本文描述 `internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi`、`internal/mailhtml`，以及 `internal/engine`、`internal/source/outlook` 和 `internal/store/pg` 中与收件人有关的部分。程序的其余部分见 [design.md](design.md)。
+**更新日期：** 2026-12-03（maillens 版本 0.1.7）。本文描述 `internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi`、`internal/mailhtml`，以及 `internal/engine`、`internal/source/outlook` 和 `internal/store/pg` 中与收件人有关的部分。程序的其余部分见 [design.md](design.md)。
 
 ## 1. 运行页面的两种方式
 

@@ -73,6 +73,10 @@ type Sync struct {
 	MirrorDeletions   bool `json:"mirror_deletions"`
 	MassDeletePercent int  `json:"mass_delete_percent"`
 	MassDeleteMin     int  `json:"mass_delete_min"`
+	// SkipDuplicates leaves an item of a .pst out of the index when the index holds the same mail (the same Message-ID,
+	// time of delivery and subject) from another store, the mailbox first: a mail that was backed up into a .pst is one
+	// mail, not two. "maillens dedupe" removes the copies that are in the index already.
+	SkipDuplicates bool `json:"skip_duplicates"`
 
 	// Incremental makes a run read only what changed since the watermark of every folder (the newest modification time
 	// it saw) instead of the whole folder. Deletions and moves cannot be seen that way, so a folder is scanned
@@ -180,7 +184,7 @@ func Default() Config {
 		Outlook:  Outlook{Stores: []string{"mailbox", "pst"}},
 		Sync: Sync{
 			Background: true, IntervalMinutes: 10, BodyMaxChars: 2_000_000, BatchSize: 50,
-			MirrorDeletions: true, MassDeletePercent: 10, MassDeleteMin: 1000,
+			MirrorDeletions: true, MassDeletePercent: 10, MassDeleteMin: 1000, SkipDuplicates: true,
 			Incremental: true, WatermarkOverlapMinutes: 30, FullScanHours: 24, CheckFolderCounts: true,
 		},
 		Attachments: Attachments{

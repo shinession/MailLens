@@ -1,6 +1,6 @@
 # English
 
-**Updated:** 2026-12-03 (maillens version 0.1.5). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/attach`, `internal/mailhtml`, `internal/store/pg`, `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi` and `cmd/maillens`. The sign-in and the access rules are described in more detail in [web.md](web.md).
+**Updated:** 2026-12-03 (maillens version 0.1.7). This describes the current code of `internal/source/outlook`, `internal/engine`, `internal/attach`, `internal/mailhtml`, `internal/store/pg`, `internal/web`, `internal/auth`, `internal/access`, `internal/accounts`, `internal/dashapi` and `cmd/maillens`. The sign-in and the access rules are described in more detail in [web.md](web.md).
 
 ## 1. Goal
 
@@ -82,6 +82,7 @@ One run takes the lock (a PostgreSQL advisory lock, so two programs cannot sync 
 | Situation | Action |
 |---|---|
 | entry id not stored | **read** it (new) |
+| entry id not stored, an item of a `.pst`, and the index holds the same mail completely from another store (section 7) | **leave it out**: it is counted, not read |
 | size changed | **read** it again |
 | failed to read last time, and `-retry-failed` | **read** it again |
 | only the modification time, folder or read state changed (reading, flagging, categorising a mail do this) | **update** the cheap fields (the read state too), no read |
@@ -151,7 +152,18 @@ With `sync.mirror_deletions` (default on) a message that is gone from Outlook is
 2. **Mass deletion.** A run that would remove more than `sync.mass_delete_min` messages **and** more than `sync.mass_delete_percent` of the store is refused (`maillens sync -allow-mass-delete` applies it, scanning every folder completely). The defaults are 1000 messages and 10 %.
 3. **Order.** Deletions come last, after everything new was stored, so an interrupted run loses nothing.
 
-A store that Outlook cannot open is not scanned at all, so none of its messages is judged. A message that a run held back (safeguards) is looked at again by the next run, because that run does not move the watermarks. With `mirror_deletions` off, nothing is ever removed and the index becomes an archive. Deleting a message does not delete its attachment files (section 6).
+A store that Outlook cannot open is not scanned at all, so none of its messages is judged. A message that a run held back (safeguards) is looked at again by the next run, because that run does not move the watermarks. With `mirror_deletions` off, a sync never removes anything and the index becomes an archive. Deleting a message does not delete its attachment files (section 6).
+
+### The same mail in two stores
+
+A mail that was backed up into a `.pst` is two messages in the index: two entry ids in two stores. `internal/store/pg/duplicates.go` defines when they are one mail, and the engine and `maillens dedupe` both use that definition.
+
+- **The key.** The same Message-ID, the same time of delivery (`date_trunc('second')`) and the same subject (`left(subject, 255)`: the bulk scan cuts at 255 characters, and the index holds the whole subject). The size is not part of it: it differs between stores, as it does for an item that was moved (section 5). A message without a Message-ID or a time of delivery has no key. Messages of one store are never matched with each other (a mail that is filed in two folders on purpose is two messages); only a second store makes a message a copy.
+- **The store that keeps the mail** is the mailbox, and when the mailbox does not have it, the store whose message has the lowest id (the one indexed first). The mailbox is what Outlook has for certain, its unread state is the owner's, and "Open in Outlook" works for it whatever the data files do.
+- **A message that keeps a mail must be complete.** A copy is removed, or left out, only when the message that keeps the mail has no fetch error and has had its recipients read (who may see a mail depends on them) and, when it is not in the mailbox, has had its layout and its attachments read too. A mailbox message may wait for those passes, because Outlook still has it; a `.pst` can be taken out of Outlook any day, and then nothing more can be read from it.
+- **In the sync** (`Engine.dropDuplicates`, `Writer.HeldElsewhere`): after the plan is made, the new items of a `.pst` (not the stored ones, not the moved ones, never the mailbox's) are asked about in batches of 1000, and the ones whose mail another store holds completely are left out of the plan. They are not read, which also spares the hours that a large backup costs. When the question cannot be answered the items are indexed: a copy in the index is a nuisance, a mail that is missing is a loss. The decision is made again in every complete scan, so when the mail leaves the other store, the item is indexed. `sync.skip_duplicates` switches it off; then a removal by `maillens dedupe` is undone by the next scan of a `.pst` that Outlook still has open, because the removed rows look like new items.
+- **`maillens dedupe`** (`DB.Duplicates`) reports, and with `-apply` removes, the copies in one transaction (repeatable read), with the lock of the sync held and behind the safeguard above (`sync.mass_delete_percent`, `sync.mass_delete_min`, `-allow-mass-delete`), and it checks that it removed what it counted. The report counts: the copies by store; the copies that are held back because the message that keeps the mail is not complete; the repeats inside the store that keeps the mail; the messages with the Message-ID of a mail in another store but not its time or subject (near misses); and the messages without a Message-ID that look like a copy (the same sender, time and subject: lookalikes). Only the first are removed. The attachment records go with the messages (`ON DELETE CASCADE`); the files stay until `maillens gc`, which removes those that no record refers to.
+- **What it costs.** The index mirrors Outlook: when the mail that keeps a mail leaves the mailbox, its row goes (this section), and a copy that was removed is not there to take over. That is the choice of one copy over two, made for removing the rows; a column that only hides the copy would have kept it and was not chosen. No sync removes a copy by itself: a sync never touches a message that is stored already.
 
 ## 8. One schema, one mailbox
 
@@ -267,13 +279,14 @@ COM answers one call at a time. A complete scan is what a version without a wate
 - The unread state is the state of the owner of the mailbox in Outlook and is only shown to the owner. It follows the next scan of the folder (the modification time of a mail that was read is expected to move; a complete scan, once per `sync.full_scan_hours`, is the safeguard). It has not been measured against an unread mail.
 - "Open in Outlook" works on the computer that runs the program only, for the owner, with Outlook running at the same privilege level and the message still in it; the window may open behind the browser.
 - An Excel, Word or PowerPoint attachment opens in the Office of the computer of the reader and needs a link that Office can reach below the host name of the browser; whether Office shows it in Protected View, and what the browser asks, are not decided here. The mail in the dark theme changes colours, not pictures: a black picture on a transparent ground stays black (the button for the original colours is the way out).
+- A copy is recognised by its Message-ID with its time of delivery and subject, so mail without a Message-ID is never de-duplicated (`maillens dedupe` counts it). That a copy which Outlook makes into a `.pst` keeps all three was not verified against a real Outlook.
 - The first run, and a run after Outlook's cache changed a lot, can take hours; so can the first run that saves the attachments of an index that is already full.
 
 ---
 
 # 中文
 
-**更新日期：** 2026-12-03（maillens 版本 0.1.5）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/attach`、`internal/mailhtml`、`internal/store/pg`、`internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi` 和 `cmd/maillens` 的当前代码。登录和访问规则在 [web.md](web.md) 里有更详细的描述。
+**更新日期：** 2026-12-03（maillens 版本 0.1.7）。本文描述 `internal/source/outlook`、`internal/engine`、`internal/attach`、`internal/mailhtml`、`internal/store/pg`、`internal/web`、`internal/auth`、`internal/access`、`internal/accounts`、`internal/dashapi` 和 `cmd/maillens` 的当前代码。登录和访问规则在 [web.md](web.md) 里有更详细的描述。
 
 ## 1. 目标
 
@@ -355,6 +368,7 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 | 情形 | 动作 |
 |---|---|
 | entry id 未存储 | **读取**（新邮件） |
+| entry id 未存储，是 `.pst` 里的项目，并且索引里已有来自另一个存储的同一封邮件（完整，见第 7 节） | **漏掉它**：只计数，不读取 |
 | 大小变了 | 再次**读取** |
 | 上次读取失败，并且使用了 `-retry-failed` | 再次**读取** |
 | 只有修改时间、文件夹或已读状态变了（阅读、标记、分类邮件都会这样） | **更新**廉价字段（包括已读状态），不读取 |
@@ -424,7 +438,18 @@ Outlook 的对象模型是单线程的，所以 `outlook.Source` 在一个锁定
 2. **大批量删除。** 一次运行如果要删除超过 `sync.mass_delete_min` 封**并且**超过该存储 `sync.mass_delete_percent` 的邮件，会被拒绝（`maillens sync -allow-mass-delete` 可强制执行，并完整扫描每个文件夹）。默认值是 1000 封和 10 %。
 3. **顺序。** 删除放在最后，在所有新邮件都已存储之后，所以被中断的运行不会丢失任何东西。
 
-Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判断。被保护措施拦下的邮件，下一次运行会重新检查，因为那次运行不会移动水位线。关闭 `mirror_deletions` 后，永远不会删除任何东西，索引就成了存档。删除邮件不会删除它的附件文件（第 6 节）。
+Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判断。被保护措施拦下的邮件，下一次运行会重新检查，因为那次运行不会移动水位线。关闭 `mirror_deletions` 后，同步永远不会删除任何东西，索引就成了存档。删除邮件不会删除它的附件文件（第 6 节）。
+
+### 同一封邮件在两个存储里
+
+备份到 `.pst` 的邮件在索引里是两条记录：两个存储里的两个 entry id。什么时候它们算同一封邮件，由 `internal/store/pg/duplicates.go` 定义，引擎和 `maillens dedupe` 用的是同一个定义。
+
+- **匹配的依据。** Message-ID 相同、送达时间相同（`date_trunc('second')`）、主题相同（`left(subject, 255)`：批量扫描在 255 个字符处截断，而索引里保存的是完整的主题）。大小不参与：它在不同存储之间不一样，被移动过的项目也一样（第 5 节）。没有 Message-ID 或没有送达时间的邮件没有匹配依据。同一个存储里的邮件绝不互相匹配（有意放在两个文件夹里的邮件是两条记录）；只有出现第二个存储，一条记录才成为副本。
+- **保留这封邮件的存储**是邮箱；邮箱里没有时，是其记录 id 最小的存储（最先进入索引的那个）。邮箱是 Outlook 一定有的，它的未读状态就是主人的状态，"在 Outlook 中打开"不管数据文件怎样都能用。
+- **保留邮件的那条记录必须是完整的。** 只有当保留这封邮件的记录没有读取错误、已经读了收件人（谁能看到一封邮件取决于它们），并且（不在邮箱里时）排版和附件也读过之后，副本才会被删除或被漏掉。邮箱里的记录可以等这些阶段，因为 Outlook 还有它；而 `.pst` 随时可能离开 Outlook，那时就再也读不到任何东西了。
+- **在同步里**（`Engine.dropDuplicates`、`Writer.HeldElsewhere`）：计划做出之后，`.pst` 里的新项目（不包括已存储的、被移动的，也绝不包括邮箱里的）按每批 1000 个去询问，另一个存储里已经完整持有其邮件的，就从计划里漏掉。它们不会被读取，这也省下了大型备份要花的好几个小时。无法得到答案时这些项目照常索引：索引里多一份副本只是添麻烦，缺一封邮件则是损失。每次完整扫描都会重新决定，所以当邮件离开另一个存储时，这个项目就会被索引。`sync.skip_duplicates` 可以把它关掉；关掉之后，`maillens dedupe` 的删除会在下一次扫描仍在 Outlook 里打开的 `.pst` 时被撤销，因为被删除的行看起来就像新项目。
+- **`maillens dedupe`**（`DB.Duplicates`）在一个事务（可重复读）里报告副本，加上 `-apply` 时删除它们；它持有同步的锁，受上面的保护措施约束（`sync.mass_delete_percent`、`sync.mass_delete_min`、`-allow-mass-delete`），并检查删除的数量是否等于数出来的数量。报告会数出：按存储分的副本；因为保留邮件的那条记录不完整而暂缓的副本；保留这封邮件的存储内部的重复；有另一个存储里某封邮件的 Message-ID 但时间或主题不同的记录（差一点就匹配）；以及没有 Message-ID 但看起来像副本的记录（发件人、时间和主题都相同：相似的）。只有第一种会被删除。附件记录随邮件一起删除（`ON DELETE CASCADE`）；文件留到 `maillens gc`，它会删除没有任何记录引用的文件。
+- **代价。** 索引是 Outlook 的镜像：当保留一封邮件的那条邮件离开邮箱时，它的行就被删除（本节），而已经被删除的副本不在那里接替。这是"留一份而不是两份"的选择，是为了真正删除行而做的；只把副本藏起来的列本可以保住它，但没有选这个办法。没有哪次同步会自己删除副本：同步绝不会去动已经存储的邮件。
 
 ## 8. 一个 schema，一个邮箱
 
@@ -540,4 +565,5 @@ COM 一次只回答一个调用。完整扫描是没有水位线的版本每次�
 - 未读状态是邮箱所有者在 Outlook 中的状态，只给所有者看。它跟随文件夹的下一次扫描（被阅读的邮件的修改时间预计会变；每隔 `sync.full_scan_hours` 的一次完整扫描是保险）。尚未对真正未读的邮件测量过。
 - "在 Outlook 中打开"只在运行程序的那台电脑上对主人有效，要求 Outlook 以相同的权限级别在运行、邮件还在里面；窗口可能在浏览器后面打开。
 - Excel、Word、PowerPoint 附件在读邮件的人那台电脑的 Office 里打开，需要一个 Office 能在浏览器所用的主机名之下访问到的链接；Office 是否用受保护的视图显示它、浏览器会问什么，这里不做决定。深色主题下的邮件改变的是颜色，不是图片：透明底上的黑色图片仍然是黑的（出路是"原始颜色"按钮）。
+- 副本靠 Message-ID 加送达时间和主题来识别，所以没有 Message-ID 的邮件永远不会被去重（`maillens dedupe` 会把它们数出来）。Outlook 把邮件复制进 `.pst` 时，副本是否保留这三项，没有对着真实 Outlook 验证过。
 - 第一次运行，以及 Outlook 缓存大量变化之后的运行，可能要花几个小时；对一个已经建满的索引第一次保存附件的运行也一样。

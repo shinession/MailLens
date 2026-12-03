@@ -384,6 +384,21 @@ type SyncActivity struct {
 	Next         time.Time // the planned start of the next run, zero when running
 }
 
+// DuplicateReport says what "maillens dedupe" found in the index, and with -apply did. The same mail is held by more than
+// one store when the stores hold a message with the same Message-ID, the same time of delivery and the same subject: a mail
+// that was copied into a .pst. All of it is counts, never what a mail says.
+type DuplicateReport struct {
+	Messages   int64            // messages in the index
+	Untouched  int64            // without a Message-ID or a time of delivery: they cannot be matched, and are never touched
+	Remove     int64            // copies that go: all but the ones of the store that keeps the mail
+	RemoveBy   map[string]int64 // the same, by the store key of the copy
+	HeldBack   int64            // copies that stay for now: the copy that would be kept is not completely read yet
+	SameStore  int64            // repeats of a mail inside the store that keeps it: never touched
+	NearMisses int64            // the same Message-ID in another store with another time or subject: never touched
+	Lookalikes int64            // no Message-ID, but the sender, time and subject of a message in another store: never touched
+	Removed    int64            // what the removal took away (0 unless it was applied)
+}
+
 // RunRecord is the summary of one sync run, kept in the database for the status page.
 type RunRecord struct {
 	StartedAt  time.Time

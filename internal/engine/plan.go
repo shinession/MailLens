@@ -116,6 +116,9 @@ func massDelete(n, total, percent, minCount int) bool {
 	return n > minCount && n*100 > percent*total
 }
 
+// MassDelete is massDelete for the commands that remove messages outside a sync run: the same safeguard, the same numbers.
+func MassDelete(n, total, percent, minCount int) bool { return massDelete(n, total, percent, minCount) }
+
 func truncateRunes(s string, max int) (string, bool) {
 	if max <= 0 || len(s) <= max { // a string of at most max bytes has at most max characters
 		return s, false

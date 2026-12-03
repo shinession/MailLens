@@ -225,6 +225,9 @@ type fakeDB struct {
 
 	contentSaves   int   // how often the content of a message was saved
 	contentSaveErr error // SaveContent fails with this
+
+	heldCalls int   // how often HeldElsewhere was asked
+	heldErr   error // HeldElsewhere fails with this
 }
 
 func newFakeDB() *fakeDB {

@@ -38,6 +38,7 @@ Do not hard-code credentials, hosts, ports, paths or addresses. Settings come fr
 - Schema changes are new entries at the end of `migrations` in `internal/store/pg/migrate.go`; never edit an entry that was released.
 - Do not run destructive statements against a database that is not a scratch database. The integration tests create and drop the schema `maillens_it`; point `MAILLENS_TEST_PG` only at a scratch PostgreSQL.
 - Deleting from the index is guarded (section 7 of `docs/design.md`): keep the safeguards when changing the sync. The watermarks of a folder are only moved by a run that saw and applied everything (section 5).
+- Only two things remove a stored message: the mirroring of a sync (behind its safeguards) and `maillens dedupe -apply` (a report first, the same safeguard, the lock of the sync, one transaction, and only a copy of a mail that another store holds completely: "The same mail in two stores" in `docs/design.md`). Do not add a third without the same care, and do not make either run by itself: a sync never touches what it has stored already.
 - One schema holds one mailbox (section 8 of `docs/design.md`): keep the check (`BindMailbox`) in front of every sync.
 
 ## 5. Testing and Verification
@@ -52,6 +53,7 @@ Verify in proportion to the risk: unit tests, then the PostgreSQL tests against 
 - Code that writes to Outlook (creating, moving, deleting mail) exists only in `internal/source/outlook/*_windows_test.go`, behind `MAILLENS_TEST_OUTLOOK=1`, and works on the scratch store only (10.9). The program itself only reads Outlook, with one exception: "Open in Outlook" displays an item in a window (`Show`, 10.26).
 - The calls that act outside the page, `POST /api/message/{id}/open` and the link for Office (`POST .../attachment/{pos}/office`, `GET /office/{token}/{name}`), are in the access matrix like the reads: nobody signed in, the owner, a person, the owner at another computer, a request without the header of the script of the page or from another site, a message outside the scope, and the page without a sign-in. Take each protection out in turn and see a test fail; a test that stays green proves nothing.
 - The dark version of a mail (`internal/mailhtml/dark.go`) is tested with sweeps of colours (contrast, lightness, hue), a table of the ways a colour is written and the hostile inputs on the dark document. The numbers do not show a bad palette: when the mapping changes, look at invented mail (a Word mail, a newsletter) in a browser, in both themes.
+- Code that removes rows (`DB.Duplicates`, `removeGone`) is tested by taking each of its protections out in turn: the key, the choice of the message that stays, the requirement that it is complete, the safeguard, the count. A test that stays green when a protection is gone does not test it. Remember that a statement that is skipped when there is nothing to remove (`rep.Remove == 0`) is not reached by a test that has nothing to remove: the test of a condition of the removal needs a copy that goes beside the message that must stay.
 - Do not modify or weaken a test to hide a real failure.
 
 ### 5.1 Calling other agents
@@ -234,6 +236,10 @@ The Dash application opens a file in Office by handing it an address through `ms
 
 Colours are changed in OKLab, as text, background or border (`internal/mailhtml/dark.go`). Things that were found while building it: (1) a colour that suits the dark page already has to come back **exactly** as it was; a first version that rebuilt every colour turned a navy `#003366` into `#093461`. (2) The lightness of OKLab is not the contrast of WCAG: a violet or a blue at the same lightness as a grey is a good deal darker, so the text colours keep a contrast of 4.7 against the page as well (the sweep of the tests found `#e10fff` at 4.34). (3) Keep the page colour out of a cycle: the text function needs it and it is made by the background function, so the background is a function of its own (Go refuses an initialisation cycle). (4) The attributes of old HTML (`bgcolor="FFFFFF"` without the sign) are read the way a browser reads them (the rules for a legacy colour value), or the colour that is changed is not the one that was shown. (5) A picture is not a colour: a black logo on a transparent ground stays black on the dark page; the button for the original colours is the answer, not a filter.
 
+### 10.29 The same mail in two stores: what makes it one, which copy stays, and why a removal needs the sync's help
+
+A mail that is backed up into a `.pst` is two messages in the index. (1) The key is the Message-ID, the time of delivery to the second and the first 255 characters of the subject (`internal/store/pg/duplicates.go`); not the size, which a copy does not keep (a moved item does not either: `moveKey`). A key needs all three: two messages without a Message-ID, or without a time, that are alike otherwise are two mails (the first version of the test did not have such a pair, so a changed `WHERE` survived). Messages of one store are never matched with each other. (2) The mailbox keeps the mail, then the lowest id. A message that keeps a mail must be read completely (`completeCond`): the text, the recipients (who may see the mail) and, in a data file, the layout and the attachments, because a data file can leave Outlook and then nothing can be read from it. (3) **A removal alone does not last.** The rows that were removed look like new items to the next scan of a `.pst` that Outlook still has open (the count of the folder no longer matches what the last run left, so the folder is scanned completely), and the sync would read and index them again, hours of work for a large backup. So the sync leaves out a new item of a data file when the index holds its mail completely from another store (`Engine.dropDuplicates`), decides again in every complete scan, and indexes the item when the question cannot be answered or the other copy is gone. It never leaves out an item that is stored already, and never one of the mailbox. (4) A removal is a deletion of mail text: it reports first (`maillens dedupe` changes nothing without `-apply`), holds the lock of the sync, uses the safeguard of the sync (the same numbers: `engine.MassDelete`), runs as one transaction and checks that it removed what it counted. (5) What it cannot do: it cannot know whether Outlook keeps the Message-ID, the time and the subject when it copies a mail into a `.pst` (a move was found to keep the first two; copying was not tried against a real Outlook), and a mail without a Message-ID is never matched. If the real index shows many copies left after a removal, look at the report's lines for near misses and lookalikes before changing the key. (6) The attachment files that only the removed copies used stay until `maillens gc`; do not delete them from the removal, because a file is shared by every message that carries it.
+
 ---
 
 # 中文
@@ -268,6 +274,7 @@ Colours are changed in OKLab, as text, background or border (`internal/mailhtml/
 - 表结构变更是在 `internal/store/pg/migrate.go` 的 `migrations` 末尾追加新条目；不要修改已发布的条目。
 - 不要对非临时库执行破坏性语句。集成测试会创建并删除 schema `maillens_it`；`MAILLENS_TEST_PG` 只能指向临时的 PostgreSQL。
 - 从索引里删除是有保护的（`docs/design.md` 第 7 节）：修改同步逻辑时要保留这些保护。文件夹的水位线只有在一次运行看全并应用完之后才会移动（第 5 节）。
+- 只有两件事会删除已存储的邮件：同步的镜像删除（受它的保护措施约束），以及 `maillens dedupe -apply`（先出报告、同一套保护措施、同步的锁、一个事务，并且只删除另一个存储里完整持有的那封邮件的副本：`docs/design.md` 的"同一封邮件在两个存储里"）。不要在没有同样谨慎的情况下加第三种，也不要让其中任何一种自己运行：同步绝不会去动它已经存储的邮件。
 - 一个 schema 只放一个邮箱（`docs/design.md` 第 8 节）：每次同步之前都要保留这项检查（`BindMailbox`）。
 
 ## 5. 测试与验证
@@ -282,6 +289,7 @@ Colours are changed in OKLab, as text, background or border (`internal/mailhtml/
 - 会写入 Outlook 的代码（创建、移动、删除邮件）只存在于 `internal/source/outlook/*_windows_test.go`，需要 `MAILLENS_TEST_OUTLOOK=1`，并且只对临时存储操作（10.9）。程序本身只读取 Outlook，只有一个例外："在 Outlook 中打开"会把一个项目显示在窗口里（`Show`，10.26）。
 - 在页面之外起作用的调用，`POST /api/message/{id}/open` 和给 Office 的链接（`POST .../attachment/{pos}/office`、`GET /office/{token}/{name}`），像读取一样放进访问矩阵：没有登录的人、主人、其他人、在另一台电脑上的主人、没有页面脚本请求头或来自其他网站的请求、范围之外的邮件，以及没有登录的页面。把每一项保护逐个拿掉，看有测试失败；一个一直是绿色的测试什么也证明不了。
 - 邮件的深色版本（`internal/mailhtml/dark.go`）用对颜色的扫描（对比度、亮度、色相）、颜色写法的表，以及深色文档上的恶意输入来测试。数字看不出一个糟糕的配色：映射改变时，要在浏览器里、在两种主题下看虚构的邮件（一封 Word 邮件、一封通讯邮件）。
+- 会删除行的代码（`DB.Duplicates`、`removeGone`）用逐个拿掉它的保护来测试：匹配的依据、留下哪一条的选择、它必须完整的要求、保护措施、计数。拿掉保护后仍然是绿色的测试，并没有测到这项保护。注意，没有东西可删时会被跳过的语句（`rep.Remove == 0`）不会被一个没有东西可删的测试执行到：测试删除的某个条件，需要在必须保留的邮件旁边放一份会被删除的副本。
 - 不要为了掩盖真实失败而修改或削弱测试。
 
 ### 5.1 调用其他 agent
@@ -463,3 +471,7 @@ Dash 应用打开 Office 文件的办法，是通过 `ms-excel:ofe|u|<地址>` �
 ### 10.28 邮件的深色版本按用途改变颜色
 
 颜色在 OKLab 里改变，按文字、背景或边框分别处理（`internal/mailhtml/dark.go`）。做的过程中发现的事：（1）已经适合深色页面的颜色必须**原样**回来；第一个版本把每个颜色都重建了一遍，把海军蓝 `#003366` 变成了 `#093461`。（2）OKLab 的亮度不是 WCAG 的对比度：同样亮度的紫色或蓝色比灰色暗得多，所以文字颜色与页面还要保持 4.7 的对比度（测试里的扫描发现 `#e10fff` 只有 4.34）。（3）别让页面颜色陷进循环：文字函数需要它，而它由背景函数做出，所以背景是单独的一个函数（Go 不允许初始化循环）。（4）老式 HTML 的属性（不带 `#` 的 `bgcolor="FFFFFF"`）要按浏览器的读法来读（"旧式颜色值的解析规则"），否则被改变的颜色就不是原来显示的那个。（5）图片不是颜色：透明底上的黑色标志在深色页面上仍然是黑的；答案是"原始颜色"按钮，而不是滤镜。
+
+### 10.29 同一封邮件在两个存储里：什么让它们成为同一封、留哪一份，以及为什么删除需要同步的配合
+
+备份到 `.pst` 的邮件在索引里是两条记录。（1）匹配的依据是 Message-ID、精确到秒的送达时间和主题的前 255 个字符（`internal/store/pg/duplicates.go`）；不包括大小，因为副本不会保持原来的大小（被移动的项目也一样：`moveKey`）。依据需要三项都有：两封没有 Message-ID、或者没有时间的邮件，其余都相同，也是两封邮件（测试的第一个版本里没有这样的一对，所以改动过的 `WHERE` 居然没被发现）。同一个存储里的邮件绝不互相匹配。（2）邮箱保留这封邮件，其次是 id 最小的。保留邮件的那条记录必须读取完整（`completeCond`）：文字、收件人（谁能看到这封邮件）以及（在数据文件里时）排版和附件，因为数据文件可能离开 Outlook，那时什么也读不到了。（3）**只删除是不能持久的。** 被删除的行，对仍在 Outlook 里打开的 `.pst` 的下一次扫描来说就像新项目（文件夹的数量与上一次运行留下的不符，所以这个文件夹会被完整扫描），同步会把它们重新读取并索引，对大型备份来说是几个小时的工作。所以，当索引里已经完整地有来自另一个存储的这封邮件时，同步会漏掉数据文件里的新项目（`Engine.dropDuplicates`）；每次完整扫描都会重新决定；无法得到答案或者另一份副本已经不在时，照常索引这个项目。它绝不漏掉已经存储的项目，也绝不漏掉邮箱里的项目。（4）删除是在删除邮件文字：它先出报告（不带 `-apply` 的 `maillens dedupe` 不改动任何东西），持有同步的锁，使用同步的保护措施（同样的数字：`engine.MassDelete`），作为一个事务运行，并检查删除的数量等于数出来的数量。（5）它做不到的事：它无法知道 Outlook 把邮件复制进 `.pst` 时是否保留 Message-ID、时间和主题（已知移动会保留前两项；复制没有对着真实 Outlook 试过），而没有 Message-ID 的邮件永远不会被匹配。如果在真实的索引上删除之后仍然剩下很多副本，先看报告里"差一点就匹配"和"相似的"那两行，再考虑改变匹配依据。（6）只有被删除的副本用过的附件文件会留到 `maillens gc`；不要在删除时去删它们，因为一个文件由所有带着它的邮件共用。

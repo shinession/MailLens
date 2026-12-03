@@ -31,6 +31,18 @@ func TestParseKeepsDefaultsForMissingKeysAndRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestCopiesOfMailInAnotherStoreAreSkippedByDefaultAndThatCanBeSwitchedOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config", "maillens.json")
+	cfg, err := parse([]byte(`{}`), path)
+	if err != nil || !cfg.Sync.SkipDuplicates {
+		t.Fatalf("the default: %v %+v", err, cfg.Sync)
+	}
+	cfg, err = parse([]byte(`{"sync": {"skip_duplicates": false}}`), path)
+	if err != nil || cfg.Sync.SkipDuplicates || !cfg.Sync.MirrorDeletions {
+		t.Errorf("switched off, and nothing else changed: %v %+v", err, cfg.Sync)
+	}
+}
+
 func TestOpeningAttachmentsInOfficeIsOnByDefaultAsAViewWithTheTypesOfDash(t *testing.T) {
 	cfg, err := parse([]byte(`{"postgres": {"password": "pw"}}`), filepath.Join(t.TempDir(), "config", "maillens.json"))
 	if err != nil {

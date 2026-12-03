@@ -60,6 +60,12 @@ type Writer interface {
 	// SaveScanStates stores the states of folders and forgets the states of the folders in forget.
 	SaveScanStates(ctx context.Context, storeKey string, states []model.ScanState, forget []string) error
 
+	// HeldElsewhere says which of the items the index holds already as a message of another store: the same Message-ID,
+	// time of delivery and subject, and a message that is read completely (a mail that was copied into a .pst is the same
+	// mail, and one copy is enough). It returns the entry ids. Items without a Message-ID or a time of delivery are never
+	// in it.
+	HeldElsewhere(ctx context.Context, storeKey string, items []model.Meta) (map[string]bool, error)
+
 	// PendingAttachments returns the stored messages of a store that have attachments which are not saved yet, newest
 	// first. With retry, messages whose attachments failed are included again.
 	PendingAttachments(ctx context.Context, storeKey string, retry bool) ([]model.PendingMessage, error)

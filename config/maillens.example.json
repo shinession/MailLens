@@ -22,6 +22,7 @@
     "mirror_deletions": true,
     "mass_delete_percent": 10,
     "mass_delete_min": 1000,
+    "skip_duplicates": true,
     "incremental": true,
     "watermark_overlap_minutes": 30,
     "full_scan_hours": 24,

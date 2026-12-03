@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer. Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.1.6** (see `VERSION`).
+Current version: **0.1.7** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -44,7 +44,11 @@ Current version: **0.1.6** (see `VERSION`).
   - the rules of the new calls, in the web tests: "Open in Outlook" (only the owner on the computer that runs the program: nobody signed in, another person, the owner at another computer, a request without the header of the page, from another site or marked cross-site, a message that does not exist or has no Outlook item, every kind of answer of Outlook, and the page without a sign-in) and the links for Office (who can make one, that a link is for one attachment, ends after ten minutes, ends with the account of the person it was made for, gives nothing for a wrong address, and only sends types that a browser never shows); a PDF is shown by the browser only when the file starts like one. Each of those protections was taken out in turn and a test failed;
   - **a real Outlook** (your running classic Outlook, one mail that was read already; no mail was read out or printed): the new `Show` opened it in a window, Outlook reported exactly one window that shows the item (a new one: 3 windows against 2 before), the window was closed again and the two windows of the person were not touched;
   - the page in Edge (Playwright, against a stand-in server with invented mail, 46 checks, English and Chinese, light and dark): the frame asks for the page of the theme, the buttons for the original colours and the dark ones, the switch of the theme while a mail is open, a plain text mail has no such button; the links for Office (the address scheme gets the whole address, and the request of Office, with no cookie, gets the file), the PDF in the viewer of the browser, the arrow that downloads; "Open in Outlook" and the message for a data file that is not open; no script error.
-- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index of about 48,800 messages (measured only on the mailbox of about 2,250 messages and on samples); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag). For 0.1.4: reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`, which need your Outlook), distribution lists (their members are not expanded), how long the recipients pass takes on the real index of about 48,800 messages, the real Dash application, Windows sign-on service and Redis, a real reverse proxy, the pages in browsers other than Edge, and with a real picture server. For 0.1.5: an **unread** mail (the mailbox used for the test had none: the read flag was read from real rows but never seen clear; mark a mail unread in Outlook and run `maillens check`, whose `layout` row counts the unread mail among the messages it reads), the layout pass over the large `.pst` on a share (only the cached mailbox was measured), the real nginx of the Dash application and its real photo files (the test used stand-ins), and mail that does not come from this mailbox. For 0.1.6: a file opened by **real Office** through `ms-excel:`, `ms-word:` and `ms-powerpoint:` (the side of the server is tested and the address schemes are registered on this computer, but no Office window was opened: whether Office takes the address, treats `ofv` as a read only copy, opens it in Protected View, and what the browser asks, depends on the Office and the security zones of the computer), the dark version of **real mail** (only invented mail was looked at in Edge, so how the odd mails of real life look, with black pictures on a transparent ground or a picture as a background, is not seen), whether opening an **unread** mail with the button marks it read in Outlook (the live test used a mail that was read already, so that the mailbox stayed as it was), and browsers other than Edge.
+- **Verified for 0.1.7 (2026-12-03):** the copies of a mail that two stores hold (`maillens dedupe`, `sync.skip_duplicates`):
+  - `gofmt`, `go vet` and `go test ./...`: 490 tests pass and 68 are skipped without databases; with a scratch PostgreSQL 18 (`MAILLENS_TEST_PG`: a throw-away server of its own, on another port, never the real one) 553 pass and 5 are skipped (the opt-in tests that need a real Outlook); the counts include the subtests;
+  - the rules, each taken out in turn so that a test failed (20 changes of the SQL, of the engine and of the safeguard; the guard of the sync against leaving out a stored message exists twice and was taken out in both places): the mailbox keeps its mail, and of two data files the one that was indexed first; two messages of one store are never copies of each other; a message without a Message-ID or a time of delivery is never matched; the time counts to the second and the subject to its first 255 characters; a copy goes only when the message that keeps the mail is read completely (its recipients, and in a data file its layout and attachments too); the removal takes away exactly the number the report counted; a sync leaves out only new items of a data file, indexes an item when it cannot ask, and counts what it left out;
+  - `maillens.exe dedupe` against a scratch PostgreSQL with 125,000 invented messages (a mailbox and a data file, 12,000 copies): the report takes 0.7 s and the removal 0.9 s, a second removal finds nothing, 20,000 copies among 133,000 messages are refused by the safeguard until `-allow-mass-delete` is given (exit code 1), a running sync stops a removal but not a report, and the log gets one line of counts.
+- **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index of about 48,800 messages (measured only on the mailbox of about 2,250 messages and on samples); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag). For 0.1.4: reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`, which need your Outlook), distribution lists (their members are not expanded), how long the recipients pass takes on the real index of about 48,800 messages, the real Dash application, Windows sign-on service and Redis, a real reverse proxy, the pages in browsers other than Edge, and with a real picture server. For 0.1.5: an **unread** mail (the mailbox used for the test had none: the read flag was read from real rows but never seen clear; mark a mail unread in Outlook and run `maillens check`, whose `layout` row counts the unread mail among the messages it reads), the layout pass over the large `.pst` on a share (only the cached mailbox was measured), the real nginx of the Dash application and its real photo files (the test used stand-ins), and mail that does not come from this mailbox. For 0.1.6: a file opened by **real Office** through `ms-excel:`, `ms-word:` and `ms-powerpoint:` (the side of the server is tested and the address schemes are registered on this computer, but no Office window was opened: whether Office takes the address, treats `ofv` as a read only copy, opens it in Protected View, and what the browser asks, depends on the Office and the security zones of the computer), the dark version of **real mail** (only invented mail was looked at in Edge, so how the odd mails of real life look, with black pictures on a transparent ground or a picture as a background, is not seen), whether opening an **unread** mail with the button marks it read in Outlook (the live test used a mail that was read already, so that the mailbox stayed as it was), and browsers other than Edge. For 0.1.7: the real index (nothing was run against it: `maillens dedupe` without `-apply` shows how many copies it holds and changes nothing), whether a copy that Outlook makes into a `.pst` keeps its Message-ID, time of delivery and subject (a move is known to keep the first two, see AGENTS.md; copying into a `.pst` was not tried), and a sync of a real Outlook with `sync.skip_duplicates` (the engine was run with a fake Outlook).
 
 ## Requirements
 
@@ -77,6 +81,12 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
 
+## Upgrading from 0.1.6
+
+1. Stop `maillens serve`, replace `maillens.exe` and start it. There is no migration, and the configuration needs nothing new: `sync.skip_duplicates` is on by default.
+2. A mail that was backed up into a `.pst` is in the index twice: once as the mailbox's and once as the data file's. From now on a sync does not index an item of a data file when the index holds the same mail from another store (the same Message-ID, time of delivery and subject; an item of the mailbox is always indexed). The copies that are in the index already are removed by `maillens dedupe`. **That deletes rows from the index, so look first:** `maillens dedupe` only shows the numbers; back up the database (for example `pg_dump -h <host> -U <user> -n <schema> -Fc -f maillens.dump <database>`); then run `maillens dedupe -apply` (a sync that is running stops it: try again later), and `maillens gc` (or wait for `serve`) for the attachment files that only the copies used.
+3. What it costs: the mailbox keeps its mail and the copy of the data file goes. If the mail is later deleted from the mailbox (or leaves it by the rules of the server), the index follows it (`sync.mirror_deletions`), and the copy that could have kept it is not there any more. A data file that is still open in Outlook indexes the mail again in the next complete scan of its folders; one that was taken out of Outlook cannot. That is the price of one copy. With `sync.skip_duplicates` off and no `dedupe`, the index keeps both.
+
 ## Upgrading from 0.1.5
 
 1. Stop `maillens serve`, replace `maillens.exe` and start it. There is no migration, and the configuration needs nothing new: `web.office_open` has defaults (the table below).
@@ -100,6 +110,7 @@ On the other machine: copy the folder (or unpack the zip), copy `config\maillens
 | `serve` | serves the search page (behind the sign-in when `auth.enabled`) and keeps the index up to date from Outlook in the background, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again; `serve -no-sync` only serves the page (needs no Outlook) |
 | `run` | the old name of `serve` |
 | `gc` | removes the attachment files that no message refers to any more (`serve` does it by itself every `attachments.gc_interval_hours`); flags: `-dry-run`, `-min-age 48h`, `-allow-mass-delete` |
+| `dedupe` | shows the messages of the index that are copies of a mail that another store holds (a mail backed up into a `.pst`) and changes nothing; `dedupe -apply` removes them and keeps the mailbox's (see "The same mail in two stores"); flag: `-allow-mass-delete`; a running sync stops it |
 | `search <query>` | searches all mail from the command line (it runs on the computer of the mailbox owner, without a sign-in); flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` |
 | `status` | what the index holds (messages, mailbox, attachments) and how the last sync went |
 | `version` | prints the version |
@@ -151,7 +162,16 @@ A schema holds the mail of one mailbox. The first sync binds the schema to the p
 
 ## Keeping the index equal to the mailbox
 
-A message that is gone from Outlook is removed from the index (`sync.mirror_deletions`, on by default). Because a missing store looks the same as deleted mail, there are safeguards: nothing is deleted from a store whose scan was incomplete, and a run that would remove more than `sync.mass_delete_min` messages and more than `sync.mass_delete_percent` of the store is refused (`maillens sync -allow-mass-delete` applies it anyway). Moving a mail to another folder is recognised (by its Message-ID and time of delivery) and does not read it again; reading or flagging a mail does not either. With `mirror_deletions` off nothing is ever removed and the index becomes an archive. Details: `docs/design.md`.
+A message that is gone from Outlook is removed from the index (`sync.mirror_deletions`, on by default). Because a missing store looks the same as deleted mail, there are safeguards: nothing is deleted from a store whose scan was incomplete, and a run that would remove more than `sync.mass_delete_min` messages and more than `sync.mass_delete_percent` of the store is refused (`maillens sync -allow-mass-delete` applies it anyway). Moving a mail to another folder is recognised (by its Message-ID and time of delivery) and does not read it again; reading or flagging a mail does not either. With `mirror_deletions` off a sync never removes anything and the index becomes an archive. Details: `docs/design.md`.
+
+## The same mail in two stores
+
+A mail that was backed up into a `.pst` is in Outlook twice, and in the index twice: two messages, with two entry ids, in two stores. They are the same mail when they have the same Message-ID, the same time of delivery (to the second) and the same subject (its first 255 characters: the scan cuts there). The size is not compared, because a copy does not keep it, as an item that was moved does not. Two messages of one store are never the same mail: a mail may be filed in two folders on purpose. A message without a Message-ID or a time of delivery cannot be matched; `maillens dedupe` counts those, and the ones that look like a copy (the same sender, time and subject), and leaves them alone.
+
+The store that keeps the mail is the mailbox, and when the mailbox does not have it, the store whose message was indexed first. Two things follow from that:
+
+- **The sync does not index a copy.** An item of a `.pst` that the index does not know yet, and whose mail the index holds from another store (read completely), is left out (`sync.skip_duplicates`, on by default; the result of the run says how many: "copies not indexed"). It is not even read, so a first run over a large backup takes much less time. An item of the mailbox is always indexed, a message that is stored already is never touched by a sync, and when the other copy has left the index, the item is indexed in the next complete scan of its folder.
+- **`maillens dedupe` removes the copies that are in the index already**, after showing them. A copy goes only when the message that keeps the mail has its text and its recipients and, when it is in a data file, its layout and its attachments: a data file can leave Outlook any day, and then nobody can read what is missing. The rest is counted as held back and goes in a later run. The removal is one transaction, behind the safeguard of the sync (`sync.mass_delete_percent`, `sync.mass_delete_min`, `-allow-mass-delete`), and it takes the lock of the sync. The messages go with their attachment records; the files go with `maillens gc`.
 
 ## The web page and who sees what
 
@@ -196,6 +216,7 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | `sync.batch_size` | `50` | messages per database write |
 | `sync.mirror_deletions` | `true` | remove from the index what is gone from Outlook |
 | `sync.mass_delete_percent` / `mass_delete_min` | `10` / `1000` | the deletion safeguard |
+| `sync.skip_duplicates` | `true` | do not index an item of a `.pst` when the index holds the same mail from another store (the mailbox first) |
 | `sync.incremental` | `true` | read only what changed since the watermark of a folder |
 | `sync.watermark_overlap_minutes` | `30` | a scan for changes starts this long before the watermark |
 | `sync.full_scan_hours` | `24` | the longest time a folder goes without a complete scan; `0`: every run |
@@ -255,10 +276,11 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | a mail is shown as text and not as it looked in Outlook | Its layout is not read yet (the status of the owner says how many wait), it is a plain text mail, its HTML is longer than `sync.body_max_chars`, or `attachments.dir` is not set. |
 | `N folder(s) could not be scanned` | See the log (`logs\maillens-YYYYMMDD.log`); nothing was deleted from that store in that run. |
 | a headless Outlook stays after `serve` was killed | Windows lets go of it after several minutes (8 in a test). To end it at once: `$env:MAILLENS_TEST_OUTLOOK_QUIT = "1"; go test -run TestOutlookQuitHeadless ./internal/source/outlook`. Never kill Outlook while a `.pst` on a share is open. |
+| the same mail is in the results twice | It is in two stores (a backup in a `.pst`): `maillens dedupe` shows how many copies there are and `maillens dedupe -apply` removes them. A mail without a Message-ID cannot be matched; the report counts those. |
 
 ## Limits
 
-Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; "Open in Outlook" only works on the computer that runs MailLens, for its owner, with Outlook running and the message still in it; on a page with a sign-in a person is matched to mail by e-mail address only, so mail to a distribution list that they are in is not theirs, and until the recipients pass has finished (after the update to 0.1.4) people see less mail than they will. The layout of a mail is shown only with `attachments.dir` (otherwise the mail is shown as text), pictures from other websites are never loaded, and whether a mail is unread is shown to the owner of the mailbox only. Full list: `docs/design.md` and `docs/web.md`.
+Classic Outlook only; the primary mailbox and attached `.pst` files only; in cached mode only the mail Outlook has downloaded; English text search (other languages are stored but neither stemmed nor, for Chinese and Japanese, split into words); attachment contents and meeting requests are not indexed; one schema holds one mailbox; a mail without a Message-ID cannot be recognised as a copy of mail in another store; "Open in Outlook" only works on the computer that runs MailLens, for its owner, with Outlook running and the message still in it; on a page with a sign-in a person is matched to mail by e-mail address only, so mail to a distribution list that they are in is not theirs, and until the recipients pass has finished (after the update to 0.1.4) people see less mail than they will. The layout of a mail is shown only with `attachments.dir` (otherwise the mail is shown as text), pictures from other websites are never loaded, and whether a mail is unread is shown to the owner of the mailbox only. Full list: `docs/design.md` and `docs/web.md`.
 
 ## Development
 
@@ -283,7 +305,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.1.6**（见 `VERSION`）。
+当前版本：**0.1.7**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -323,7 +345,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 新调用的规则（网页测试）："在 Outlook 中打开"（只有运行程序的那台电脑上的主人：没有登录的人、其他人、在别的电脑上的主人、没有页面自己的请求头的请求、来自其他网站或被标为跨站的请求、不存在的邮件或没有 Outlook 项目的邮件、Outlook 的各种回答，以及没有登录的页面），以及给 Office 的链接（谁能生成、一个链接只对应一个附件、十分钟后失效、随生成它的人的账号一起失效、错误的地址什么也得不到、只发送浏览器绝不会显示的类型）；浏览器显示 PDF 只在文件开头确实像 PDF 时才会发生。每一项保护都逐个拿掉过，都有测试因此失败；
   - **真实的 Outlook**（你正在运行的经典版 Outlook，一封已读的邮件；没有读出或打印任何邮件内容）：新的 `Show` 用一个窗口打开了它，Outlook 报告恰好有一个窗口显示这个项目（是新窗口：3 个窗口，之前是 2 个），之后窗口被关掉，你自己的那两个窗口没有被碰；
   - 页面在 Edge 里（Playwright，对着带虚构邮件的替身服务器，46 项检查，英文和中文，浅色和深色）：框架请求与主题相符的页面，"原始颜色"和"深色配色"按钮，打开邮件时切换主题，纯文本邮件没有这个按钮；给 Office 的链接（地址方案得到完整地址，Office 不带 Cookie 的请求能取到文件），浏览器自带查看器里的 PDF，下载箭头；"在 Outlook 中打开"和数据文件未打开的邮件的提示；没有脚本错误。
-- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引（约 48,800 封邮件）的附件（只在约 2,250 封邮件的邮箱和抽样上测量过）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。0.1.4 方面：读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行，这两项需要你的 Outlook）、通讯组列表（成员不会被展开）、收件人阶段在约 48,800 封邮件的真实索引上要花多久、真实的 Dash 应用、Windows 单点登录服务和 Redis、真实的反向代理、页面在 Edge 以外的浏览器里的样子，以及有真实头像服务器时的样子。0.1.5 方面：**未读**的邮件（测试所用的邮箱里没有：已读标志是从真实的行里读出来的，但从未见过它被清零；请在 Outlook 里把一封邮件标为未读再运行 `maillens check`，它的 `layout` 行会在读到的邮件中数出未读的邮件）、大型共享 `.pst` 上的排版阶段（只测量了缓存的邮箱）、Dash 应用真实的 nginx 和它真实的头像文件（测试用的是替身），以及不是来自这个邮箱的邮件。0.1.6 方面：用**真实 Office** 通过 `ms-excel:`、`ms-word:`、`ms-powerpoint:` 打开文件（服务器一侧有测试，这些地址方案也已注册在这台电脑上，但没有打开过任何 Office 窗口：Office 是否接受这个地址、是否把 `ofv` 当作只读副本、是否用受保护的视图打开，以及浏览器会问什么，取决于这台电脑的 Office 和安全区域设置）、**真实邮件**的深色版本（在 Edge 里只看过虚构的邮件，所以现实中那些奇怪的邮件——透明底的黑色图片、用图片做背景——的效果没有看过），用这个按钮打开一封**未读**邮件是否会在 Outlook 里把它标为已读（实机测试用的是已经读过的邮件，所以邮箱保持原样），以及 Edge 以外的浏览器。
+- **0.1.7 已验证（2026-12-03）：** 两个存储里同一封邮件的副本（`maillens dedupe`、`sync.skip_duplicates`）：
+  - `gofmt`、`go vet` 和 `go test ./...`：没有数据库时 490 个测试通过、68 个跳过；有临时的 PostgreSQL 18（`MAILLENS_TEST_PG`：专门启动的一次性服务器，用另一个端口，绝不是真实的那台）时 553 个通过、5 个跳过（需要真实 Outlook 的、要主动开启的测试）；数量包含子测试；
+  - 这些规则，每一条都逐个拿掉过，都有测试因此失败（对 SQL、引擎和保护措施共做了 20 处改动；同步里"不要把已存储的邮件漏掉"这道保护有两处，两处都拿掉过）：邮箱保留它的邮件，两个数据文件之间则是先进入索引的那个保留；同一个存储里的两封邮件绝不互为副本；没有 Message-ID 或没有送达时间的邮件绝不参与匹配；时间按秒比较，主题比较前 255 个字符；只有保留这封邮件的那条记录读取完整（它的收件人，在数据文件里还有它的排版和附件）时才会删除副本；删除的数量恰好等于报告数出来的数量；同步只会漏掉数据文件里新出现的项目，无法询问时就照常索引，并且数出漏掉了多少；
+  - `maillens.exe dedupe` 对着装有 125,000 封虚构邮件的临时 PostgreSQL（一个邮箱和一个数据文件，12,000 份副本）：报告用 0.7 秒，删除用 0.9 秒，第二次删除什么也找不到，133,000 封邮件里的 20,000 份副本在给出 `-allow-mass-delete` 之前被保护措施拒绝（退出码 1），正在运行的同步会拦住删除但不会拦住报告，日志里留下一行计数。
+- **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引（约 48,800 封邮件）的附件（只在约 2,250 封邮件的邮箱和抽样上测量过）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。0.1.4 方面：读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行，这两项需要你的 Outlook）、通讯组列表（成员不会被展开）、收件人阶段在约 48,800 封邮件的真实索引上要花多久、真实的 Dash 应用、Windows 单点登录服务和 Redis、真实的反向代理、页面在 Edge 以外的浏览器里的样子，以及有真实头像服务器时的样子。0.1.5 方面：**未读**的邮件（测试所用的邮箱里没有：已读标志是从真实的行里读出来的，但从未见过它被清零；请在 Outlook 里把一封邮件标为未读再运行 `maillens check`，它的 `layout` 行会在读到的邮件中数出未读的邮件）、大型共享 `.pst` 上的排版阶段（只测量了缓存的邮箱）、Dash 应用真实的 nginx 和它真实的头像文件（测试用的是替身），以及不是来自这个邮箱的邮件。0.1.6 方面：用**真实 Office** 通过 `ms-excel:`、`ms-word:`、`ms-powerpoint:` 打开文件（服务器一侧有测试，这些地址方案也已注册在这台电脑上，但没有打开过任何 Office 窗口：Office 是否接受这个地址、是否把 `ofv` 当作只读副本、是否用受保护的视图打开，以及浏览器会问什么，取决于这台电脑的 Office 和安全区域设置）、**真实邮件**的深色版本（在 Edge 里只看过虚构的邮件，所以现实中那些奇怪的邮件——透明底的黑色图片、用图片做背景——的效果没有看过），用这个按钮打开一封**未读**邮件是否会在 Outlook 里把它标为已读（实机测试用的是已经读过的邮件，所以邮箱保持原样），以及 Edge 以外的浏览器。0.1.7 方面：真实的索引（没有对它运行过任何东西：不带 `-apply` 的 `maillens dedupe` 会显示它有多少份副本，并且不改动任何东西）、Outlook 把邮件复制进 `.pst` 时副本是否保留 Message-ID、送达时间和主题（已知移动会保留前两项，见 AGENTS.md；复制进 `.pst` 没有试过），以及真实 Outlook 上带 `sync.skip_duplicates` 的同步（引擎是用假的 Outlook 运行的）。
 
 ## 要求
 
@@ -356,6 +382,12 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
 
+## 从 0.1.6 升级
+
+1. 停止 `maillens serve`，替换 `maillens.exe` 并启动它。没有迁移，配置也不需要新增任何东西：`sync.skip_duplicates` 默认开启。
+2. 备份到 `.pst` 的邮件在索引里有两份：一份属于邮箱，一份属于数据文件。从现在起，当索引里已经有来自另一个存储的同一封邮件（Message-ID、送达时间和主题都相同；邮箱自己的项目一律会被索引）时，同步不会再索引数据文件里的这个项目。已经在索引里的副本由 `maillens dedupe` 删除。**它会从索引里删除记录，所以请先看：** `maillens dedupe` 只显示数字；先备份数据库（例如 `pg_dump -h <主机> -U <用户> -n <schema> -Fc -f maillens.dump <数据库>`）；然后运行 `maillens dedupe -apply`（正在运行的同步会拦住它：稍后再试），再运行 `maillens gc`（或者等 `serve` 去做），清理只有这些副本用过的附件文件。
+3. 代价：邮箱保留它的邮件，数据文件里的副本被删除。如果这封邮件以后从邮箱里被删除（或者按服务器的规则离开了邮箱），索引会跟着删除（`sync.mirror_deletions`），而本来可以保住它的那份副本已经不在了。数据文件如果还挂在 Outlook 里，会在它的文件夹下一次完整扫描时把这封邮件重新索引；已经从 Outlook 里摘掉的数据文件则不行。这就是只留一份的代价。`sync.skip_duplicates` 关闭并且不运行 `dedupe` 时，索引会把两份都留着。
+
 ## 从 0.1.5 升级
 
 1. 停止 `maillens serve`，替换 `maillens.exe` 并启动它。没有迁移，配置也不需要新增任何东西：`web.office_open` 有默认值（见下面的配置表）。
@@ -379,6 +411,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `serve` | 提供搜索页（`auth.enabled` 时在登录之后），并在后台让索引与 Outlook 保持一致，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试；`serve -no-sync` 只提供页面（不需要 Outlook） |
 | `run` | `serve` 的旧名字 |
 | `gc` | 删除没有任何邮件引用的附件文件（`serve` 每隔 `attachments.gc_interval_hours` 自己会做）；参数：`-dry-run`、`-min-age 48h`、`-allow-mass-delete` |
+| `dedupe` | 显示索引里是另一个存储所持有邮件的副本的那些记录（备份到 `.pst` 的邮件），不改动任何东西；`dedupe -apply` 删除它们并保留邮箱里的（见"同一封邮件在两个存储里"）；参数：`-allow-mass-delete`；正在运行的同步会拦住它 |
 | `search <查询>` | 在命令行搜索全部邮件（它在邮箱主人的电脑上运行，不需要登录）；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page` |
 | `status` | 索引里有什么（邮件、邮箱、附件），以及上次同步的情况 |
 | `version` | 打印版本 |
@@ -430,7 +463,16 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 ## 让索引与邮箱保持一致
 
-在 Outlook 中消失的邮件会从索引中删除（`sync.mirror_deletions`，默认开启）。因为"存储不见了"与"邮件被删除"看起来完全一样，所以设置了保护措施：扫描不完整的存储不会删除任何东西；一次运行如果要删除超过 `sync.mass_delete_min` 封并且超过该存储 `sync.mass_delete_percent` 的邮件，会被拒绝（`maillens sync -allow-mass-delete` 可强制执行）。把邮件移到另一个文件夹会被识别出来（按 Message-ID 和送达时间），不会重新读取；阅读或标记邮件也不会触发重新读取。关闭 `mirror_deletions` 后永远不会删除任何东西，索引就成了存档。详见 `docs/design.md`。
+在 Outlook 中消失的邮件会从索引中删除（`sync.mirror_deletions`，默认开启）。因为"存储不见了"与"邮件被删除"看起来完全一样，所以设置了保护措施：扫描不完整的存储不会删除任何东西；一次运行如果要删除超过 `sync.mass_delete_min` 封并且超过该存储 `sync.mass_delete_percent` 的邮件，会被拒绝（`maillens sync -allow-mass-delete` 可强制执行）。把邮件移到另一个文件夹会被识别出来（按 Message-ID 和送达时间），不会重新读取；阅读或标记邮件也不会触发重新读取。关闭 `mirror_deletions` 后同步永远不会删除任何东西，索引就成了存档。详见 `docs/design.md`。
+
+## 同一封邮件在两个存储里
+
+备份到 `.pst` 的邮件在 Outlook 里有两份，在索引里也有两份：两条记录，两个 entry id，在两个存储里。Message-ID 相同、送达时间相同（到秒）、主题也相同（比较前 255 个字符：扫描就在那里截断）时，它们是同一封邮件。大小不参与比较，因为副本不会保持原来的大小，被移动过的项目也一样。同一个存储里的两封邮件绝不算同一封：一封邮件可能有意放在两个文件夹里。没有 Message-ID 或没有送达时间的邮件无法匹配；`maillens dedupe` 会把这些数出来，也数出看起来像副本的那些（发件人、时间和主题都相同），并且不去动它们。
+
+保留这封邮件的存储是邮箱；邮箱里没有时，是其记录最先进入索引的那个存储。由此得到两点：
+
+- **同步不会索引副本。** `.pst` 里索引还不认识的项目，如果索引里已经有来自另一个存储的同一封邮件（读取完整），就会被漏掉（`sync.skip_duplicates`，默认开启；运行结果会说出漏掉了多少："copies not indexed"）。它甚至不会被读取，所以第一次处理大型备份用的时间少得多。邮箱里的项目一律会被索引，已经存储的邮件同步绝不会去动，而当另一份副本离开了索引之后，这个项目会在它的文件夹下一次完整扫描时被索引。
+- **`maillens dedupe` 删除已经在索引里的副本**，在显示给你看之后。只有保留这封邮件的那条记录有了它的文字和收件人，并且（在数据文件里时）有了它的排版和附件，副本才会被删除：数据文件随时可能离开 Outlook，那时就没有人能读到缺的东西了。其余的算作暂缓，留到以后的运行。删除是一个事务，受同步所用的保护措施约束（`sync.mass_delete_percent`、`sync.mass_delete_min`、`-allow-mass-delete`），并且会取得同步的锁。邮件连同它们的附件记录一起删除；文件由 `maillens gc` 删除。
 
 ## 网页以及谁能看什么
 
@@ -475,6 +517,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `sync.batch_size` | `50` | 每次写数据库的邮件数 |
 | `sync.mirror_deletions` | `true` | 把在 Outlook 中消失的邮件从索引中删除 |
 | `sync.mass_delete_percent` / `mass_delete_min` | `10` / `1000` | 删除保护 |
+| `sync.skip_duplicates` | `true` | 当索引里已有来自另一个存储的同一封邮件时，不索引 `.pst` 里的这个项目（邮箱优先） |
 | `sync.incremental` | `true` | 只读文件夹水位线之后变化的部分 |
 | `sync.watermark_overlap_minutes` | `30` | 只看变化的扫描从水位线之前这么久开始 |
 | `sync.full_scan_hours` | `24` | 一个文件夹最长多久不做完整扫描；`0`：每次运行都做 |
@@ -534,10 +577,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | 邮件显示为文字，而不是它在 Outlook 中的样子 | 它的排版尚未读取（主人的状态里会说明还有多少封在等待）、它是纯文本邮件、它的 HTML 超过 `sync.body_max_chars`，或者没有设置 `attachments.dir`。 |
 | `N folder(s) could not be scanned` | 查看日志（`logs\maillens-YYYYMMDD.log`）；该次运行没有从那个存储删除任何东西。 |
 | `serve` 被杀掉后留下一个无窗口的 Outlook | Windows 会在几分钟后（测试中是 8 分钟）放开它。要立刻结束它：`$env:MAILLENS_TEST_OUTLOOK_QUIT = "1"; go test -run TestOutlookQuitHeadless ./internal/source/outlook`。共享上的 `.pst` 打开着时，绝不要杀 Outlook。 |
+| 同一封邮件在结果里出现两次 | 它在两个存储里（备份到 `.pst`）：`maillens dedupe` 会显示有多少份副本，`maillens dedupe -apply` 删除它们。没有 Message-ID 的邮件无法匹配；报告里会数出这些。 |
 
 ## 限制
 
-只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；"在 Outlook 中打开"只在运行 MailLens 的那台电脑上对邮箱主人有效，要求 Outlook 正在运行、邮件还在里面；有登录的页面只按邮箱地址把人与邮件对应起来，所以发给他所在的通讯组列表的邮件不算他的，而且在收件人阶段完成之前（升级到 0.1.4 之后），人们能看到的邮件比最终的少。邮件的排版只有在设置了 `attachments.dir` 时才会显示（否则邮件只显示文字），其他网站的图片绝不加载，邮件是否未读只给邮箱主人看。完整列表见 `docs/design.md` 和 `docs/web.md`。
+只支持经典版 Outlook；只支持主邮箱和已挂载的 `.pst` 文件；缓存模式下只有 Outlook 已下载的邮件；英文全文检索（其他语言会保存，但不做词干化，中日文也不会切分成词）；不索引附件内容和会议请求；一个 schema 只放一个邮箱；没有 Message-ID 的邮件无法被识别为另一个存储里邮件的副本；"在 Outlook 中打开"只在运行 MailLens 的那台电脑上对邮箱主人有效，要求 Outlook 正在运行、邮件还在里面；有登录的页面只按邮箱地址把人与邮件对应起来，所以发给他所在的通讯组列表的邮件不算他的，而且在收件人阶段完成之前（升级到 0.1.4 之后），人们能看到的邮件比最终的少。邮件的排版只有在设置了 `attachments.dir` 时才会显示（否则邮件只显示文字），其他网站的图片绝不加载，邮件是否未读只给邮箱主人看。完整列表见 `docs/design.md` 和 `docs/web.md`。
 
 ## 开发
 

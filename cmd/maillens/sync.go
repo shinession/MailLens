@@ -26,6 +26,7 @@ func engineOptions(cfg *config.Config) engine.Options {
 		MirrorDeletions:   cfg.Sync.MirrorDeletions,
 		MassDeletePercent: cfg.Sync.MassDeletePercent,
 		MassDeleteMin:     cfg.Sync.MassDeleteMin,
+		SkipDuplicates:    cfg.Sync.SkipDuplicates,
 		Pause:             time.Duration(cfg.Sync.PauseMS) * time.Millisecond,
 		BodyMaxChars:      cfg.Sync.BodyMaxChars,
 		BatchSize:         cfg.Sync.BatchSize,
@@ -116,6 +117,9 @@ func printResult(w io.Writer, r engine.Result, dry bool) {
 	}
 	if r.Skipped > 0 {
 		fmt.Fprintf(w, ", vanished %d", r.Skipped)
+	}
+	if r.Duplicates > 0 {
+		fmt.Fprintf(w, ", copies not indexed %s", commas(int64(r.Duplicates)))
 	}
 	fmt.Fprintln(w)
 	if r.FullFolders+r.ChangeFolders > 0 {
