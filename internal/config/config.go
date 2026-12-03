@@ -73,9 +73,11 @@ type Sync struct {
 	MirrorDeletions   bool `json:"mirror_deletions"`
 	MassDeletePercent int  `json:"mass_delete_percent"`
 	MassDeleteMin     int  `json:"mass_delete_min"`
-	// SkipDuplicates leaves an item of a .pst out of the index when the index holds the same mail (the same Message-ID,
-	// time of delivery and subject) from another store, the mailbox first: a mail that was backed up into a .pst is one
-	// mail, not two. "maillens dedupe" removes the copies that are in the index already.
+	// SkipDuplicates leaves a new item out of the index when the index holds the same mail already: an item of a .pst
+	// whose mail another store holds (the same Message-ID, time of delivery and subject, the mailbox first), and an item
+	// whose mail the index holds in a message that arrived first (the same Message-ID, subject and text: a mail that was
+	// backed up into a .pst is one mail, and so is a mail that was delivered to its own sender, in Sent Items and in the
+	// folder it was delivered to). "maillens dedupe" removes the copies that are in the index already.
 	SkipDuplicates bool `json:"skip_duplicates"`
 
 	// Incremental makes a run read only what changed since the watermark of every folder (the newest modification time

@@ -68,6 +68,14 @@ type Writer interface {
 	// mail, and one copy is enough). It returns the entry ids. Items without a Message-ID or a time of delivery are never
 	// in it.
 	HeldElsewhere(ctx context.Context, storeKey string, items []model.Meta) (map[string]bool, error)
+	// HeldAsTwin says which of the items the index holds already as the same mail: a message with the same Message-ID and
+	// subject (and, for an item that carries its text, the same text) that is read completely and ranks before the item.
+	// The messages of the mailbox rank before the others, then the message that arrived first (to the second), and a
+	// message that is stored ranks before an item of the same rank, as it is the one that was indexed first. So a mail that
+	// was delivered twice is held by its first copy, and a mailbox item is never the twin of a message of a data file. It
+	// returns the entry ids. This is how the sync leaves out the second copy of a mail (see "maillens dedupe"). Items
+	// without a Message-ID or a time of delivery are never in it.
+	HeldAsTwin(ctx context.Context, storeKey string, items []model.Twin) (map[string]bool, error)
 
 	// PendingAttachments returns the stored messages of a store that have attachments which are not saved yet, newest
 	// first. With retry, messages whose attachments failed are included again.

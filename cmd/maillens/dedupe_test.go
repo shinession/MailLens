@@ -26,21 +26,25 @@ func TestPrintResultSaysHowManyCopiesWereNotIndexed(t *testing.T) {
 func TestTheDuplicatesReportSaysWhatGoesWhatStaysAndWhatToDo(t *testing.T) {
 	cfg := config.Default()
 	rep := model.DuplicateReport{
-		Messages: 48756, Untouched: 4840, Remove: 1674, RemoveBy: map[string]int64{`pst:b`: 4, `pst:a`: 1670},
-		HeldBack: 2, SameStore: 7, NearMisses: 12, Lookalikes: 31,
+		Messages: 48756, Untouched: 4840, Remove: 1674, RemoveBy: map[string]int64{`pst:b`: 4, `pst:a`: 1660, `mailbox:x`: 10}, RemoveSame: 7,
+		HeldBack: 2, NearMisses: 12, Lookalikes: 31,
 	}
 	var out bytes.Buffer
 	printDuplicates(&out, rep, false, &cfg)
 	got := out.String()
-	for _, want := range []string{"48,756  messages in the index", "4,840  have no Message-ID", "1,674  copies of a mail that another store holds",
-		"1,670    in pst:a", "4    in pst:b", "7  repeats", "12  have the Message-ID", "31  have no Message-ID but the sender", "2  more copies stay for now",
-		"nothing was changed", "maillens dedupe -apply", "back up the database"} {
+	for _, want := range []string{"48,756  messages in the index", "4,840  have no Message-ID", "1,674  copies of a mail that another message holds",
+		"1,660    in pst:a", "4    in pst:b", "10    in mailbox:x", "7  of them are in the store of the message that keeps the mail: it was delivered twice",
+		"12  mails share the Message-ID", "31  have no Message-ID but the sender", "2  more copies stay for now",
+		"the one that arrived first", "nothing was changed", "maillens dedupe -apply", "back up the database"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing from:\n%s", want, got)
 		}
 	}
-	if strings.Index(got, "in pst:a") > strings.Index(got, "in pst:b") {
+	if strings.Index(got, "in mailbox:x") > strings.Index(got, "in pst:a") || strings.Index(got, "in pst:a") > strings.Index(got, "in pst:b") {
 		t.Errorf("the stores are listed in order:\n%s", got)
+	}
+	if strings.Contains(got, "left alone (a mail may be filed twice") || strings.Contains(got, "repeats") {
+		t.Errorf("the same mail twice in one store is not left alone any more:\n%s", got)
 	}
 	if strings.Contains(got, "WARNING") {
 		t.Errorf("no warning while copies are skipped:\n%s", got)
@@ -64,8 +68,8 @@ func TestTheDuplicatesReportSaysWhatGoesWhatStaysAndWhatToDo(t *testing.T) {
 	out.Reset()
 	cfg.Sync.SkipDuplicates = false
 	printDuplicates(&out, rep, true, &cfg)
-	if got := out.String(); !strings.Contains(got, "WARNING: sync.skip_duplicates is off") {
-		t.Errorf("copies that the next sync brings back are said so:\n%s", got)
+	if got := out.String(); !strings.Contains(got, "WARNING: sync.skip_duplicates is off") || !strings.Contains(got, "in the mailbox") {
+		t.Errorf("copies that the next sync brings back are said so, in the mailbox as well:\n%s", got)
 	}
 
 	out.Reset()

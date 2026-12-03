@@ -393,19 +393,28 @@ type SyncActivity struct {
 	Next         time.Time // the planned start of the next run, zero when running
 }
 
-// DuplicateReport says what "maillens dedupe" found in the index, and with -apply did. The same mail is held by more than
-// one store when the stores hold a message with the same Message-ID, the same time of delivery and the same subject: a mail
-// that was copied into a .pst. All of it is counts, never what a mail says.
+// DuplicateReport says what "maillens dedupe" found in the index, and with -apply did. The same mail is in the index more
+// than once when messages have the same Message-ID, the same subject and the same text: a mail that was copied into a .pst,
+// or that was delivered twice (a mail that its sender sent to a group that the sender belongs to is in Sent Items and in the
+// folder that it was delivered to). All of it is counts, never what a mail says.
 type DuplicateReport struct {
 	Messages   int64            // messages in the index
 	Untouched  int64            // without a Message-ID or a time of delivery: they cannot be matched, and are never touched
-	Remove     int64            // copies that go: all but the ones of the store that keeps the mail
+	Remove     int64            // copies that go: all but the one message that keeps the mail
 	RemoveBy   map[string]int64 // the same, by the store key of the copy
-	HeldBack   int64            // copies that stay for now: the copy that would be kept is not completely read yet
-	SameStore  int64            // repeats of a mail inside the store that keeps it: never touched
-	NearMisses int64            // the same Message-ID in another store with another time or subject: never touched
+	RemoveSame int64            // of them: copies in the store of the message that keeps the mail (delivered twice)
+	HeldBack   int64            // copies that stay for now: the message that would keep the mail is not completely read yet
+	NearMisses int64            // mails that share the Message-ID of another mail (another subject or text): never touched
 	Lookalikes int64            // no Message-ID, but the sender, time and subject of a message in another store: never touched
 	Removed    int64            // what the removal took away (0 unless it was applied)
+}
+
+// Twin is an item that the index does not hold, as the sync asks about it: is the same mail in the index already? It is the
+// item as the scan lists it and, when the text was read, the text as it would be stored (cut at the limit).
+type Twin struct {
+	Meta
+	Body     string
+	WithBody bool // Body is the text of the item; without it only the Message-ID and the subject are compared
 }
 
 // SenderReport says what "maillens fixsenders" found: the messages whose sender has no address, and with -apply what it

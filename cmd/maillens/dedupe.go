@@ -14,8 +14,9 @@ import (
 	"maillens/internal/store/pg"
 )
 
-// cmdDedupe finds the messages that are copies of a mail that another store holds (a mail that was backed up into a .pst is
-// in the index twice) and, with -apply, removes them. Without -apply nothing is changed: it only says what it would remove.
+// cmdDedupe finds the messages that are copies of a mail that another message holds (a mail that was backed up into a .pst is
+// in the index twice, and so is a mail that was delivered to its own sender) and, with -apply, removes them. Without -apply
+// nothing is changed: it only says what it would remove.
 func cmdDedupe(args []string, stdout, stderr io.Writer) int {
 	fs, cfgPath := newFlags("dedupe", stderr)
 	apply := fs.Bool("apply", false, "remove the copies (without it nothing is changed and only the numbers are shown)")
@@ -69,8 +70,8 @@ func cmdDedupe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if rep.Removed > 0 {
-		log.Info("copies of mail that another store holds were removed from the index", "removed", rep.Removed, "stored_before", rep.Messages,
-			"held_back", rep.HeldBack)
+		log.Info("copies of mail that another message holds were removed from the index", "removed", rep.Removed, "same_store", rep.RemoveSame,
+			"stored_before", rep.Messages, "held_back", rep.HeldBack)
 	}
 	return 0
 }
@@ -91,8 +92,8 @@ func massGuard(cfg *config.Config, allow bool) func(model.DuplicateReport) error
 func printDuplicates(w io.Writer, r model.DuplicateReport, applied bool, cfg *config.Config) {
 	row := func(n int64, what string) { fmt.Fprintf(w, "%14s  %s\n", commas(n), what) }
 	row(r.Messages, "messages in the index")
-	row(r.Untouched, "have no Message-ID or no time of delivery: they cannot be matched and are never touched")
-	row(r.Remove, "copies of a mail that another store holds")
+	row(r.Untouched, "have no Message-ID, no time of delivery or no text (the read failed): they cannot be matched and are never touched")
+	row(r.Remove, "copies of a mail that another message holds: the same Message-ID, subject and text")
 	stores := make([]string, 0, len(r.RemoveBy))
 	for k := range r.RemoveBy {
 		stores = append(stores, k)
@@ -101,12 +102,13 @@ func printDuplicates(w io.Writer, r model.DuplicateReport, applied bool, cfg *co
 	for _, k := range stores {
 		fmt.Fprintf(w, "%14s    in %s\n", commas(r.RemoveBy[k]), k)
 	}
+	row(r.RemoveSame, "of them are in the store of the message that keeps the mail: it was delivered twice (a mail that you sent to a group that you belong to is in Sent Items and in the folder that it was delivered to)")
 	row(r.HeldBack, "more copies stay for now: the message that keeps the mail is not read completely yet (run maillens sync until it is)")
-	row(r.SameStore, "repeats of a mail inside the store that keeps it: left alone (a mail may be filed twice on purpose)")
-	row(r.NearMisses, "have the Message-ID of a mail in another store but another time or subject: left alone")
+	row(r.NearMisses, "mails share the Message-ID of another mail (another subject or text: a sender that reuses a Message-ID): left alone")
 	row(r.Lookalikes, "have no Message-ID but the sender, time and subject of a message in another store: left alone")
-	fmt.Fprintln(w, "The mailbox keeps its mail; of two data files the one that was indexed first does. The same mail means the same Message-ID, time of")
-	fmt.Fprintln(w, "delivery (to the second) and subject. A copy goes only when the message that keeps the mail has been read completely.")
+	fmt.Fprintln(w, "One message keeps a mail: the one in the mailbox, else the one that arrived first (in Sent Items, that is the copy you sent), else the one")
+	fmt.Fprintln(w, "that was indexed first. The same mail means the same Message-ID, subject and text. A copy goes only when the message that keeps the mail")
+	fmt.Fprintln(w, "has been read completely. The people of a copy are added to the people of the message that stays, so that nobody loses sight of the mail.")
 
 	switch {
 	case applied && r.Removed > 0:
@@ -120,6 +122,6 @@ func printDuplicates(w io.Writer, r model.DuplicateReport, applied bool, cfg *co
 		fmt.Fprintf(w, "nothing was changed. To remove the %s copies run: maillens dedupe -apply   (back up the database first, see the README)\n", commas(r.Remove))
 	}
 	if r.Remove > 0 && !cfg.Sync.SkipDuplicates {
-		fmt.Fprintln(w, "WARNING: sync.skip_duplicates is off: while the data file of these copies is open in Outlook, the next sync indexes them again.")
+		fmt.Fprintln(w, "WARNING: sync.skip_duplicates is off: while Outlook still has these copies (in a data file that is open, or in the mailbox), the next sync indexes them again.")
 	}
 }

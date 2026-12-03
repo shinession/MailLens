@@ -35,6 +35,37 @@ func (d *fakeDB) HeldElsewhere(_ context.Context, storeKey string, items []model
 	return out, nil
 }
 
+// HeldAsTwin is the rule of internal/store/pg/duplicates.go on the fake rows: the same Message-ID and subject, the same text
+// when the item carries it, a message that is read completely and ranks before the item (the mailbox, then the one that
+// arrived first to the second, and a stored message before an item of the same rank).
+func (d *fakeDB) HeldAsTwin(_ context.Context, storeKey string, items []model.Twin) (map[string]bool, error) {
+	d.twinCalls++
+	if d.twinErr != nil {
+		return nil, d.twinErr
+	}
+	out := map[string]bool{}
+	itemLive := strings.HasPrefix(storeKey, "mailbox:")
+	for _, it := range items {
+		if it.InternetMessageID == "" || it.ReceivedAt.IsZero() {
+			continue
+		}
+		for _, r := range d.rows {
+			m := r.m
+			live := strings.HasPrefix(m.StoreKey, "mailbox:")
+			complete := m.FetchError == "" && r.rcptDone && (live || (r.contentDone && (!m.HasAttachments || r.attDone)))
+			if m.StoreKey == storeKey && m.EntryID == it.EntryID || m.InternetMessageID != it.InternetMessageID || m.ReceivedAt.IsZero() ||
+				firstChars(m.Subject, 255) != firstChars(it.Subject, 255) || !complete || it.WithBody && m.Body != it.Body {
+				continue
+			}
+			before := live == itemLive && !m.ReceivedAt.Truncate(time.Second).After(it.ReceivedAt.Truncate(time.Second)) || live && !itemLive
+			if before {
+				out[it.EntryID] = true
+			}
+		}
+	}
+	return out, nil
+}
+
 func firstChars(s string, n int) string {
 	r := []rune(s)
 	if len(r) > n {

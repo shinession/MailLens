@@ -33,7 +33,7 @@ type Options struct {
 	MassDeletePercent int           // see massDelete
 	MassDeleteMin     int           //
 	AllowMassDelete   bool          // apply a mass deletion anyway
-	SkipDuplicates    bool          // do not index an item of a .pst when the index holds the same mail from another store
+	SkipDuplicates    bool          // do not index an item when the index holds the same mail already (a copy in a .pst, a second delivery)
 	DryRun            bool          // scan and compare, change nothing
 	Pause             time.Duration // after every message read, to keep Outlook responsive
 	BodyMaxChars      int           // longer bodies are cut
@@ -113,7 +113,7 @@ type Result struct {
 	Deleted          int
 	Failed           int // items that could not be read (stored without a body)
 	Skipped          int // items that vanished between the scan and the read
-	Duplicates       int // new items that were not indexed: the index holds the same mail from another store (SkipDuplicates)
+	Duplicates       int // new items that were not indexed: the index holds the same mail already, in another store or in this one (SkipDuplicates)
 	SendersFilled    int // stored messages that got the sender address they lacked
 	DeletionsBlocked int // stored messages that were not removed because of a safeguard or the setting
 	Unchanged        int
@@ -355,8 +355,11 @@ func (e *Engine) syncStore(ctx context.Context, st source.Store, b *budget) (Res
 	// 2. compare with the index
 	p := buildPlan(current, known, e.Opt.RetryFailed, func(folderPath string) bool { return !changeOnly[folderPath] })
 	res.Unchanged = p.unchanged
-	if e.Opt.SkipDuplicates && st.Kind != "mailbox" {
-		res.Duplicates = e.dropDuplicates(ctx, st, &p, known, log)
+	if e.Opt.SkipDuplicates {
+		if st.Kind != "mailbox" {
+			res.Duplicates = e.dropDuplicates(ctx, st, &p, known, log)
+		}
+		res.Duplicates += e.dropTwins(ctx, st, &p, known, log)
 	}
 	for id, k := range known {
 		if _, seen := current[id]; !seen && changeOnly[k.FolderPath] {

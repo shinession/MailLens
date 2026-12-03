@@ -32,8 +32,9 @@ Commands:
              Ctrl+C (serve -no-sync only searches)
   run        the old name of serve
   gc         remove the attachment files that no message refers to any more
-  dedupe     show the copies of a mail that another store holds (a mail backed up into a .pst is in the index
-             twice); dedupe -apply removes them and keeps the mailbox's
+  dedupe     show the mail that is in the index twice (a mail backed up into a .pst, a mail that was delivered to
+             its own sender: in Sent Items and in the folder it was delivered to); dedupe -apply removes the
+             copies and keeps one message of each mail: the mailbox's, else the one that arrived first
   fixsenders give the mail that has a sender name but no sender address (the mail you sent yourself) the address of
              the owner of the mailbox; fixsenders -apply changes the messages
   search     search from the command line

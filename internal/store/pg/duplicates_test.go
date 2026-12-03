@@ -21,10 +21,11 @@ const (
 	reportMID = "<report@example.com>"
 )
 
-// mailIn is a mail as one store holds it. The same mail has the same Message-ID, time of delivery and subject in every
-// store; a copy has another size and its own entry id. A message is read completely: its recipients are known.
+// mailIn is a mail as one store holds it. The same mail has the same Message-ID, subject and text in every message; a copy
+// has its own entry id (and, in a test that needs it, another time of delivery). A message is read completely: its
+// recipients are known.
 func mailIn(store, entry, mid, subject string, received time.Time) model.Message {
-	m := msg(entry, store+`\Inbox`, subject, "the text of "+mid+" in "+entry, received)
+	m := msg(entry, store+`\Inbox`, subject, "the text of "+mid, received)
 	m.StoreKey, m.InternetMessageID = store, mid
 	m.SenderEmail = "bob@example.com"
 	m.RecipientsRead = true
@@ -139,18 +140,90 @@ func TestAMailInTheMailboxBeatsEveryDataFileWhateverTheOrder(t *testing.T) {
 	}
 }
 
-func TestMessagesOfOneStoreAreNeverCopiesOfEachOther(t *testing.T) {
+func TestTheSameMailTwiceInOneStoreKeepsTheOneThatCameFirst(t *testing.T) {
 	d := openIT(t)
 	when := day(11, 20)
-	// filed in two folders on purpose, in the mailbox and in a data file
-	a, b := mailIn(boxStore, "M1", reportMID, "Quarterly report", when), mailIn(boxStore, "M2", reportMID, "Quarterly report", when)
-	b.FolderPath = `box\Archive`
-	c, e := mailIn(pstA, "A1", "<x@example.com>", "Other", when), mailIn(pstA, "A2", "<x@example.com>", "Other", when)
-	put(t, d, a, b, c, e)
+	// The mail that its sender sent to a group that the sender belongs to: in Sent Items, and 30 seconds later in the folder
+	// that it was delivered to. The delivered copy was indexed first and has the lower id: the time decides, not the id.
+	delivered := mailIn(boxStore, "M1", reportMID, "Quarterly report", when.Add(30*time.Second))
+	delivered.FolderPath = `box\Inbox`
+	sent := mailIn(boxStore, "M2", reportMID, "Quarterly report", when)
+	sent.FolderPath = `box\Sent Items`
+	// the same in a data file, with the same time to the second: the lower id decides
+	a, b := mailIn(pstA, "A1", "<x@example.com>", "Other", when), mailIn(pstA, "A2", "<x@example.com>", "Other", when)
+	// and a message of a data file with the Message-ID of the mail, and another subject: not the same mail
+	near := mailIn(pstA, "A3", reportMID, "Quarterly report, revised", when)
+	put(t, d, delivered, sent, a, b, near)
 	finished(t, d, pstA)
-	rep := dup(t, d, true)
-	if rep.Remove != 0 || rep.Removed != 0 || rep.SameStore != 2 || held(t, d, boxStore) != "M1,M2" || held(t, d, pstA) != "A1,A2" {
+
+	rep := dup(t, d, false)
+	if rep.Messages != 5 || rep.Remove != 2 || rep.RemoveSame != 2 || rep.RemoveBy[boxStore] != 1 || rep.RemoveBy[pstA] != 1 || rep.HeldBack != 0 || rep.NearMisses != 1 {
+		t.Errorf("the report: %+v", rep)
+	}
+	if rep = dup(t, d, true); rep.Removed != 2 || held(t, d, boxStore) != "M2" || held(t, d, pstA) != "A1,A3" {
+		t.Errorf("the copy that came first keeps the mail, and what is not the same mail stays: %+v box=%s pst=%s", rep, held(t, d, boxStore), held(t, d, pstA))
+	}
+	if rep = dup(t, d, true); rep.Remove != 0 || rep.Removed != 0 {
+		t.Errorf("a second removal finds nothing: %+v", rep)
+	}
+}
+
+func TestTheMailboxKeepsTheMailEvenWhenTheCopyOfADataFileCameFirst(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	// the copy in the data file has the earlier time: the mailbox still keeps the mail, as it always did
+	put(t, d, mailIn(pstA, "A1", reportMID, "Quarterly report", when), mailIn(boxStore, "M1", reportMID, "Quarterly report", when.Add(time.Minute)))
+	finished(t, d, pstA)
+	if rep := dup(t, d, true); rep.Removed != 1 || rep.RemoveSame != 0 || held(t, d, pstA) != "" || held(t, d, boxStore) != "M1" {
 		t.Errorf("%+v", rep)
+	}
+}
+
+func TestTheSameMailMeansTheSameTextAsWellAsTheMessageIDAndTheSubject(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	// a sender that reuses a Message-ID (and a subject) for another mail does not get the two merged
+	other := mailIn(boxStore, "M2", reportMID, "Quarterly report", when.Add(time.Minute))
+	other.Body = "an entirely different text"
+	// a message that could not be read has no text to compare: it takes no part, and is not counted as a copy
+	broken := mailIn(boxStore, "M3", reportMID, "Quarterly report", when.Add(2*time.Minute))
+	broken.Body, broken.FetchError = "", "the item could not be opened"
+	put(t, d, mailIn(boxStore, "M1", reportMID, "Quarterly report", when), other, broken)
+	rep := dup(t, d, true)
+	if rep.Remove != 0 || rep.Removed != 0 || rep.Untouched != 1 || rep.Messages != 3 {
+		t.Errorf("not the same mail: %+v", rep)
+	}
+	if k, _ := d.Known(context.Background(), boxStore); len(k) != 3 {
+		t.Errorf("nothing went: %v", k)
+	}
+	// the whole text is compared: a space more is another text
+	more := mailIn(boxStore, "M4", reportMID, "Quarterly report", when.Add(3*time.Minute))
+	more.Body += " "
+	put(t, d, more)
+	if rep = dup(t, d, false); rep.Remove != 0 {
+		t.Errorf("a space more is another text: %+v", rep)
+	}
+}
+
+func TestThePeopleOfACopyJoinThePeopleOfTheMessageThatStays(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	// Each of the two knows somebody that the other does not (a sent copy has the Bcc list, a delivered one has not; here the
+	// message that goes is the one that has Carl): who could see either of them keeps seeing the mail.
+	keep := mailIn(boxStore, "M1", reportMID, "Quarterly report", when)
+	keep.Recipients = append(keep.Recipients, model.Recipient{Kind: model.RcptBcc, Name: "Dora", Address: "dora@example.com"})
+	gone := mailIn(boxStore, "M2", reportMID, "Quarterly report", when.Add(20*time.Second))
+	gone.Recipients = append(gone.Recipients, model.Recipient{Kind: model.RcptBcc, Name: "Carl", Address: "carl@example.com"})
+	put(t, d, keep, gone)
+	if rep := dup(t, d, true); rep.Removed != 1 || held(t, d, boxStore) != "M1" {
+		t.Fatalf("%+v", rep)
+	}
+	var people []string
+	if err := d.pool.QueryRow(context.Background(), d.q(`SELECT people FROM {s}.message WHERE entry_id = 'M1'`)).Scan(&people); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(people, ",") != "ann@example.com,bob@example.com,carl@example.com,dora@example.com" {
+		t.Errorf("the person in the Bcc list of the copy still sees the mail, and so does the one of the message that stays: %v", people)
 	}
 }
 
@@ -163,8 +236,9 @@ func TestOnlyTheSameMailIsACopy(t *testing.T) {
 		edit(&m)
 		put(t, d, m)
 	}
-	other("T", func(m *model.Message) { m.ReceivedAt = when.Add(time.Hour) })      // another time
+	other("T", func(m *model.Message) { m.ReceivedAt = when.Add(time.Hour) })      // another time: the same mail, delivered later
 	other("S", func(m *model.Message) { m.Subject = "Quarterly report, revised" }) // another subject
+	other("B", func(m *model.Message) { m.Body = "another text" })                 // another text
 	other("I", func(m *model.Message) { m.InternetMessageID = "<other@example.com>" })
 	other("N", func(m *model.Message) { m.InternetMessageID = "" }) // no Message-ID
 	other("Z", func(m *model.Message) { m.ReceivedAt = time.Time{} })
@@ -175,18 +249,22 @@ func TestOnlyTheSameMailIsACopy(t *testing.T) {
 	finished(t, d, pstA)
 
 	rep := dup(t, d, false)
-	// the near misses: the Message-ID of a mail of another store with another time (T), another subject (S) or no time (Z, ZP)
+	// the copies: C1 and T, which came an hour later (the time of delivery is not part of what makes a mail the same)
+	// the near misses: the Message-ID of the mail that has another subject (S) and another text (B); Z has no time and is not looked at
 	// Lookalikes: the messages without a Message-ID that look like a message of another store (NP is NB's, and N is the pst's
 	// own: it has the subject of M1, but M1 has a Message-ID, and a message that has one is not what a lookalike looks like)
-	if rep.Remove != 1 || rep.RemoveBy[pstA] != 1 || rep.NearMisses != 4 || rep.Untouched != 6 || rep.Messages != 11 || rep.HeldBack != 0 || rep.SameStore != 0 || rep.Lookalikes != 1 {
+	if rep.Remove != 2 || rep.RemoveBy[pstA] != 2 || rep.RemoveSame != 0 || rep.NearMisses != 2 || rep.Untouched != 6 || rep.Messages != 12 || rep.HeldBack != 0 || rep.Lookalikes != 1 {
 		t.Errorf("not the same mail: %+v", rep)
 	}
-	if rep = dup(t, d, true); rep.Removed != 1 {
+	if rep = dup(t, d, true); rep.Removed != 2 {
 		t.Errorf("%+v", rep)
 	}
 	k, _ := d.Known(context.Background(), pstA)
 	if _, gone := k["C1"]; gone || len(k) != 7 {
-		t.Errorf("only the copy went: %d left, %v", len(k), k)
+		t.Errorf("only the copies went: %d left, %v", len(k), k)
+	}
+	if _, gone := k["T"]; gone {
+		t.Errorf("the copy that came later went: %v", k)
 	}
 }
 
@@ -194,7 +272,7 @@ func TestWhatMustStayStaysWhenOtherCopiesGo(t *testing.T) {
 	d := openIT(t)
 	when := day(11, 20)
 	// X: a copy that goes. Y: a copy whose mail is not read completely in the mailbox: it stays for now. Z: a mail that is
-	// filed twice in the mailbox, with a copy in a data file: the copy goes, the two filings stay.
+	// in the mailbox twice, with a copy in a data file: the copy and the second message go, the first stays.
 	y := mailIn(boxStore, "MY", "<y@example.com>", "Held back", when)
 	y.RecipientsRead, y.Recipients = false, nil
 	z2 := mailIn(boxStore, "MZ2", "<z@example.com>", "Filed twice", when)
@@ -206,18 +284,18 @@ func TestWhatMustStayStaysWhenOtherCopiesGo(t *testing.T) {
 	finished(t, d, pstA)
 
 	rep := dup(t, d, true)
-	if rep.Remove != 2 || rep.Removed != 2 || rep.HeldBack != 1 || rep.SameStore != 1 {
+	if rep.Remove != 3 || rep.Removed != 3 || rep.HeldBack != 1 || rep.RemoveSame != 1 {
 		t.Errorf("%+v", rep)
 	}
 	if held(t, d, pstA) != "AY" {
 		t.Errorf("the copy that has no complete twin stays: %s", held(t, d, pstA))
 	}
-	if k, _ := d.Known(context.Background(), boxStore); len(k) != 4 {
-		t.Errorf("nothing of the mailbox went: %v", k)
+	if k, _ := d.Known(context.Background(), boxStore); len(k) != 3 || k["MZ2"].ID != 0 {
+		t.Errorf("the second message of Z went, the others of the mailbox stayed: %v", k)
 	}
 }
 
-func TestACopyIsMatchedByTheSecondAndByTheFirst255CharactersOfTheSubject(t *testing.T) {
+func TestACopyIsMatchedByTheFirst255CharactersOfTheSubject(t *testing.T) {
 	d := openIT(t)
 	when := day(11, 20)
 	long := strings.Repeat("Ünïcode subject ", 30) // more than 255 characters
@@ -226,7 +304,7 @@ func TestACopyIsMatchedByTheSecondAndByTheFirst255CharactersOfTheSubject(t *test
 	put(t, d, box, pst)
 	finished(t, d, pstA)
 	if rep := dup(t, d, true); rep.Removed != 1 {
-		t.Errorf("a fraction of a second, and a subject that the scan cut: %+v", rep)
+		t.Errorf("a subject that the scan cut: %+v", rep)
 	}
 }
 
@@ -248,13 +326,13 @@ func TestACopyStaysWhileTheMessageThatWouldKeepTheMailIsNotReadCompletely(t *tes
 		t.Errorf("read completely: %+v", rep)
 	}
 
-	// a message that could not be read keeps nothing
+	// a message that could not be read keeps nothing, and has no text to be matched by: neither of them is touched
 	d = openIT(t)
 	bad := mailIn(boxStore, "M1", reportMID, "Quarterly report", when)
-	bad.FetchError = "the item could not be opened"
+	bad.Body, bad.FetchError = "", "the item could not be opened"
 	put(t, d, bad, mailIn(pstA, "A1", reportMID, "Quarterly report", when))
 	finished(t, d, pstA)
-	if rep = dup(t, d, true); rep.Removed != 0 || rep.HeldBack != 1 {
+	if rep = dup(t, d, true); rep.Removed != 0 || rep.HeldBack != 0 || rep.Untouched != 1 || held(t, d, pstA) != "A1" {
 		t.Errorf("an unreadable twin: %+v", rep)
 	}
 }
@@ -443,5 +521,164 @@ func TestManyItemsAreAskedAboutInBatches(t *testing.T) {
 	got, err := d.HeldElsewhere(context.Background(), pstA, items)
 	if err != nil || len(got) != 1250 || !got["P0"] || got["P1"] || !got["P2498"] {
 		t.Errorf("%v: %d found", err, len(got))
+	}
+}
+
+// twin asks as the sync does: an item of the store, with its text when it has been read.
+func twin(entry, mid, subject, body string, at time.Time) model.Twin {
+	return model.Twin{Meta: model.Meta{EntryID: entry, InternetMessageID: mid, Subject: subject, ReceivedAt: at}, Body: body, WithBody: body != ""}
+}
+
+func TestWhatIsHeldAsATwinIsTheSameMailThatRanksBeforeTheItem(t *testing.T) {
+	d := openIT(t)
+	ctx := context.Background()
+	when := day(11, 20)
+	text := "the text of " + reportMID
+	put(t, d, mailIn(boxStore, "M1", reportMID, "Quarterly report", when))
+
+	// a data file: the mailbox ranks before it, whatever the time
+	items := []model.Twin{
+		twin("copy", reportMID, "Quarterly report", text, when.Add(30*time.Second)),
+		twin("earlier", reportMID, "Quarterly report", text, when.Add(-time.Hour)),
+		twin("subject", reportMID, "Quarterly report 2", text, when),
+		twin("text", reportMID, "Quarterly report", "another text", when),
+		twin("id", "<else@example.com>", "Quarterly report", text, when),
+		twin("noid", "", "Quarterly report", text, when),
+		twin("notime", reportMID, "Quarterly report", text, time.Time{}),
+		twin("untold", reportMID, "Quarterly report", "", when), // without its text: only the Message-ID and the subject are compared
+	}
+	got, err := d.HeldAsTwin(ctx, pstA, items)
+	if err != nil || len(got) != 3 || !got["copy"] || !got["earlier"] || !got["untold"] {
+		t.Errorf("the same mail, whatever the time, for an item of a data file: %v %v", err, got)
+	}
+
+	// the mailbox: only a message of the mailbox that arrived before (or in the same second) is the one that keeps the mail
+	items = []model.Twin{
+		twin("later", reportMID, "Quarterly report", text, when.Add(30*time.Second)),
+		twin("second", reportMID, "Quarterly report", text, when.Add(900*time.Millisecond)), // the same second: the stored one has the lower id
+		twin("earlier", reportMID, "Quarterly report", text, when.Add(-time.Second)),
+	}
+	got, err = d.HeldAsTwin(ctx, boxStore, items)
+	if err != nil || len(got) != 2 || !got["later"] || !got["second"] || got["earlier"] {
+		t.Errorf("the item that arrived first keeps the mail: %v %v", err, got)
+	}
+	// an item is not its own twin
+	if got, err := d.HeldAsTwin(ctx, boxStore, []model.Twin{twin("M1", reportMID, "Quarterly report", text, when)}); err != nil || len(got) != 0 {
+		t.Errorf("a message is not a copy of itself: %v %v", err, got)
+	}
+}
+
+func TestAnItemOfTheMailboxIsNeverTheTwinOfAMessageOfADataFile(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	put(t, d, mailIn(pstA, "A1", reportMID, "Quarterly report", when.Add(-time.Hour)))
+	finished(t, d, pstA)
+	text := "the text of " + reportMID
+	if got, err := d.HeldAsTwin(context.Background(), boxStore, []model.Twin{twin("M1", reportMID, "Quarterly report", text, when)}); err != nil || len(got) != 0 {
+		t.Errorf("the mailbox keeps its mail, whatever a data file holds: %v %v", err, got)
+	}
+	if got, err := d.HeldAsTwin(context.Background(), pstB, []model.Twin{twin("B1", reportMID, "Quarterly report", text, when)}); err != nil || !got["B1"] {
+		t.Errorf("another data file: the one that arrived first keeps the mail: %v %v", err, got)
+	}
+	if got, err := d.HeldAsTwin(context.Background(), pstB, []model.Twin{twin("B1", reportMID, "Quarterly report", text, when.Add(-2*time.Hour))}); err != nil || len(got) != 0 {
+		t.Errorf("an item that arrived before the stored message is the one that keeps the mail: %v %v", err, got)
+	}
+}
+
+func TestWhatIsHeldAsATwinMustBeReadCompletely(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	box := mailIn(boxStore, "M1", reportMID, "Quarterly report", when)
+	box.RecipientsRead, box.Recipients = false, nil
+	put(t, d, box)
+	text := "the text of " + reportMID
+	it := []model.Twin{twin("copy", reportMID, "Quarterly report", text, when.Add(time.Minute))}
+	if got, err := d.HeldAsTwin(context.Background(), boxStore, it); err != nil || len(got) != 0 {
+		t.Errorf("a twin without its recipients does not count: %v %v", err, got)
+	}
+	if err := d.SaveRecipients(context.Background(), idOf(t, d, boxStore, "M1"), model.RecipientsUpdate{People: []string{"bob@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.HeldAsTwin(context.Background(), boxStore, it); err != nil || !got["copy"] {
+		t.Errorf("%v %v", err, got)
+	}
+
+	// a message that could not be read has no text: it is nobody's twin
+	bad := mailIn(boxStore, "M2", "<bad@example.com>", "Unreadable", when)
+	bad.Body, bad.FetchError = "", "the item could not be opened"
+	put(t, d, bad)
+	if got, err := d.HeldAsTwin(context.Background(), boxStore, []model.Twin{twin("c2", "<bad@example.com>", "Unreadable", "", when.Add(time.Minute))}); err != nil || len(got) != 0 {
+		t.Errorf("%v %v", err, got)
+	}
+}
+
+func TestManyItemsAreAskedAboutAsTwinsInBatches(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	var stored []model.Message
+	var items []model.Twin
+	for i := 0; i < 2500; i++ {
+		mid := fmt.Sprintf("<n%d@example.com>", i)
+		at := when.Add(time.Duration(i) * time.Second)
+		if i%2 == 0 {
+			stored = append(stored, mailIn(boxStore, fmt.Sprintf("M%d", i), mid, "Mail", at))
+		}
+		items = append(items, twin(fmt.Sprintf("P%d", i), mid, "Mail", "the text of "+mid, at.Add(time.Second)))
+	}
+	for len(stored) > 0 {
+		n := min(500, len(stored))
+		put(t, d, stored[:n]...)
+		stored = stored[n:]
+	}
+	got, err := d.HeldAsTwin(context.Background(), boxStore, items)
+	if err != nil || len(got) != 1250 || !got["P0"] || got["P1"] || !got["P2498"] {
+		t.Errorf("%v: %d found", err, len(got))
+	}
+}
+
+func TestAMessageThatCouldNotBeReadIsNotACopyOfAMailWithoutText(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	// a mail that has no text at all, delivered twice to the mailbox; a message of a data file with the same Message-ID and
+	// subject could not be read, and its empty text is not the text of the mail
+	box := mailIn(boxStore, "M1", reportMID, "Quarterly report", when)
+	box.Body = ""
+	box2 := mailIn(boxStore, "M2", reportMID, "Quarterly report", when.Add(time.Minute))
+	box2.Body = ""
+	pst := mailIn(pstA, "A1", reportMID, "Quarterly report", when)
+	pst.Body, pst.FetchError = "", "the item could not be opened"
+	put(t, d, box, box2, pst)
+	finished(t, d, pstA)
+	if rep := dup(t, d, true); rep.Remove != 1 || rep.Removed != 1 || rep.Untouched != 1 || held(t, d, pstA) != "A1" || held(t, d, boxStore) != "M1" {
+		t.Errorf("the second delivery goes, the message that could not be read is nobody's copy: %+v pst=%s box=%s", rep, held(t, d, pstA), held(t, d, boxStore))
+	}
+	// the same mail without text in the data file, read this time, is the same mail
+	d = openIT(t)
+	pst.FetchError = ""
+	put(t, d, box, box2, pst)
+	finished(t, d, pstA)
+	if rep := dup(t, d, true); rep.Removed != 2 || held(t, d, pstA) != "" || held(t, d, boxStore) != "M1" {
+		t.Errorf("%+v", rep)
+	}
+}
+
+func TestTheReportCountsEveryKindOfCopyOnce(t *testing.T) {
+	d := openIT(t)
+	when := day(11, 20)
+	incomplete := mailIn(boxStore, "MH", "<h@example.com>", "Held back", when)
+	incomplete.RecipientsRead, incomplete.Recipients = false, nil
+	near := mailIn(pstA, "PN", "<x@example.com>", "Another subject", when)
+	put(t, d,
+		mailIn(boxStore, "MX", "<x@example.com>", "Goes", when), mailIn(pstA, "PX", "<x@example.com>", "Goes", when), near, // a copy in a data file, and a near miss
+		mailIn(boxStore, "MY1", "<y@example.com>", "Twice", when), mailIn(boxStore, "MY2", "<y@example.com>", "Twice", when.Add(time.Minute)), // delivered twice
+		incomplete, mailIn(pstA, "PH", "<h@example.com>", "Held back", when), // a copy in a data file whose twin is not complete
+		mailIn(pstB, "PS1", "<s@example.com>", "Held too", when), mailIn(pstB, "PS2", "<s@example.com>", "Held too", when.Add(time.Minute))) // the same, in a data file
+	finished(t, d, pstA)
+	rep := dup(t, d, false)
+	if rep.Messages != 9 || rep.Remove != 2 || rep.RemoveSame != 1 || rep.RemoveBy[pstA] != 1 || rep.RemoveBy[boxStore] != 1 || rep.HeldBack != 2 || rep.NearMisses != 1 || rep.Untouched != 0 {
+		t.Errorf("%+v", rep)
+	}
+	if rep = dup(t, d, true); rep.Removed != 2 || held(t, d, pstB) != "PS1,PS2" {
+		t.Errorf("the ones that are held back stay: %+v", rep)
 	}
 }

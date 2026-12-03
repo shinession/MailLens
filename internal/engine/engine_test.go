@@ -229,6 +229,9 @@ type fakeDB struct {
 	heldCalls int   // how often HeldElsewhere was asked
 	heldErr   error // HeldElsewhere fails with this
 
+	twinCalls int   // how often HeldAsTwin was asked
+	twinErr   error // HeldAsTwin fails with this
+
 	senderUpdates int   // how many messages UpdateSenders was asked to fill in
 	senderErr     error // UpdateSenders fails with this
 }
