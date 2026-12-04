@@ -12,6 +12,7 @@ import (
 	"maillens/internal/attach"
 	"maillens/internal/config"
 	"maillens/internal/engine"
+	"maillens/internal/hook"
 	"maillens/internal/logx"
 	"maillens/internal/model"
 	"maillens/internal/source/outlook"
@@ -349,6 +350,12 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	} else {
 		opt.Activity = func() model.SyncActivity { return model.SyncActivity{} }
 	}
+	// The notice of unread mail lives and dies with the sync: it needs the index to be kept up to date and the Outlook of this
+	// computer, and a process that only searches (serve -no-sync, sync.background off) has neither.
+	var notifier *hook.Notifier
+	if noticeWanted(cfg, bg != nil) {
+		notifier = newUnreadNotifier(cfg, db, log)
+	}
 	srv, err := web.New(opt)
 	if err != nil {
 		_ = ln.Close()
@@ -369,10 +376,16 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "search page: %s   not syncing: this process only searches   (Ctrl+C stops)\n", where)
 	}
-	var bgDone chan struct{}
+	var bgDone, hookDone chan struct{}
 	if bg != nil {
 		bgDone = make(chan struct{})
 		go func() { defer close(bgDone); bg.loop(ctx) }()
+	}
+	if notifier != nil {
+		fmt.Fprintf(stdout, "notice of unread mail: on (mail of the Inbox that is still unread %d minute(s) after it was received is listed in a mail to hooks.unread_notify.to)\n",
+			cfg.Hooks.UnreadNotify.AfterMinutes)
+		hookDone = make(chan struct{})
+		go func() { defer close(hookDone); notifier.Run(ctx) }()
 	}
 
 	code := 0
@@ -383,6 +396,12 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	stop() // the web server ended: so does the sync
 	if bgDone != nil {
 		<-bgDone
+	}
+	if hookDone != nil {
+		select { // a call to Outlook cannot be interrupted: do not wait for one that hangs
+		case <-hookDone:
+		case <-time.After(15 * time.Second):
+		}
 	}
 	return code
 }

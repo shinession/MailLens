@@ -157,6 +157,21 @@ var migrations = [][]string{
 		`CREATE INDEX IF NOT EXISTS message_inline_uid_idx ON {s}.message_inline (uid) WHERE uid IS NOT NULL`,
 		`UPDATE {s}.scan_state SET watermark = NULL, last_full_at = NULL`,
 	},
+	{ // 5: what a hook (the notice of unread mail) decided about a message, so that no mail is told about twice
+		// One row per hook and message: outcome is sent, read, gone, skipped or failed (model.Notice*). batch is the number
+		// of the notice that carried the message (NULL unless it was sent), which is how the notices of the last hour are
+		// counted. The row goes with the message. Nothing here changes a message and no scan is made again.
+		`CREATE SEQUENCE IF NOT EXISTS {s}.hook_notice_batch_seq`,
+		`CREATE TABLE IF NOT EXISTS {s}.hook_notice (
+			hook       text        NOT NULL,
+			message_id bigint      NOT NULL REFERENCES {s}.message (id) ON DELETE CASCADE,
+			outcome    text        NOT NULL,
+			batch      bigint,
+			decided_at timestamptz NOT NULL DEFAULT now(),
+			PRIMARY KEY (hook, message_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS hook_notice_sent_idx ON {s}.hook_notice (hook, decided_at) WHERE outcome = 'sent'`,
+	},
 }
 
 // Migrate creates the schema and the tables, or brings them up to date. It is safe to run again and to run from

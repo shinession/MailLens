@@ -203,42 +203,50 @@ func (s *Source) Close() error {
 // Stores lists the primary mailbox and the data files that the configuration asks for.
 func (s *Source) Stores(ctx context.Context) ([]source.Store, error) {
 	var out []source.Store
-	err := s.do(ctx, func() error {
-		for _, r := range s.stores {
-			r.obj.release()
-		}
-		s.stores = map[string]*storeRef{}
-		coll, err := s.ns.child("Stores")
-		if err != nil {
-			return err
-		}
-		defer coll.release()
-		n, err := coll.count()
-		if err != nil {
-			return err
-		}
-		for i := 1; i <= n; i++ {
-			st, err := coll.at(i)
-			if err != nil {
-				s.log.Warn("a store could not be opened", "index", i, "error", err)
-				continue
-			}
-			ref, ok := s.describe(st)
-			if !ok {
-				st.release()
-				continue
-			}
-			if _, dup := s.stores[ref.store.Key]; dup {
-				s.log.Warn("two stores have the same key, the second one is ignored", "store", ref.store.Key)
-				st.release()
-				continue
-			}
-			s.stores[ref.store.Key] = ref
-			out = append(out, ref.store)
-		}
-		return nil
+	err := s.do(ctx, func() (err error) {
+		out, err = s.listStores()
+		return err
 	})
 	return out, err
+}
+
+// listStores is Stores without the hand-over: it runs on the COM goroutine, so that a method that is running there already
+// (Inbox, Unread) can list the stores too.
+func (s *Source) listStores() ([]source.Store, error) {
+	var out []source.Store
+	for _, r := range s.stores {
+		r.obj.release()
+	}
+	s.stores = map[string]*storeRef{}
+	coll, err := s.ns.child("Stores")
+	if err != nil {
+		return nil, err
+	}
+	defer coll.release()
+	n, err := coll.count()
+	if err != nil {
+		return nil, err
+	}
+	for i := 1; i <= n; i++ {
+		st, err := coll.at(i)
+		if err != nil {
+			s.log.Warn("a store could not be opened", "index", i, "error", err)
+			continue
+		}
+		ref, ok := s.describe(st)
+		if !ok {
+			st.release()
+			continue
+		}
+		if _, dup := s.stores[ref.store.Key]; dup {
+			s.log.Warn("two stores have the same key, the second one is ignored", "store", ref.store.Key)
+			st.release()
+			continue
+		}
+		s.stores[ref.store.Key] = ref
+		out = append(out, ref.store)
+	}
+	return out, nil
 }
 
 // describe decides whether a store is indexed. It keeps the store object open when it is.

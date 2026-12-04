@@ -37,6 +37,9 @@ Commands:
              copies and keeps one message of each mail: the mailbox's, else the one that arrived first
   fixsenders give the mail that has a sender name but no sender address (the mail you sent yourself) the address of
              the owner of the mailbox; fixsenders -apply changes the messages
+  hook       try the notice of unread mail: hook -test sends a test mail through the mail server of smtp, hook -dry-run
+             checks the unread mail once and sends nothing (the notice itself runs inside serve when
+             hooks.unread_notify.enabled is true)
   search     search from the command line
   status     show what the index holds and how the last sync went
   version    print the version
@@ -76,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdDedupe(rest, stdout, stderr)
 	case "fixsenders":
 		return cmdFixSenders(rest, stdout, stderr)
+	case "hook":
+		return cmdHook(rest, stdout, stderr)
 	case "search":
 		return cmdSearch(rest, stdout, stderr)
 	case "status":

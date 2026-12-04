@@ -26,6 +26,8 @@ type Config struct {
 	Web         Web         `json:"web"`
 	Auth        Auth        `json:"auth"`
 	Search      Search      `json:"search"`
+	SMTP        SMTP        `json:"smtp"`
+	Hooks       Hooks       `json:"hooks"`
 	Log         Log         `json:"log"`
 
 	Path    string `json:"-"` // the file the settings came from
@@ -206,6 +208,8 @@ func Default() Config {
 			Redis: Redis{Port: 6379},
 		},
 		Search: Search{MaxCandidates: 5000},
+		SMTP:   SMTP{Port: 587, Security: SecurityStartTLS},
+		Hooks:  Hooks{UnreadNotify: UnreadNotify{AfterMinutes: 10, MaxAgeMinutes: 60, BodyChars: 300}},
 		Log:    Log{Dir: "logs", Level: "info"},
 	}
 }
@@ -288,6 +292,7 @@ func parse(data []byte, path string) (*Config, error) {
 		cfg.Attachments.SkipTypes[i] = normalizeType(t)
 	}
 	cfg.normalizeWebAndAuth()
+	cfg.normalizeHooks()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -367,6 +372,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Search.MaxCandidates < 100 {
 		return errors.New("search.max_candidates must be at least 100")
+	}
+	if err := c.validateHooks(); err != nil {
+		return err
 	}
 	switch strings.ToLower(c.Log.Level) {
 	case "debug", "info", "warn", "error":

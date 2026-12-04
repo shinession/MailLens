@@ -82,6 +82,23 @@
   "search": {
     "max_candidates": 5000
   },
+  "smtp": {
+    "host": "",
+    "port": 587,
+    "security": "starttls",
+    "user": "",
+    "password": "",
+    "from": ""
+  },
+  "hooks": {
+    "unread_notify": {
+      "enabled": false,
+      "to": "",
+      "after_minutes": 10,
+      "max_age_minutes": 60,
+      "body_chars": 300
+    }
+  },
   "log": {
     "dir": "logs",
     "level": "info"

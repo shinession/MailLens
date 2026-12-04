@@ -340,3 +340,24 @@ func TestUnreadIsBitZeroOfTheMessageFlags(t *testing.T) {
 		t.Error("a row that has no flags is read")
 	}
 }
+
+// The notice of unread mail asks Outlook about one item, and there "no flags" is not "read": a mail whose state is not known is
+// neither told about nor taken for read.
+func TestTheFlagsOfOneItemSayWhetherTheStateIsKnown(t *testing.T) {
+	for _, c := range []struct {
+		flags         interface{}
+		unread, known bool
+	}{
+		{int32(0), true, true}, {int32(1), false, true}, {int32(0x10), true, true}, {int32(0x11), false, true}, {int32(3), false, true},
+		{int64(0), true, true}, {int64(1), false, true},
+		{nil, false, false}, {"1", false, false}, {"", false, false}, {true, false, false}, {float64(0), false, false}, {int16(0), false, false},
+	} {
+		unread, known := flagsUnread(c.flags)
+		if unread != c.unread || known != c.known {
+			t.Errorf("%#v: unread %v known %v, want %v %v", c.flags, unread, known, c.unread, c.known)
+		}
+		if isUnread(c.flags) != unread {
+			t.Errorf("%#v: the scan and the check of one item must agree", c.flags)
+		}
+	}
+}

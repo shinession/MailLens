@@ -152,13 +152,21 @@ const msgFlagRead = 1
 // table gives a value for them in every kind of store (the read state, asked for by its own property, comes back empty for
 // every row); a row without flags is taken for read, so that a mail is never shown as unread by a guess.
 func isUnread(flags interface{}) bool {
+	unread, _ := flagsUnread(flags)
+	return unread
+}
+
+// flagsUnread is isUnread that also says whether the flags could be read at all: the notice of unread mail asks Outlook
+// about one message, and there "no flags" must not be taken for "read" (a mail that is not known to be unread is not told
+// about, and one whose state is not known is left for the next try).
+func flagsUnread(flags interface{}) (unread, known bool) {
 	switch x := flags.(type) {
 	case int32:
-		return x&msgFlagRead == 0
+		return x&msgFlagRead == 0, true
 	case int64:
-		return x&msgFlagRead == 0
+		return x&msgFlagRead == 0, true
 	}
-	return false // no flags, or flags of a kind that was not seen: not a reason to call a mail unread
+	return false, false // no flags, or flags of a kind that was not seen: not a reason to call a mail unread
 }
 
 func asString(v interface{}) string {
