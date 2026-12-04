@@ -90,6 +90,26 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Cause }
 
+// ServerTrouble says that the send failed because of the server or the settings and not because of this mail: nobody
+// answered, the connection could not be made secure, the login or an address was refused, or the server gave a temporary
+// answer. The same mail may be taken later, or once the settings are put right, so a caller that counts the tries of a mail
+// does not count this one. Only a permanent refusal of the text itself (a 5xx answer to the data) says that the mail is the
+// problem. A phase that is not known is not called trouble of the server either: it is the mail's.
+func (e *Error) ServerTrouble() bool {
+	switch e.Phase {
+	case "connect", "tls", "hello", "auth", "from", "to":
+		return true
+	case "data":
+		return e.Code < 500 || e.Code > 599 // no answer (the connection broke) or a temporary one
+	}
+	return false
+}
+
+// LoginRefused says that the server permanently refused the login (a 5xx answer to it). The same user and password can only
+// be refused again, and some servers lock an account, or block an address, after a few wrong logins, so a caller that retries
+// should wait long between tries.
+func (e *Error) LoginRefused() bool { return e.Phase == "auth" && e.Code >= 500 && e.Code <= 599 }
+
 var enhancedRe = regexp.MustCompile(`^([245]\.\d{1,3}\.\d{1,3})(\s|$)`)
 
 // fail makes the Error of a phase from what the library returned.

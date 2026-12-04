@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"maillens/internal/mailer"
 	"maillens/internal/model"
 	"maillens/internal/source"
 	"maillens/internal/store"
@@ -166,9 +167,11 @@ type fakeMail struct {
 	sent     []sentMail
 	failures int // the next sends fail
 	err      error
+	calls    int // every try to send, whether the server took the mail or not
 }
 
 func (m *fakeMail) Send(_ context.Context, to, subject, body string) error {
+	m.calls++
 	if m.failures > 0 {
 		m.failures--
 		return m.err
@@ -196,7 +199,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), nextID: 1, log: &bytes.Buffer{}}
 	r.st = &fakeStore{t: t, now: func() time.Time { return r.now }, decided: map[int64]string{}}
 	r.w = &fakeWatcher{inbox: source.Folder{StoreKey: inboxStore, Path: inboxPath, EntryID: "inbox"}, unread: map[string]bool{}, errs: map[string]error{}}
-	r.mail = &fakeMail{err: errors.New("smtp to failed: the server answered 451")}
+	r.mail = &fakeMail{err: &mailer.Error{Phase: "data", Code: 554, Enhanced: "5.7.1"}} // the server refuses the text itself
 	r.n = &Notifier{
 		Set:   Settings{To: noticeTo, After: 10 * time.Minute, MaxAge: 60 * time.Minute, ExcerptChars: 300, Never: []string{noticeTo, noticeFrom}},
 		Store: r.st, Mail: r.mail, Now: func() time.Time { return r.now },
@@ -493,7 +496,7 @@ func TestOneNoticeListsTwentyMailsAndTheOthersFollowInTheNext(t *testing.T) {
 	}
 }
 
-func TestANoticeThatIsNotAcceptedIsTriedAgainAndGivenUpAfterThreeTries(t *testing.T) {
+func TestANoticeThatTheServerRefusesIsTriedAgainAndGivenUpAfterThreeTries(t *testing.T) {
 	r := newRig(t)
 	m := r.add(min(15))
 	r.mail.failures = 100
@@ -539,6 +542,236 @@ func TestANoticeThatIsAcceptedAfterAFailureIsRecordedAsSent(t *testing.T) {
 	}
 	if len(r.n.tries) != 0 {
 		t.Errorf("the tries of a mail that was told about are forgotten: %v", r.n.tries)
+	}
+}
+
+// ---- a server that cannot be used is no fault of a mail ----
+
+// The server or the settings are wrong, not the mails: no try is used, so the mails are not given up, and they are told about
+// when the server takes a notice again.
+func TestAServerThatCannotBeUsedUsesUpNoTriesAndTheMailIsToldAboutWhenItIsBack(t *testing.T) {
+	for name, trouble := range map[string]error{
+		"nothing listens":              &mailer.Error{Phase: "connect", Hint: "the connection was refused (check smtp.host and smtp.port)"},
+		"the server does not answer":   &mailer.Error{Phase: "connect", Hint: "timed out"},
+		"the connection is not secure": &mailer.Error{Phase: "tls", Hint: "the server does not offer STARTTLS (check smtp.security)"},
+		"the greeting is refused":      &mailer.Error{Phase: "hello", Code: 554},
+		"no login is offered":          &mailer.Error{Phase: "auth", Hint: "the server does not offer a login (check smtp.user)"},
+		"the login fails for now":      &mailer.Error{Phase: "auth", Code: 454},
+		"the sender is refused":        &mailer.Error{Phase: "from", Code: 550},
+		"the recipient is refused":     &mailer.Error{Phase: "to", Code: 550},
+		"the data is refused for now":  &mailer.Error{Phase: "data", Code: 451},
+		"the connection broke":         &mailer.Error{Phase: "data", Hint: "timed out"},
+		"the send was cancelled":       &mailer.Error{Phase: "data", Hint: "cancelled", Cause: context.Canceled},
+		"an error that wraps one":      fmt.Errorf("while sending: %w", &mailer.Error{Phase: "connect", Hint: "timed out"}),
+	} {
+		r := newRig(t)
+		m := r.add(min(15))
+		r.mail.err, r.mail.failures = trouble, 1000
+		for i := 1; i <= 10; i++ {
+			res, err := r.tick()
+			if err == nil || !strings.Contains(err.Error(), "was not sent") {
+				t.Fatalf("%s, check %d: %v", name, i, err)
+			}
+			if res.Retry != 1 || res.Failed != 0 || res.Sent != 0 || len(r.st.decided) != 0 || len(r.n.tries) != 0 {
+				t.Fatalf("%s, check %d: nothing is given up and no try is used: %+v decided %v tries %v", name, i, res, r.st.decided, r.n.tries)
+			}
+			r.advance(time.Minute)
+		}
+		if r.mail.calls != 10 {
+			t.Errorf("%s: the server is asked at every check (a login that fails for good has its own rule): %d", name, r.mail.calls)
+		}
+		if r.logLines("were given up", "ERROR") != 0 {
+			t.Errorf("%s: %s", name, r.log)
+		}
+		r.mail.failures = 0 // the server takes mail again
+		res, err := r.tick()
+		if err != nil || res.Sent != 1 || r.st.decided[m.m.ID] != model.NoticeSent || len(r.n.tries) != 0 {
+			t.Errorf("%s: %+v %v %v", name, res, err, r.st.decided)
+		}
+	}
+}
+
+// Nothing is promised beyond the window: a mail that is older than the longest age is never told about, however it came to
+// wait.
+func TestAMailThatTheServerCouldNotTakeIsStillLeftOutWhenItIsTooOld(t *testing.T) {
+	r := newRig(t)
+	r.add(min(15))
+	r.mail.err, r.mail.failures = &mailer.Error{Phase: "connect", Hint: "timed out"}, 1000
+	for range 45 { // from 15 to 60 minutes old
+		if _, err := r.tick(); err == nil {
+			t.Fatal("the server is down")
+		}
+		r.advance(time.Minute)
+	}
+	r.advance(time.Minute) // 61 minutes: too old
+	calls := r.mail.calls
+	r.mail.failures = 0
+	res, err := r.tick()
+	if err != nil || res != (Result{}) || len(r.mail.sent) != 0 || r.mail.calls != calls || len(r.st.decided) != 0 {
+		t.Errorf("%+v %v sent %d decided %v", res, err, len(r.mail.sent), r.st.decided)
+	}
+}
+
+// A refusal of the text itself, or of something nobody foresaw, still ends: a failure that repeats for ever must not.
+func TestAFailureThatIsNotKnownToBeTheServersCountsAsTheMailsOwn(t *testing.T) {
+	for name, err := range map[string]error{
+		"the server refuses the text for good": &mailer.Error{Phase: "data", Code: 554},
+		"an answer at the very edge":           &mailer.Error{Phase: "data", Code: 500},
+		"an error of another kind":             errors.New("something that nobody foresaw"),
+		"a phase that is not known":            &mailer.Error{Phase: "somewhere", Code: 550},
+		"an error that wraps the mailer's":     fmt.Errorf("while sending: %w", &mailer.Error{Phase: "data", Code: 554}),
+	} {
+		r := newRig(t)
+		m := r.add(min(15))
+		r.mail.err, r.mail.failures = err, 100
+		for i := 1; i <= 3; i++ {
+			res, tickErr := r.tick()
+			if tickErr == nil || (i < 3 && res.Retry != 1) || (i == 3 && (res.Failed != 1 || r.st.decided[m.m.ID] != model.NoticeFailed)) {
+				t.Fatalf("%s, try %d: %+v %v %v", name, i, res, tickErr, r.st.decided)
+			}
+			r.advance(time.Minute)
+		}
+	}
+}
+
+// The tries that the server's refusals of the text used stay: a failure of the server in between does not give them back, and
+// does not add to them.
+func TestTheTriesOfAMailSurviveAFailureOfTheServerInBetween(t *testing.T) {
+	r := newRig(t)
+	m := r.add(min(15))
+	refuse := &mailer.Error{Phase: "data", Code: 554}
+	down := &mailer.Error{Phase: "connect", Hint: "timed out"}
+	for _, e := range []*mailer.Error{refuse, down, down, down, refuse} {
+		r.mail.err, r.mail.failures = e, 1
+		if res, err := r.tick(); err == nil || res.Failed != 0 {
+			t.Fatalf("%+v %v", res, err)
+		}
+		r.advance(time.Minute)
+	}
+	if r.n.tries[m.m.ID] != 2 {
+		t.Fatalf("two refusals of the text were tried, the server being down is no try: %v", r.n.tries)
+	}
+	r.mail.err, r.mail.failures = refuse, 1
+	if res, err := r.tick(); err == nil || res.Failed != 1 || r.st.decided[m.m.ID] != model.NoticeFailed {
+		t.Errorf("the third refusal of the text gives it up: %+v %v %v", res, err, r.st.decided)
+	}
+}
+
+// ---- the login that is refused for good ----
+
+// The same user and password can only be refused again, and a try every minute could lock the account: the server is left alone
+// for half an hour, and nothing is given up meanwhile.
+func TestAServerThatRefusedTheLoginForGoodIsLeftAloneForHalfAnHour(t *testing.T) {
+	r := newRig(t)
+	r.n.Set.MaxAge = 3 * time.Hour // the whole story takes an hour: the mail must still be young enough at the end
+	m := r.add(min(15))
+	r.mail.err, r.mail.failures = &mailer.Error{Phase: "auth", Code: 535, Enhanced: "5.7.8"}, 1000
+	res, err := r.tick()
+	if err == nil || !strings.Contains(err.Error(), "the login is not tried again for 30 minutes") || !strings.Contains(err.Error(), "535") || res.Retry != 1 || res.Failed != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if r.mail.calls != 1 || len(r.n.tries) != 0 || len(r.st.decided) != 0 {
+		t.Fatalf("calls %d tries %v decided %v", r.mail.calls, r.n.tries, r.st.decided)
+	}
+	for i := 1; i <= 29; i++ { // the time of the refusal plus 1 to 29 minutes
+		r.advance(time.Minute)
+		res, err := r.tick()
+		if err != nil || res.Retry != 1 || res.Failed != 0 || r.mail.calls != 1 {
+			t.Fatalf("minute %d: %+v %v, the server was asked %d times", i, res, err, r.mail.calls)
+		}
+	}
+	r.advance(59 * time.Second) // 29 minutes and 59 seconds
+	if _, err := r.tick(); err != nil || r.mail.calls != 1 {
+		t.Fatalf("one second short of the half hour: %v, asked %d times", err, r.mail.calls)
+	}
+	r.advance(time.Second) // exactly half an hour
+	res, err = r.tick()
+	if err == nil || r.mail.calls != 2 || res.Retry != 1 || res.Failed != 0 {
+		t.Fatalf("the half hour is up and the server is asked again: %+v %v asked %d times", res, err, r.mail.calls)
+	}
+	// it refuses again: another half hour, and still nothing is given up
+	r.advance(29 * time.Minute)
+	if _, err := r.tick(); err != nil || r.mail.calls != 2 {
+		t.Fatalf("%v, asked %d times", err, r.mail.calls)
+	}
+	r.advance(time.Minute)
+	r.mail.failures = 0 // the account was put right on the server
+	res, err = r.tick()
+	if err != nil || res.Sent != 1 || r.st.decided[m.m.ID] != model.NoticeSent {
+		t.Errorf("%+v %v %v", res, err, r.st.decided)
+	}
+}
+
+// Only the login that was refused for good is left alone: any other trouble of the server is tried again at every check.
+func TestOnlyALoginThatWasRefusedForGoodHoldsTheServerBack(t *testing.T) {
+	for _, e := range []*mailer.Error{
+		{Phase: "auth", Code: 454}, {Phase: "auth", Hint: "the server does not offer a login (check smtp.user)"},
+		{Phase: "connect", Hint: "timed out"}, {Phase: "to", Code: 550}, {Phase: "data", Code: 554},
+	} {
+		r := newRig(t)
+		r.add(min(15))
+		r.mail.err, r.mail.failures = e, 1000
+		for range 2 {
+			_, _ = r.tick()
+			r.advance(time.Minute)
+		}
+		if r.mail.calls != 2 || strings.Contains(r.log.String(), "not tried again") {
+			t.Errorf("%+v: the server is asked at every check, asked %d times", e, r.mail.calls)
+		}
+	}
+}
+
+// The time of waiting is for sending only: what Outlook says about a mail is still looked at, so a mail that is read meanwhile is
+// still recorded as read and is never told about.
+func TestWhileTheServerIsLeftAloneWhatOutlookSaysIsStillLookedAt(t *testing.T) {
+	r := newRig(t)
+	m := r.add(min(15))
+	r.mail.err, r.mail.failures = &mailer.Error{Phase: "auth", Code: 535}, 1
+	if _, err := r.tick(); err == nil {
+		t.Fatal("the login is refused")
+	}
+	r.advance(5 * time.Minute)
+	r.w.unread[m.m.EntryID] = false // a person reads it
+	res, err := r.tick()
+	if err != nil || res.Read != 1 || r.st.decided[m.m.ID] != model.NoticeRead {
+		t.Fatalf("%+v %v %v", res, err, r.st.decided)
+	}
+	r.advance(time.Hour)
+	if res, err := r.tick(); err != nil || res != (Result{}) || len(r.mail.sent) != 0 {
+		t.Errorf("%+v %v", res, err)
+	}
+}
+
+// ---- what the log says about a server that stays down ----
+
+// A trouble that does not change is warned about once, not at every check: with the mails kept for as long as they are young
+// enough, a server that is down for an hour would otherwise fill the log with the same line.
+func TestAServerThatStaysDownIsWarnedAboutOnceAndAgainWhenTheTroubleChanges(t *testing.T) {
+	r := newRig(t)
+	r.add(min(15))
+	r.mail.err, r.mail.failures = &mailer.Error{Phase: "connect", Hint: "the connection was refused (check smtp.host and smtp.port)"}, 1000
+	run := func() { res, err := r.tick(); r.n.report(res, err); r.advance(time.Minute) } // what Run does with a check
+	for range 5 {
+		run()
+	}
+	if n := r.logLines("the notice of unread mail failed", "WARN"); n != 1 {
+		t.Errorf("the same trouble at every check is warned about once, got %d:\n%s", n, r.log)
+	}
+	if n := r.logLines("the notice of unread mail failed", "DEBUG"); n != 4 {
+		t.Errorf("and logged quietly at the other four checks, got %d", n)
+	}
+	r.add(min(11)) // the notice is about two mails now: another text
+	run()
+	if n := r.logLines("the notice of unread mail failed", "WARN"); n != 2 {
+		t.Errorf("a trouble that changes is warned about again, got %d", n)
+	}
+	r.mail.failures = 0 // the server is back
+	run()
+	r.add(min(11))
+	r.mail.failures = 1000 // and down again: a new trouble
+	run()
+	if n := r.logLines("the notice of unread mail failed", "WARN"); n != 3 {
+		t.Errorf("a trouble that begins again after a calm check is warned about again, got %d:\n%s", n, r.log)
 	}
 }
 
@@ -823,6 +1056,9 @@ func TestNothingOfAMailReachesTheLogOrAnErrorText(t *testing.T) {
 	r.mail.err = errors.New("550 5.1.1 <" + strings.ToUpper(noticeTo) + "> rejected, mail from " + noticeFrom + " and " + "me@example.com")
 	run := func() { res, err := r.tick(); r.n.report(res, err) } // what Run does with a check
 	run()
+	r.advance(time.Minute)
+	r.mail.err, r.mail.failures = &mailer.Error{Phase: "connect", Hint: "timed out"}, 1
+	run() // the server cannot be used: the mails wait, and nothing of them is in what is logged either
 	r.advance(time.Minute)
 	run() // accepted this time
 	r.openErr = errors.New("cannot connect to Outlook")

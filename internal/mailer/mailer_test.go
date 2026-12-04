@@ -523,6 +523,87 @@ func TestAServerThatNeverAnswersIsGivenUpOn(t *testing.T) {
 	}
 }
 
+// A caller that counts the tries of a mail must not count a failure that is the server's or the settings' (the same mail may be
+// taken later, or once the settings are put right), only a permanent refusal of the text itself. Both sides of every edge.
+func TestWhichFailuresAreTroubleOfTheServerAndWhichAreTheMailsOwn(t *testing.T) {
+	for _, c := range []struct {
+		phase         string
+		code          int
+		trouble, deny bool // ServerTrouble, LoginRefused
+	}{
+		{"connect", 0, true, false},
+		{"tls", 0, true, false},
+		{"hello", 0, true, false},
+		{"hello", 554, true, false},
+		{"auth", 0, true, false},   // no login offered, or the password was not sent
+		{"auth", 454, true, false}, // a temporary failure of the login
+		{"auth", 499, true, false},
+		{"auth", 500, true, true},
+		{"auth", 535, true, true},
+		{"auth", 599, true, true},
+		{"auth", 600, true, false},
+		{"from", 550, true, false},
+		{"to", 450, true, false},
+		{"to", 550, true, false},
+		{"data", 0, true, false},   // the connection broke
+		{"data", 421, true, false}, // a temporary answer
+		{"data", 499, true, false},
+		{"data", 500, false, false}, // the server refuses the text itself
+		{"data", 554, false, false},
+		{"data", 599, false, false},
+		{"data", 600, true, false}, // 5xx and nothing else is a permanent refusal
+		{"", 0, false, false},      // a phase that is not known is the mail's own
+		{"somewhere", 550, false, false},
+	} {
+		e := &Error{Phase: c.phase, Code: c.code}
+		if got := e.ServerTrouble(); got != c.trouble {
+			t.Errorf("phase %q code %d: ServerTrouble %v, want %v", c.phase, c.code, got, c.trouble)
+		}
+		if got := e.LoginRefused(); got != c.deny {
+			t.Errorf("phase %q code %d: LoginRefused %v, want %v", c.phase, c.code, got, c.deny)
+		}
+	}
+}
+
+// What the mailer really returns is classified as it should be (the table above is about the values, this is about the
+// conversations that make them).
+func TestTheFailuresTheMailerReallyReturnsAreClassifiedAsTheyShouldBe(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	refusedConn := New(Settings{Host: "127.0.0.1", Port: closedPort, Security: "none", From: from})
+	refusedConn.timeout = 5 * time.Second
+	silent := newMailer(mailertest.New(t, mailertest.Options{Silent: true}), "none", "", "", nil)
+	silent.timeout = 300 * time.Millisecond
+
+	for name, c := range map[string]struct {
+		m             *Mailer
+		trouble, deny bool
+	}{
+		"nothing listens":              {refusedConn, true, false},
+		"nobody answers":               {silent, true, false},
+		"the recipient is refused":     {newMailer(mailertest.New(t, mailertest.Options{RejectRcpt: "550 5.1.1 no such user"}), "none", "", "", nil), true, false},
+		"the data is refused for good": {newMailer(mailertest.New(t, mailertest.Options{RejectData: "554 5.7.1 rejected as spam"}), "none", "", "", nil), false, false},
+		"the data is refused for now":  {newMailer(mailertest.New(t, mailertest.Options{RejectData: "451 4.7.1 try again later"}), "none", "", "", nil), true, false},
+		"the login is refused":         {newMailer(mailertest.New(t, mailertest.Options{Auth: []string{"PLAIN"}, AuthAlways: true, User: "u", Pass: "right"}), "none", "u", "wrong", nil), true, true},
+		"STARTTLS is not offered":      {newMailer(mailertest.New(t, mailertest.Options{}), "starttls", "", "", nil), true, false},
+		"no login is offered":          {newMailer(mailertest.New(t, mailertest.Options{}), "none", "u", "p", nil), true, false},
+	} {
+		err := send(t, c.m)
+		var e *Error
+		if !errors.As(err, &e) {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if e.ServerTrouble() != c.trouble || e.LoginRefused() != c.deny {
+			t.Errorf("%s: phase %s code %d: ServerTrouble %v LoginRefused %v, want %v %v", name, e.Phase, e.Code, e.ServerTrouble(), e.LoginRefused(), c.trouble, c.deny)
+		}
+	}
+}
+
 func TestACancelledContextEndsAConversationThatWaits(t *testing.T) {
 	srv := mailertest.New(t, mailertest.Options{Silent: true})
 	m := newMailer(srv, "none", "", "", nil) // a timeout of ten seconds: the context ends it sooner
@@ -532,6 +613,9 @@ func TestACancelledContextEndsAConversationThatWaits(t *testing.T) {
 	err := m.Send(ctx, to, "s", "x")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("%v", err)
+	}
+	if e := new(Error); !errors.As(err, &e) || !e.ServerTrouble() {
+		t.Errorf("a send that was cancelled is no fault of any mail, so it is no try of one: %v", err)
 	}
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("it waited %s", took)

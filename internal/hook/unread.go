@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"maillens/internal/mailer"
 	"maillens/internal/model"
 	"maillens/internal/source"
 	"maillens/internal/store"
@@ -35,9 +36,16 @@ const (
 	// MaxNoticesPerHour stops the hook when it has sent that many notices in the last hour: a mail that comes back to this
 	// mailbox (the other address forwards to it) would otherwise make a notice about the notice, again and again.
 	MaxNoticesPerHour = 30
-	// MaxAttempts is how many checks may fail for a mail (Outlook cannot say whether it is read while it can for others, or
-	// the notice is not accepted) before the hook gives it up.
+	// MaxAttempts is how many checks may fail for a mail before the hook gives it up: Outlook cannot say whether it is read
+	// while it can for others, or the mail server refuses the notice itself (a permanent refusal of the text, or a failure
+	// that is not known to be about the server). A server that cannot be used (it does not answer, the login or an address is
+	// refused, a temporary answer) is no try: the mails wait and are told about when it takes a notice again, for as long as
+	// they are young enough (Settings.MaxAge).
 	MaxAttempts = 3
+	// LoginRetryEvery is how long the hook leaves the server alone after it refused the login for good: the same user and
+	// password can only be refused again, and a try every minute could lock the account or get the address blocked. The wait
+	// ends with the process, so putting the settings right and starting maillens again tries at once.
+	LoginRetryEvery = 30 * time.Minute
 
 	inboxRefreshEvery = 30 * time.Minute
 	// the start of the text is read for the notice as more characters than it shows: line breaks and quotes are squeezed out
@@ -83,6 +91,8 @@ type Notifier struct {
 	problem  string        // the last trouble that was logged, so that a repeated one is not logged at every check
 	troubled bool
 	braked   bool
+	// loginHold is the time before which no notice is sent because the server refused the login for good (LoginRetryEvery)
+	loginHold time.Time
 }
 
 // Result says what a check did.
@@ -174,6 +184,9 @@ func (n *Notifier) Tick(ctx context.Context) (Result, error) {
 	defer n.mu.Unlock()
 	n.troubled = false
 	res, err := n.tick(ctx)
+	if err != nil {
+		n.troubled = true // report logs it after this: the same error at the next check is not a new trouble
+	}
 	if !n.troubled {
 		n.problem = ""
 	}
@@ -279,7 +292,7 @@ asking:
 			read = append(read, m.ID)
 			delete(n.tries, m.ID)
 		default:
-			keep = append(keep, m) // its tries stay: a notice that is not accepted counts them too
+			keep = append(keep, m) // its tries stay: a notice that the server refuses counts them too
 		}
 		answered++
 	}
@@ -387,14 +400,41 @@ func (n *Notifier) settle(ctx context.Context) error {
 	return nil
 }
 
+// failureOf says what a failed send means for the mails it was about: whether the server or the settings are to blame and not
+// the mails (no try is used, the mails wait), and whether the server refused the login for good (the server is left alone for a
+// while). An error that is not known to be about the server counts as the mail's own: a failure that repeats for ever must end.
+func failureOf(err error) (serverTrouble, loginRefused bool) {
+	var e *mailer.Error
+	if !errors.As(err, &e) {
+		return false, false
+	}
+	return e.ServerTrouble(), e.LoginRefused()
+}
+
 // send sends one notice about the mails and records that they were told about.
 func (n *Notifier) send(ctx context.Context, keep []model.NoticeMail, res Result) (Result, error) {
+	if n.now().Before(n.loginHold) {
+		res.Retry += len(keep) // the server refused the login a while ago: it is left alone until the time is up
+		return res, nil
+	}
 	subject, body := Compose(keep, n.Set.After, n.Set.ExcerptChars)
 	ids := make([]int64, len(keep))
 	for i, m := range keep {
 		ids[i] = m.ID
 	}
 	if err := n.Mail.Send(ctx, n.Set.To, subject, body); err != nil {
+		trouble, refused := failureOf(err)
+		what := fmt.Sprintf("the notice about %d unread mail(s) was not sent", len(ids))
+		if refused {
+			n.loginHold = n.now().Add(LoginRetryEvery)
+			what += fmt.Sprintf(" and the login is not tried again for %d minutes", int(LoginRetryEvery/time.Minute))
+		}
+		if trouble {
+			// the server or the settings, not these mails: they keep their tries and are told about when the server takes a
+			// notice again, if they are still young enough (an older mail is never told about)
+			res.Retry += len(ids)
+			return res, fmt.Errorf("%s: %w", what, err)
+		}
 		var gaveUp []int64
 		for _, id := range ids {
 			if n.tried(id) {
@@ -405,7 +445,7 @@ func (n *Notifier) send(ctx context.Context, keep []model.NoticeMail, res Result
 		}
 		n.giveUp(ctx, gaveUp)
 		res.Failed += len(gaveUp)
-		return res, fmt.Errorf("the notice about %d unread mail(s) was not sent: %w", len(ids), err)
+		return res, fmt.Errorf("%s: %w", what, err)
 	}
 	res.Sent = len(ids)
 	for _, id := range ids {
