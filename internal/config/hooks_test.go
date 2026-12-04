@@ -87,7 +87,6 @@ func TestTheNoticeOfUnreadMailIsCheckedWhenItIsSwitchedOn(t *testing.T) {
 		"a security that is none":   {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "security": "ssl"}}`, "smtp.security"},
 		"a user without a password": {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "user": "u"}}`, "smtp.password"},
 		"a password without a user": {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "password": "p"}}`, "smtp.user"},
-		"a password in clear text":  {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "security": "none", "user": "u", "password": "p"}}`, "not encrypted"},
 		"an unknown key":            {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com", "also_to": "b@example.com"}}, "smtp": {"host": "h", "from": "a@example.com"}}`, "also_to"},
 		"an unknown hook":           {`{"hooks": {"unread_forward": {"enabled": true}}}`, "unread_forward"},
 		"an unknown smtp key":       {`{"smtp": {"hots": "h"}}`, "hots"},
@@ -104,6 +103,28 @@ func TestAServerThatAsksForNoPasswordCanBeUsedWithoutEncryption(t *testing.T) {
 		_, err := parseHooks(t, `{"smtp": {"host": "`+host+`", "port": 25, "security": "none", "from": "maillens@example.com"}, "hooks": {"unread_notify": {"enabled": true, "to": "jane@example.com"}}}`)
 		if err != nil {
 			t.Errorf("an internal relay without a login: host %q: %v", host, err)
+		}
+	}
+}
+
+// A mail server on the owner's own network may have no encryption and ask for a login. The settings allow that (the security
+// "none" with a user and a password); the mailer then sends the password only to a private address, which it can only know
+// when it connects, so the settings do not refuse a name.
+func TestALoginWithoutEncryptionIsAllowedForAServerOnTheOwnNetwork(t *testing.T) {
+	for _, host := range []string{"10.20.30.40", "relay.corp.local", "mail.example.com", "::1"} {
+		cfg, err := parseHooks(t, `{"smtp": {"host": "`+host+`", "port": 2525, "security": "none", "user": "u", "password": "p", "from": "maillens@example.com"}, "hooks": {"unread_notify": {"enabled": true, "to": "jane@example.com"}}}`)
+		if err != nil {
+			t.Errorf("host %q: %v", host, err)
+			continue
+		}
+		if s := cfg.SMTP; s.Security != SecurityNone || s.User != "u" || s.Password != "p" || s.Port != 2525 {
+			t.Errorf("%+v", s)
+		}
+	}
+	// the pair still goes together, and a security word that is no word is still refused
+	for _, bad := range []string{`"security": "none", "user": "u"`, `"security": "none", "password": "p"`, `"security": "plain", "user": "u", "password": "p"`} {
+		if _, err := parseHooks(t, `{"smtp": {"host": "h", "from": "maillens@example.com", `+bad+`}, "hooks": {"unread_notify": {"enabled": true, "to": "jane@example.com"}}}`); err == nil {
+			t.Errorf("%s must be refused", bad)
 		}
 	}
 }

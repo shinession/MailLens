@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/smtp"
 	"strconv"
 	"strings"
@@ -170,8 +171,9 @@ func TestAServerThatOffersNoLoginThatTheProgramCanDoIsSaidSo(t *testing.T) {
 	}
 }
 
-// A password must not go over a connection that is not encrypted, whatever the server offers. The standard library refuses
-// for PLAIN (outside this computer), and LOGIN, which it does not have, refuses the same way here.
+// A password must not go over a connection that is not encrypted, whatever the server offers, unless the caller says that the
+// server is on its own network (clearOK, which only Send sets, from the address of the connection). Both ways of logging in
+// are the program's own and both refuse otherwise, before anything is sent. The caller here says no.
 func TestAPasswordIsNeverSentOverAConnectionThatIsNotEncrypted(t *testing.T) {
 	for _, mech := range []string{"PLAIN", "LOGIN"} {
 		srv := mailertest.New(t, mailertest.Options{Auth: []string{mech}, AuthAlways: true, User: "u", Pass: "p"})
@@ -186,7 +188,7 @@ func TestAPasswordIsNeverSentOverAConnectionThatIsNotEncrypted(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := New(Settings{Host: "mail.example.com", Port: 25, Security: "none", User: "u", Password: "p", From: from})
-		a, err := m.auth(c)
+		a, err := m.auth(c, false)
 		if err != nil {
 			t.Fatalf("%s: %v", mech, err)
 		}
@@ -207,11 +209,140 @@ func TestAClientThatCannotEncryptDoesNotFallBackToTheClear(t *testing.T) {
 	srv := mailertest.New(t, mailertest.Options{Auth: []string{"PLAIN"}, AuthAlways: true, User: "u", Pass: "p"}) // no STARTTLS
 	err := send(t, newMailer(srv, "starttls", "u", "p", nil))
 	var e *Error
-	if !errors.As(err, &e) || e.Phase != "tls" || !strings.Contains(e.Error(), "STARTTLS") {
-		t.Errorf("%v", err)
+	if !errors.As(err, &e) || e.Phase != "tls" || !strings.Contains(e.Error(), "STARTTLS") || !strings.Contains(e.Error(), `"none"`) {
+		t.Errorf("the error says that STARTTLS is missing and what to set for a server that has no encryption: %v", err)
 	}
 	if srv.LoginsInTheClear() != 0 || len(srv.Messages()) != 0 {
 		t.Error("nothing may be sent, and no password, when the connection cannot be encrypted")
+	}
+}
+
+// addrConn is a connection that says it is somewhere else: the server of the tests is on this computer, and the rule about where
+// a password in clear text may go is a rule about the address that the connection has.
+type addrConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c *addrConn) RemoteAddr() net.Addr { return c.remote }
+
+func dialAs(remote net.Addr) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &addrConn{Conn: c, remote: remote}, nil
+	}
+}
+
+func tcpAddr(t *testing.T, s string) *net.TCPAddr {
+	t.Helper()
+	a, err := net.ResolveTCPAddr("tcp", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// A mail server on the owner's own network may have no encryption at all and ask for a login. With the security "none" the
+// password then goes in clear text, to an address that is this computer or on a private network.
+func TestALoginWithoutEncryptionGoesToAServerOnTheOwnNetwork(t *testing.T) {
+	for _, mech := range []string{"PLAIN", "LOGIN"} {
+		// the server of the test is on this computer (127.0.0.1)
+		srv := mailertest.New(t, mailertest.Options{Auth: []string{mech}, AuthAlways: true, User: "u@example.com", Pass: "p w"})
+		if err := send(t, newMailer(srv, "none", "u@example.com", "p w", nil)); err != nil {
+			t.Fatalf("%s: %v", mech, err)
+		}
+		if got := srv.Messages(); len(got) != 1 || got[0].AuthUser != "u@example.com" || got[0].TLS {
+			t.Errorf("%s: %+v", mech, got)
+		}
+		if n := srv.LoginsInTheClear(); n != 1 {
+			t.Errorf("%s: the login was sent once, in clear text: %d", mech, n)
+		}
+
+		// and the same for the addresses of a private network, as the connection has them
+		for _, remote := range []string{"10.20.30.40:2525", "192.168.1.5:25", "172.20.0.9:25", "[fd12:3456::1]:25", "100.100.1.1:25", "[::ffff:10.1.1.1]:25"} {
+			srv := mailertest.New(t, mailertest.Options{Auth: []string{mech}, AuthAlways: true, User: "u", Pass: "p"})
+			m := newMailer(srv, "none", "u", "p", nil)
+			m.dial = dialAs(tcpAddr(t, remote))
+			if err := send(t, m); err != nil {
+				t.Errorf("%s: a server at %s: %v", mech, remote, err)
+			}
+		}
+
+		// a wrong password is a refused login, and the error does not repeat the password or what the server said
+		bad := mailertest.New(t, mailertest.Options{Auth: []string{mech}, AuthAlways: true, User: "u", Pass: "right"})
+		err := send(t, newMailer(bad, "none", "u", "s3cret-wrong", nil))
+		var e *Error
+		if !errors.As(err, &e) || e.Phase != "auth" || e.Code != 535 || strings.Contains(err.Error(), "s3cret-wrong") || strings.Contains(err.Error(), "<u>") {
+			t.Errorf("%s: %v", mech, err)
+		}
+	}
+}
+
+// A password in clear text goes to a private address only. The address is the one that the connection has, not the name in the
+// settings, so a name that points to the internet (or a mistake in the name) cannot take the password there.
+func TestAPasswordInClearTextIsNotSentToAServerThatIsNotOnAPrivateNetwork(t *testing.T) {
+	remotes := []net.Addr{
+		tcpAddr(t, "93.184.216.34:25"), tcpAddr(t, "[2001:db8::1]:25"), tcpAddr(t, "172.32.0.1:25"), tcpAddr(t, "100.128.0.1:25"),
+		tcpAddr(t, "11.0.0.1:25"), tcpAddr(t, "[::ffff:8.8.8.8]:25"), tcpAddr(t, "0.0.0.0:25"),
+		&net.UnixAddr{Name: "somewhere", Net: "unix"}, // not an address of a network at all
+	}
+	for _, mech := range []string{"PLAIN", "LOGIN"} {
+		for _, remote := range remotes {
+			srv := mailertest.New(t, mailertest.Options{Auth: []string{mech}, AuthAlways: true, User: "u", Pass: "s3cret-pw"})
+			m := newMailer(srv, "none", "u", "s3cret-pw", nil)
+			m.dial = dialAs(remote)
+			err := send(t, m)
+			var e *Error
+			if !errors.As(err, &e) || e.Phase != "auth" || !strings.Contains(err.Error(), "password was not sent") || strings.Contains(err.Error(), "s3cret-pw") {
+				t.Errorf("%s at %v: %v", mech, remote, err)
+			}
+			if n := srv.LoginsInTheClear(); n != 0 || len(srv.Messages()) != 0 {
+				t.Errorf("%s at %v: %d login(s) were sent and %d mail(s) taken", mech, remote, n, len(srv.Messages()))
+			}
+		}
+	}
+}
+
+// Where the server is does not matter for a login that is encrypted.
+func TestAnEncryptedLoginDoesNotCareWhereTheServerIs(t *testing.T) {
+	cfg, trust := mailertest.SelfSigned(t)
+	srv := mailertest.New(t, mailertest.Options{TLS: cfg, StartTLS: true, Auth: []string{"PLAIN"}, User: "u", Pass: "p"})
+	m := newMailer(srv, "starttls", "u", "p", trust)
+	m.dial = dialAs(tcpAddr(t, "93.184.216.34:587"))
+	if err := send(t, m); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Messages(); len(got) != 1 || !got[0].TLS || got[0].AuthUser != "u" || srv.LoginsInTheClear() != 0 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestWhichAddressesAreThisComputerOrOnAPrivateNetwork(t *testing.T) {
+	for _, a := range []string{
+		"127.0.0.1", "127.1.2.3", "::1", "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.255.254",
+		"169.254.1.1", "fe80::1", "fd00::1", "fc00::1", "100.64.0.1", "100.127.255.254", "::ffff:10.0.0.1", "::ffff:127.0.0.1",
+	} {
+		if !onOwnNetwork(netip.MustParseAddr(a)) {
+			t.Errorf("%s is this computer or on a private network", a)
+		}
+	}
+	for _, a := range []string{
+		"8.8.8.8", "93.184.216.34", "11.0.0.1", "9.255.255.255", "172.15.255.255", "172.32.0.1", "192.167.255.255", "192.169.0.1",
+		"100.63.255.255", "100.128.0.1", "169.253.1.1", "2001:db8::1", "2606:4700::1111", "fe00::1", "::", "0.0.0.0",
+		"::ffff:8.8.8.8", "224.0.0.1", "255.255.255.255",
+	} {
+		if onOwnNetwork(netip.MustParseAddr(a)) {
+			t.Errorf("%s is not", a)
+		}
+	}
+	if remoteOnOwnNetwork(nil) || remoteOnOwnNetwork(&net.UnixAddr{Name: "x", Net: "unix"}) || remoteOnOwnNetwork(&net.TCPAddr{}) {
+		t.Error("an address that is none, is not an address of a network, or is empty is not on a private network")
+	}
+	if !remoteOnOwnNetwork(&net.TCPAddr{IP: net.ParseIP("10.20.30.40"), Port: 2525}) {
+		t.Error("a server on a private network")
 	}
 }
 

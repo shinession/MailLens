@@ -28,3 +28,6 @@ Thumbs.db
 # Local instructions for calling the agy tool. Never tracked. The user deletes the file when the quota of agy is used up:
 # without agy.md, agy must not be called (AGENTS.md, 5.1).
 agy.md
+
+#vs code auto backup
+/.history/

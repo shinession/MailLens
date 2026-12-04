@@ -2,10 +2,13 @@
 // net/mail, mime) and is what the notice of unread mail (internal/hook) sends with: the one place where this program puts mail
 // text on a network (AGENTS.md section 2).
 //
-// What it will not do: send a password over a connection that is not encrypted, put anything but its own fixed words into a
-// header (a header value with a line break is refused, so the text of a mail cannot add a header), or put the address of a
-// person into an error text (the reply of a server often repeats the address it refused, so an error carries the code and
-// the phase and nothing of the reply).
+// What it will not do: send a password over a connection that is not encrypted (with one exception that the owner decided on:
+// a server on the owner's own network that has no encryption, set up with the security "none" and a login; the password then
+// goes in clear text, but only to an address that is this computer or on a private network, judged by the address that the
+// connection really has and not by the name in the settings), put anything but its own fixed words into a header (a header
+// value with a line break is refused, so the text of a mail cannot add a header), or put the address of a person into an error
+// text (the reply of a server often repeats the address it refused, so an error carries the code and the phase and nothing of
+// the reply).
 package mailer
 
 import (
@@ -20,6 +23,7 @@ import (
 	"mime"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/smtp"
 	"net/textproto"
 	"os"
@@ -31,7 +35,8 @@ import (
 )
 
 // Settings is the server and the account that mail is sent through. Security is "starttls", "tls" or "none", as in the
-// configuration (config.SMTP).
+// configuration (config.SMTP). With "none" nothing on the connection is encrypted: a login is then sent in clear text, and
+// only to a server on this computer or on a private network.
 type Settings struct {
 	Host     string
 	Port     int
@@ -50,6 +55,7 @@ type Mailer struct {
 	timeout   time.Duration
 	hostname  string
 	now       func() time.Time
+	dial      func(ctx context.Context, network, address string) (net.Conn, error) // nil: the network
 }
 
 // New returns a Mailer. The settings are not checked here: config.CheckUnreadNotify does that when the program starts.
@@ -130,7 +136,7 @@ func explain(err error) string {
 	case strings.Contains(err.Error(), "refused"):
 		return "the connection was refused (check smtp.host and smtp.port)"
 	case strings.Contains(err.Error(), "unencrypted connection"):
-		return "the connection is not encrypted, so the password was not sent"
+		return "the connection is not encrypted, so the password was not sent (with smtp.security \"none\" a password only goes to a server on this computer or on a private network)"
 	}
 	return "see the Cause of the error for more"
 }
@@ -156,8 +162,12 @@ func (m *Mailer) send(ctx context.Context, to, subject, body string) error {
 		deadline = d
 	}
 
-	dialer := net.Dialer{Deadline: deadline}
-	raw, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(m.set.Host, strconv.Itoa(m.set.Port)))
+	dial := m.dial
+	if dial == nil {
+		dialer := net.Dialer{Deadline: deadline}
+		dial = dialer.DialContext
+	}
+	raw, err := dial(ctx, "tcp", net.JoinHostPort(m.set.Host, strconv.Itoa(m.set.Port)))
 	if err != nil {
 		return fail("connect", err)
 	}
@@ -192,14 +202,17 @@ func (m *Mailer) send(ctx context.Context, to, subject, body string) error {
 	}
 	if m.set.Security == "starttls" {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return &Error{Phase: "tls", Hint: "the server does not offer STARTTLS (check smtp.security)"}
+			return &Error{Phase: "tls", Hint: "the server does not offer STARTTLS (check smtp.security: \"none\" is for a server on your own network that has no encryption, \"tls\" for a port that is encrypted from the first byte)"}
 		}
 		if err := c.StartTLS(m.tls()); err != nil {
 			return fail("tls", err)
 		}
 	}
 	if m.set.User != "" {
-		a, err := m.auth(c)
+		// Nothing is encrypted with the security "none": the password may then go in clear text to a server on this computer or
+		// on a private network, and to no other. The address that the connection has decides, not the name in the settings,
+		// which can point anywhere.
+		a, err := m.auth(c, m.set.Security == "none" && remoteOnOwnNetwork(raw.RemoteAddr()))
 		if err != nil {
 			return err
 		}
@@ -263,35 +276,62 @@ func (m *Mailer) heloName() string {
 }
 
 // auth picks the way of logging in that the server offers and the program can do: PLAIN, then LOGIN. A password only goes
-// over an encrypted connection (or to this computer): both ways refuse otherwise.
-func (m *Mailer) auth(c *smtp.Client) (smtp.Auth, error) {
+// over an encrypted connection; the one exception is clearOK, which the caller sets when nothing is encrypted and the server
+// is on this computer or on a private network (see onOwnNetwork). Both ways refuse otherwise, before anything is sent.
+func (m *Mailer) auth(c *smtp.Client, clearOK bool) (smtp.Auth, error) {
 	ok, offered := c.Extension("AUTH")
 	if !ok {
 		return nil, &Error{Phase: "auth", Hint: "the server does not offer a login (check smtp.user)"}
 	}
 	mechs := strings.Fields(strings.ToUpper(offered))
 	for _, mech := range mechs {
-		switch mech {
-		case "PLAIN":
-			return smtp.PlainAuth("", m.set.User, m.set.Password, m.set.Host), nil
+		if mech == "PLAIN" {
+			return &plainAuth{user: m.set.User, pass: m.set.Password, clearOK: clearOK}, nil
 		}
 	}
 	for _, mech := range mechs {
 		if mech == "LOGIN" {
-			return &loginAuth{user: m.set.User, pass: m.set.Password}, nil
+			return &loginAuth{user: m.set.User, pass: m.set.Password, clearOK: clearOK}, nil
 		}
 	}
 	return nil, &Error{Phase: "auth", Hint: "the server offers no login that this program can do (it offers: " + strings.Join(mechs, " ") + "; it can do PLAIN and LOGIN)"}
 }
 
+// refuseClear says whether a login must not start: the connection is not encrypted (smtp.ServerInfo.TLS is what the standard
+// library knows about it) and the caller has not said that the server is on this computer or on a private network.
+func refuseClear(server *smtp.ServerInfo, clearOK bool) bool { return !server.TLS && !clearOK }
+
+// plainAuth is the PLAIN way of logging in (RFC 4616), as smtp.PlainAuth does it, except that it is the caller who decides
+// whether a connection that is not encrypted may carry the password (the standard library only allows this computer by name).
+type plainAuth struct {
+	user, pass string
+	clearOK    bool
+}
+
+func (a *plainAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if refuseClear(server, a.clearOK) {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	return "PLAIN", []byte("\x00" + a.user + "\x00" + a.pass), nil
+}
+
+func (a *plainAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if more {
+		return nil, errors.New("unexpected challenge of the server")
+	}
+	return nil, nil
+}
+
 // loginAuth is the LOGIN way of logging in, which the standard library does not have and some servers (older Exchange
 // among them) offer besides, or instead of, PLAIN.
-type loginAuth struct{ user, pass string }
+type loginAuth struct {
+	user, pass string
+	clearOK    bool
+}
 
-// Start refuses to go on over a connection that is not encrypted unless the server is this computer, as smtp.PlainAuth does.
-// (The name of the server is the one smtp.NewClient was given, which is smtp.host: there is no other name to compare with.)
+// Start refuses to go on over a connection that is not encrypted unless the caller has allowed it (see plainAuth).
 func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
-	if !server.TLS && !isLoopback(server.Name) {
+	if refuseClear(server, a.clearOK) {
 		return "", nil, errors.New("unencrypted connection")
 	}
 	return "LOGIN", nil, nil
@@ -310,8 +350,27 @@ func (a *loginAuth) Next(challenge []byte, more bool) ([]byte, error) {
 	return nil, errors.New("unexpected challenge of the server")
 }
 
-func isLoopback(host string) bool {
-	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+// sharedAddressSpace is 100.64.0.0/10 (RFC 6598), which carriers and VPNs use inside their own networks; it is not routed on
+// the internet.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// onOwnNetwork says whether an address is this computer or a computer on a private network: loopback, private (RFC 1918 and
+// the unique local addresses of IPv6), link local, or the shared address space of 100.64.0.0/10. A password in clear text is
+// sent to such an address only. An IPv4 address written as IPv6 (::ffff:10.0.0.1) counts as the IPv4 address.
+func onOwnNetwork(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || sharedAddressSpace.Contains(ip)
+}
+
+// remoteOnOwnNetwork asks the same of the address that a connection really has. Anything that is not a TCP address of this
+// kind (there is none when the connection comes from the network) is not on the own network.
+func remoteOnOwnNetwork(addr net.Addr) bool {
+	ta, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	ip, ok := netip.AddrFromSlice(ta.IP)
+	return ok && onOwnNetwork(ip)
 }
 
 // message builds the mail: the headers, then the text in base64. The only text that goes into a header is the subject, as an

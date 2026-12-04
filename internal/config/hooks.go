@@ -15,11 +15,13 @@ type SMTP struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
 	// Security says how the connection is protected: "starttls" (it starts in clear text and is upgraded before anything
-	// is sent: usually port 587), "tls" (encrypted from the first byte: usually port 465) or "none" (not encrypted: only
-	// for a relay inside the network that asks for no password).
+	// is sent: usually port 587), "tls" (encrypted from the first byte: usually port 465) or "none" (not encrypted: for a
+	// mail server on your own network that has no encryption).
 	Security string `json:"security"`
-	// User and Password log in to the server. Both empty sends without logging in. A password is only ever sent over an
-	// encrypted connection.
+	// User and Password log in to the server. Both empty sends without logging in. A password goes over an encrypted
+	// connection; with Security "none" it goes in clear text, and the mailer sends it only to an address that is this
+	// computer or on a private network (it looks at the address it connected to, so a name that points to the internet is
+	// refused when it is used, not when the settings are read).
 	User     string `json:"user"`
 	Password string `json:"password"`
 	// From is the address the notice is sent from. Many servers insist that it is an address of the account that logs in.
@@ -113,11 +115,8 @@ func (s SMTP) check() error {
 	default:
 		return fmt.Errorf(`smtp.security %q must be "starttls", "tls" or "none"`, s.Security)
 	}
-	switch {
-	case (s.User == "") != (s.Password == ""):
+	if (s.User == "") != (s.Password == "") {
 		return errors.New("smtp.user and smtp.password go together: set both, or leave both empty")
-	case s.User != "" && s.Security == SecurityNone:
-		return errors.New(`smtp.user is set while smtp.security is "none": a password must not go over a connection that is not encrypted, use "starttls" or "tls"`)
 	}
 	return nil
 }
