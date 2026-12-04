@@ -43,11 +43,16 @@ type hitDTO struct {
 }
 
 type searchResponse struct {
-	Hits      []hitDTO `json:"hits"`
-	Page      int      `json:"page"`
-	HasMore   bool     `json:"has_more"`
-	Truncated bool     `json:"truncated"`
-	TookMS    int64    `json:"took_ms"`
+	Hits []hitDTO `json:"hits"`
+	Page int      `json:"page"`
+	// Total is how many messages the search found in all, and Pages how many pages they fill (0 when there are none): the
+	// page shows both, and jumps to a page by its number. A search by relevance ranks the newest matches only (Truncated),
+	// so Total and Pages count what can be paged through, not every match.
+	Total     int64 `json:"total"`
+	Pages     int   `json:"pages"`
+	HasMore   bool  `json:"has_more"`
+	Truncated bool  `json:"truncated"`
+	TookMS    int64 `json:"took_ms"`
 }
 
 type messageDTO struct {
@@ -272,6 +277,7 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 		return
 	}
 	out := searchResponse{Hits: make([]hitDTO, 0, len(res.Hits)), Page: page, HasMore: res.HasMore, Truncated: res.Truncated, TookMS: res.Took.Milliseconds()}
+	out.Total, out.Pages = pagesOf(res.Total, page, s.opt.PageSize, len(res.Hits), res.HasMore)
 	senders := make([]string, 0, len(res.Hits))
 	for _, h := range res.Hits {
 		senders = append(senders, h.SenderEmail)
@@ -287,6 +293,21 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 		out.Hits = append(out.Hits, d)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// pagesOf turns what the store counted into the figures of the response: how many messages the search found and how many
+// pages of size they fill. The page that was served is the truth where it disagrees with the count (they come from different
+// statements, and a sync may add mail between them): a page that has results exists, and one that has more behind it is not
+// the last. A page that lies beyond the end has no results and says how many pages there are, so that the browser can go to
+// the last one.
+func pagesOf(total int64, page, size, shown int, more bool) (int64, int) {
+	if seen := int64(page-1)*int64(size) + int64(shown); shown > 0 && total < seen {
+		total = seen // a page without results says nothing about how far the results reach
+	}
+	if end := int64(page) * int64(size); more && total <= end {
+		total = end + 1
+	}
+	return total, int((total + int64(size) - 1) / int64(size))
 }
 
 // meOf is the address that says what a person is in a message (the sender, in To, in Cc, in Bcc): the address of their

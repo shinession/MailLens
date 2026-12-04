@@ -71,6 +71,22 @@ func TestTheRoleOfAHitReachesThePage(t *testing.T) {
 	}
 }
 
+// A result without a mark has an empty place for it, and the place only exists on a page where other results have marks: on a
+// page where none has (nobody is signed in, or the person has no address) the empty cell would take a place in the grid of
+// two columns and push the sender and the text out of them (seen in a browser, in 0.2.0: it was there since 0.1.8).
+func TestTheEmptyPlaceOfAMarkOnlyExistsWhereTheOtherResultsHaveMarks(t *testing.T) {
+	b, err := embedded.ReadFile("static/search.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	hidden := strings.Index(css, ".ml-result .ml-role-gap { display: none; }")
+	shown := strings.Index(css, ".ml-results.has-roles .ml-result .ml-role-gap { display: block; }")
+	if hidden < 0 || shown < 0 || hidden > shown {
+		t.Errorf("the empty place is hidden, and shown again where the results have marks (in that order): %d %d", hidden, shown)
+	}
+}
+
 // The viewer of a message makes room for itself: the search and the list move to the left while it is open (search.css, on a
 // window that is wide enough for both) and back when it closes (search.js). The look of it was checked in a browser; this keeps
 // the three parts together.

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -247,7 +248,7 @@ func TestSearchRejectsBadInput(t *testing.T) {
 		"/api/search?until=yesterday",
 		"/api/search?page=0",
 		"/api/search?page=abc",
-		"/api/search?page=1001",
+		"/api/search?page=" + strconv.Itoa(maxPage+1),
 		"/api/search?q=" + strings.Repeat("a", maxQueryChars+1),
 		"/api/search?from=" + strings.Repeat("b", maxFieldChars+1),
 	}

@@ -509,8 +509,12 @@ const (
 
 // SearchResult is one page of results.
 type SearchResult struct {
-	Hits      []Hit
-	HasMore   bool
+	Hits    []Hit
+	HasMore bool
+	// Total is how many messages the search has in all, on this page, before it and after it: what the pages are counted
+	// from. It counts inside the scope like everything else. A search by relevance ranks the newest matches only
+	// (Truncated), so it has at most that many.
+	Total     int64
 	Truncated bool // relevance was computed over the newest matches only, because there are more than the limit
 	Took      time.Duration
 }

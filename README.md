@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer. Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.1.9** (see `VERSION`).
+Current version: **0.2.0** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -62,6 +62,14 @@ Current version: **0.1.9** (see `VERSION`).
 - **Not verified:** a scan for changes of the real `.pst`, and saving its attachments (the file was held by another process during the test, so Outlook skipped the store); the attachments of the whole real index of about 48,800 messages (measured only on the mailbox of about 2,250 messages and on samples); attaching to an Outlook that the user started (`GetActiveObject`; the tests use an Outlook that maillens starts); `serve` over days; the rule that leaves out hidden attachments (a test cannot create one: Outlook recomputes the flag). For 0.1.4: reading the recipient addresses of a real Exchange mailbox (the pure parts are unit tested; the COM part has the opt-in `TestOutlookRecipients` and the `recipients` row of `maillens check`, which need your Outlook), distribution lists (their members are not expanded), how long the recipients pass takes on the real index of about 48,800 messages, the real Dash application, Windows sign-on service and Redis, a real reverse proxy, the pages in browsers other than Edge, and with a real picture server. For 0.1.5: an **unread** mail (the mailbox used for the test had none: the read flag was read from real rows but never seen clear; mark a mail unread in Outlook and run `maillens check`, whose `layout` row counts the unread mail among the messages it reads), the layout pass over the large `.pst` on a share (only the cached mailbox was measured), the real nginx of the Dash application and its real photo files (the test used stand-ins), and mail that does not come from this mailbox. For 0.1.6: a file opened by **real Office** through `ms-excel:`, `ms-word:` and `ms-powerpoint:` (the side of the server is tested and the address schemes are registered on this computer, but no Office window was opened: whether Office takes the address, treats `ofv` as a read only copy, opens it in Protected View, and what the browser asks, depends on the Office and the security zones of the computer), the dark version of **real mail** (only invented mail was looked at in Edge, so how the odd mails of real life look, with black pictures on a transparent ground or a picture as a background, is not seen), whether opening an **unread** mail with the button marks it read in Outlook (the live test used a mail that was read already, so that the mailbox stayed as it was), and browsers other than Edge. For 0.1.7: the real index (nothing was run against it: `maillens dedupe` without `-apply` shows how many copies it holds and changes nothing), whether a copy that Outlook makes into a `.pst` keeps its Message-ID, time of delivery and subject (a move is known to keep the first two, see AGENTS.md; copying into a `.pst` was not tried), and a sync of a real Outlook with `sync.skip_duplicates` (the engine was run with a fake Outlook).
 - **Not verified for 0.1.8:** `maillens fixsenders` on the real index (the SQL was run on a scratch server with a few rows; the time it takes for the 11,824 messages of the data file that the count of the owner showed is not measured: the search column of every changed message is made again), whether those messages are all the owner's (the report counts the ones with the owner's name and lists the other names for that reason), a sync that fills the sender in on a real mailbox as a whole run into a real index (the scan was seen on the real Outlook, with counts), an account that is not an Exchange account, and the marks and the layout on your own screen and scaling (they were looked at in Edge at the sizes above).
 - **Not verified for 0.1.9:** `maillens dedupe` on the real index (nothing was run against it: the report shows how many mails are in the index twice, and in which stores; note that the repeats that 0.1.7 counted and left alone, one mail in two folders of one store with the same time, are copies now too, so a mail that was filed in two folders on purpose is one mail in the index), whether the mails that were delivered twice into the real data file have the same text in both messages (the rule needs the same text: in the mailbox all 10 pairs had it), the time of the first sync of a large `.pst` with `sync.skip_duplicates` (an item that has a twin by Message-ID and subject is read once more, to compare the text), and how a delivered copy that is left out looks to the person who reads it in Outlook (it stays there, and an unread one stays unread: the page does not show it).
+- **Verified for 0.2.0 (2026-12-03):** the number of results, the number of pages and the jump to a page:
+  - `gofmt`, `go vet` and `go test ./...`: 540 tests pass and 101 are skipped without databases; with a scratch PostgreSQL 18 (`MAILLENS_TEST_PG`: a throw-away server of its own, on another port, never the real one) 636 pass and 5 are skipped (the opt-in tests that need a real Outlook); the counts include the subtests;
+  - the SQL against that server: the total of every shape of the search (by relevance, by date, newest first) on the first page, a middle page, the last page, a page past the end and for a search that finds nothing; going through every page of a search with page sizes from 1 to more than there are results (every message once, every page says the same total); every filter; and the search in the scope of the owner, of three people, of somebody else and of nobody, so that a number never counts mail that is not theirs; a search by relevance that ranked only the newest matches says so (`5,000+`);
+  - the rules, each taken out in turn so that a test failed (18 changes of the SQL and of the web layer): that the count has the scope and every filter of the search and the limit of a ranking, that the page says the total itself when it can and a statement counts only when it cannot, the figures of the response (a page that was served corrects the count; the pages are rounded up; a page past the end says how far the results reach) and the limit of the page number;
+  - **the page in Edge** (Playwright, against a stand-in server with invented mail, windows of 1500, 760, 520 and 420 pixels, light and dark, English and Chinese): the line above the results says how many messages there are; the page buttons are above and below the list; typing a page number and pressing Enter or **Go** jumps to it (one request); a number that is too big goes to the last page, one below 1 to the first, a number with a fraction is rounded down, and an empty box or the number of the page that is open asks for nothing; an address with a page past the end shows the last page; one page shows no pager; a search by relevance that ranked 5,000 of 12,000 shows `5,000+` and 100 pages, and sorted by newest it shows all 12,000 and 240 pages; the buttons are disabled at the ends; no error in the console. This was looked at by hand: the script of the page has no automated test;
+  - a layout fault of 0.1.8 that the check showed: on a page where no result has a role mark (nobody signed in, or an account without an address) the empty place of the mark took a cell of the grid and pushed the sender and the text out of their columns; it only exists now where other results of the page have a mark (looked at in Edge with the built program against a scratch schema: 130 invented messages, the real handler and the real SQL, in both languages; a test only checks that the rule is in the stylesheet);
+  - the cost of the count, measured on a scratch PostgreSQL with 50,000 invented messages (bodies of about 1.5 KB; about the size of the real index): the statement that counts takes 5 to 15 ms (the newest mail: 15 ms the first time and 6 to 7 ms after that; the 15,012 matches of a common word by date: 8 ms; a person who may see a tenth of the mail: 6 ms, and 12 ms with a common word), so that a page of the newest mail with its number takes 12 to 25 ms in all, and a common word by date 22 ms; no statement is run for a search by relevance (its rows carry the number: its 77 ms are the ranking, as before), for the last page, for a search that finds nothing, or for a search that fits on a page (a rare word: 0.5 ms).
+- **Not verified for 0.2.0:** the pages on the real index (nothing was run against it: the count is the same kind of statement as the counts that were measured, on invented data), the time of the count on an index much larger than the one measured, the page on your own screen and scaling (it was looked at in Edge at the sizes above only) and with a screen reader or only the keyboard (the box and the buttons are reached in the order of the page, and Enter in the box jumps).
 
 ## Requirements
 
@@ -93,6 +101,11 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.1.9
+
+1. Stop `maillens serve`, replace `maillens.exe` and start it. There is no migration, and the configuration needs nothing new.
+2. The search page now says how many messages a search found, has page buttons above and below the results (**First**, **Previous**, **Next**, **Last**) and a box with the number of the page and of the pages, where a page number can be typed (see "Searching"). `GET /api/search` answers with two more fields, `total` and `pages`; a script of your own that reads it keeps working. The page number in the address may now be as high as 20,000 (it was 1,000), and an address with a page past the end shows the last page there is instead of an empty page. A small fault of 0.1.8 is gone too: on a page where no result has a role mark the sender and the text were pushed out of their columns.
 
 ## Upgrading from 0.1.8
 
@@ -138,7 +151,7 @@ On the other machine: copy the folder (or unpack the zip), copy `config\maillens
 | `gc` | removes the attachment files that no message refers to any more (`serve` does it by itself every `attachments.gc_interval_hours`); flags: `-dry-run`, `-min-age 48h`, `-allow-mass-delete` |
 | `dedupe` | shows the messages of the index that are copies of a mail that another message holds (a mail backed up into a `.pst`, a mail that was delivered to its own sender) and changes nothing; `dedupe -apply` removes them and keeps one message of each mail (see "The same mail twice"); flag: `-allow-mass-delete`; a running sync stops it |
 | `fixsenders` | shows the messages whose sender has a name and no address (the mail that you sent yourself, which Outlook records without one) and changes nothing; `fixsenders -apply` gives them the address of the owner of the mailbox (see "The mail you sent yourself"); flags: `-as <address>` (default: `auth.owner_email`), `-all` (also the messages with another name); a running sync stops it |
-| `search <query>` | searches all mail from the command line (it runs on the computer of the mailbox owner, without a sign-in); flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` |
+| `search <query>` | searches all mail from the command line (it runs on the computer of the mailbox owner, without a sign-in); flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` (its last line says the page, the number of pages and how many messages were found) |
 | `status` | what the index holds (messages, mailbox, attachments) and how the last sync went |
 | `version` | prints the version |
 
@@ -147,6 +160,8 @@ Every command takes `-config <file>` (default: `config\maillens.json` next to th
 ## Searching
 
 Words are combined with AND; `"an exact phrase"`, `a OR b` and `-excluded` work. The search is English: words are reduced to their stem (attached, attaching, attach), and very common words such as "the" or "after" are ignored, so a query made only of them finds nothing. Part numbers, lot numbers and error codes are ordinary words; text between angle brackets (`<ABC123>`) is searchable too. Sender, subject, recipients, attachment names and the body are searched; the subject weighs most. Filters (in the column on the left of the results): sender, received since/until, only mail with attachments, and, for the owner of the mailbox only, only unread mail; **Clear all** removes the search words and every filter and shows the newest mail again. The page has no folder filter and shows no folder (`maillens search -folder` and the `folder` parameter of the API still have it). Sort by relevance (ranks the newest `search.max_candidates` matches) or newest first. The text inside attachments is not searched.
+
+Results come `web.page_size` to a page. The line above them says how many messages the search found, and above and below the list there are page buttons (**First**, **Previous**, **Next**, **Last**) and a box with the number of the page and of the pages: type a page number and press Enter (or **Go**) to jump to it; a number that is too big shows the last page. A search by relevance ranks the newest `search.max_candidates` matches only, so its number ends with a plus sign (`5,000+`) and its pages are those of the ranking; sorted by newest first it has every match. `maillens search` says the same on its last line (`page 2 of 25, 1,234 found`). Nothing counts mail that the person may not see: the number is made in their scope, like the results.
 
 ## What is indexed
 
@@ -268,7 +283,7 @@ A key that is left out keeps its default; an unknown key is an error. Relative f
 | `attachments.gc_interval_hours` | `24` | `serve` removes unreferenced files this often; `0`: only `maillens gc` |
 | `attachments.gc_min_age_hours` | `24` | the clean up leaves younger files alone |
 | `web.listen` | `127.0.0.1:8765` | must be a loopback address unless `auth.enabled` |
-| `web.page_size` | `50` | results per page |
+| `web.page_size` | `50` | results per page (the page counts its pages from it) |
 | `web.base_path` | empty | the prefix when a reverse proxy serves the page below a path, for example `/maillens`; the proxy keeps it |
 | `web.trusted_proxies` | `["127.0.0.1", "::1"]` | proxies (addresses or networks such as `10.0.0.0/8`) whose `X-Forwarded-For` is believed |
 | `web.allowed_hosts` | `[]` | with `auth.enabled`: the host names the page answers to; empty: any |
@@ -345,7 +360,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.1.9**（见 `VERSION`）。
+当前版本：**0.2.0**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -403,6 +418,14 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 - **未验证：** 真实 `.pst` 的只看变化扫描和附件保存（测试时文件被别的进程占着，Outlook 跳过了这个存储）；整个真实索引（约 48,800 封邮件）的附件（只在约 2,250 封邮件的邮箱和抽样上测量过）；连接用户自己启动的 Outlook（`GetActiveObject`；测试用的是 maillens 自己启动的 Outlook）；`serve` 连续运行几天；跳过隐藏附件的规则（测试造不出隐藏附件：Outlook 会重新计算该标志）。0.1.4 方面：读取真实 Exchange 邮箱里收件人的地址（纯逻辑部分有单元测试；COM 部分有需要主动开启的 `TestOutlookRecipients` 和 `maillens check` 的 `recipients` 行，这两项需要你的 Outlook）、通讯组列表（成员不会被展开）、收件人阶段在约 48,800 封邮件的真实索引上要花多久、真实的 Dash 应用、Windows 单点登录服务和 Redis、真实的反向代理、页面在 Edge 以外的浏览器里的样子，以及有真实头像服务器时的样子。0.1.5 方面：**未读**的邮件（测试所用的邮箱里没有：已读标志是从真实的行里读出来的，但从未见过它被清零；请在 Outlook 里把一封邮件标为未读再运行 `maillens check`，它的 `layout` 行会在读到的邮件中数出未读的邮件）、大型共享 `.pst` 上的排版阶段（只测量了缓存的邮箱）、Dash 应用真实的 nginx 和它真实的头像文件（测试用的是替身），以及不是来自这个邮箱的邮件。0.1.6 方面：用**真实 Office** 通过 `ms-excel:`、`ms-word:`、`ms-powerpoint:` 打开文件（服务器一侧有测试，这些地址方案也已注册在这台电脑上，但没有打开过任何 Office 窗口：Office 是否接受这个地址、是否把 `ofv` 当作只读副本、是否用受保护的视图打开，以及浏览器会问什么，取决于这台电脑的 Office 和安全区域设置）、**真实邮件**的深色版本（在 Edge 里只看过虚构的邮件，所以现实中那些奇怪的邮件——透明底的黑色图片、用图片做背景——的效果没有看过），用这个按钮打开一封**未读**邮件是否会在 Outlook 里把它标为已读（实机测试用的是已经读过的邮件，所以邮箱保持原样），以及 Edge 以外的浏览器。0.1.7 方面：真实的索引（没有对它运行过任何东西：不带 `-apply` 的 `maillens dedupe` 会显示它有多少份副本，并且不改动任何东西）、Outlook 把邮件复制进 `.pst` 时副本是否保留 Message-ID、送达时间和主题（已知移动会保留前两项，见 AGENTS.md；复制进 `.pst` 没有试过），以及真实 Outlook 上带 `sync.skip_duplicates` 的同步（引擎是用假的 Outlook 运行的）。
 - **0.1.8 未验证：** 真实索引上的 `maillens fixsenders`（SQL 在临时服务器上用几行数据跑过；主人那次计数里数据文件的 11,824 封邮件要花多长时间没有测量：每封被改动邮件的搜索列都要重新生成）、这些邮件是不是都是主人的（报告会数出姓名是主人的那些，并为此列出其他姓名）、在真实邮箱上让同步补全发件人并整体跑进真实索引（扫描在真实 Outlook 上看过，只数了数）、不是 Exchange 账号的账号，以及你自己屏幕和缩放比例下的标记和布局（只在上面这些尺寸的 Edge 里看过）。
 - **0.1.9 未验证：** 真实索引上的 `maillens dedupe`（没有对它运行过任何东西：报告会显示有多少封邮件在索引里出现了两次、在哪些存储里；注意 0.1.7 数出来并放着不管的那些重复，即同一个存储的两个文件夹里时间相同的同一封邮件，现在也是副本了，所以有意放在两个文件夹里的邮件在索引里只算一封），真实的数据文件里被投递两次的邮件，两条记录的正文是否相同（规则要求正文相同：在邮箱里 10 对全都相同），对大型 `.pst` 第一次同步时 `sync.skip_duplicates` 花的时间（Message-ID 和主题上有对应的项目会多读一次，用来比较正文），以及被漏掉的投递副本在 Outlook 里读邮件的人看来是什么样子（它还在那里，未读的仍然未读：网页不显示它）。
+- **0.2.0 已验证（2026-12-03）：** 结果的数量、总页数和跳转到某一页：
+  - `gofmt`、`go vet` 和 `go test ./...`：没有数据库时 540 个测试通过、101 个被跳过；有临时的 PostgreSQL 18（`MAILLENS_TEST_PG`：专门起的一次性服务器，用另一个端口，绝不是真实的那个）时 636 个通过、5 个被跳过（需要真实 Outlook 的、需主动开启的测试）；数量包含子测试；
+  - 对这台服务器的 SQL：搜索的每一种形态（按相关度、按日期、最新的在前）在第一页、中间一页、最后一页、超出末尾的一页以及什么也没找到时的总数；用从 1 到大于结果数的各种每页数量翻遍每一页（每封邮件只出现一次，每一页给出同一个总数）；每一个过滤条件；以及在邮箱主人、三个人、别人和没有人的范围里搜索，所以这个数字绝不会数到不属于他们的邮件；只对最新的匹配结果排了序的按相关度搜索会说明这一点（`5,000+`）；
+  - 规则，每一条都逐个拿掉并看到有测试失败（对 SQL 和网页层做了 18 处改动）：计数带着搜索的范围和每一个过滤条件以及排序的数量上限，页面自己能说出总数时就不数，只有它说不出时才用一条语句去数，响应里的数字（已送出的这一页会纠正计数；页数向上取整；超出末尾的一页说明结果到哪里为止），以及页码的上限；
+  - **在 Edge 里看页面**（Playwright，对着装有虚构邮件的替身服务器，窗口宽度 1500、760、520 和 420 像素，浅色和深色，英文和中文）：结果上方的一行说明有多少封邮件；翻页按钮在列表上方和下方；输入页码后按回车或点**跳转**就到那一页（一次请求）；太大的数字到最后一页，小于 1 的到第一页，带小数的数字向下取整，空的输入框或者已经打开的那一页的页码不会发出请求；地址里的页码超出末尾时显示最后一页；只有一页时没有翻页栏；按相关度搜索（12,000 封里排了 5,000 封）显示 `5,000+` 和 100 页，按最新优先排序则显示全部 12,000 封和 240 页；两端的按钮是禁用的；控制台没有错误。这是手工看的：页面的脚本没有自动化测试；
+  - 检查中发现的 0.1.8 的一个排版错误：在没有任何一条结果带身份标记的页面上（没有人登录，或者账号没有地址），标记的空位会占掉网格里的一格，把发件人和正文挤出它们的列；现在只有当页面上其他结果带标记时它才存在（用构建出来的程序在临时 schema 上、在 Edge 里看过：130 封虚构邮件，真实的处理函数和真实的 SQL，两种语言；测试只检查这条规则在样式表里）；
+  - 计数的代价，在装有 50,000 封虚构邮件的临时 PostgreSQL 上测量（正文约 1.5 KB；大小与真实索引相当）：去数的那条语句用 5 到 15 毫秒（最新的邮件：第一次 15 毫秒，之后 6 到 7 毫秒；一个常见词按日期搜索的 15,012 个匹配：8 毫秒；只能看到十分之一邮件的人：6 毫秒，带一个常见词 12 毫秒），所以最新邮件的一页连同它的数量一共用 12 到 25 毫秒，一个常见词按日期搜索用 22 毫秒；按相关度搜索不运行这条语句（它的每一行都带着这个数量：它的 77 毫秒是排序，和以前一样），最后一页、什么也没找到的搜索、一页就放得下的搜索（一个罕见的词：0.5 毫秒）也都不运行。
+- **0.2.0 未验证：** 真实索引上的这些页面（没有对它运行过任何东西：计数和已经测量过的计数是同一类语句，只在虚构的数据上测过）、比测量时大得多的索引上计数所用的时间、在你自己的屏幕和缩放下的页面（只在上面这些尺寸的 Edge 里看过），以及用读屏软件或只用键盘（输入框和按钮按页面的顺序可以到达，在输入框里按回车就会跳转）。
 
 ## 要求
 
@@ -434,6 +457,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.1.9 升级
+
+1. 停止 `maillens serve`，替换 `maillens.exe` 再启动。没有迁移，配置里也不需要任何新东西。
+2. 搜索页现在会说明搜索找到了多少封邮件，在结果上方和下方有翻页按钮（**首页**、**上一页**、**下一页**、**末页**），以及一个显示当前页和总页数的输入框，可以在里面输入页码（见"搜索"）。`GET /api/search` 多返回两个字段，`total` 和 `pages`；你自己读取它的脚本仍然可用。地址里的页码现在最大可以到 20,000（原来是 1,000），地址里的页码超出末尾时，会显示最后一页，而不是空页。0.1.8 的一个小错误也修好了：在没有任何一条结果带身份标记的页面上，发件人和正文曾被挤出它们的列。
 
 ## 从 0.1.8 升级
 
@@ -479,7 +507,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `gc` | 删除没有任何邮件引用的附件文件（`serve` 每隔 `attachments.gc_interval_hours` 自己会做）；参数：`-dry-run`、`-min-age 48h`、`-allow-mass-delete` |
 | `dedupe` | 显示索引里是另一条记录所持有邮件的副本的那些记录（备份到 `.pst` 的邮件、被投递给发件人自己的邮件），不改动任何东西；`dedupe -apply` 删除它们，每封邮件只留一条记录（见"同一封邮件出现两次"）；参数：`-allow-mass-delete`；正在运行的同步会拦住它 |
 | `fixsenders` | 显示发件人有姓名而没有地址的邮件（你自己发出的邮件，Outlook 记录它们时没有地址），不改动任何东西；`fixsenders -apply` 把邮箱主人的地址给它们（见"你自己发出的邮件"）；参数：`-as <地址>`（默认 `auth.owner_email`）、`-all`（也包括姓名不同的邮件）；正在运行的同步会拦住它 |
-| `search <查询>` | 在命令行搜索全部邮件（它在邮箱主人的电脑上运行，不需要登录）；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page` |
+| `search <查询>` | 在命令行搜索全部邮件（它在邮箱主人的电脑上运行，不需要登录）；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page`（最后一行会说明当前页、总页数和找到的邮件数） |
 | `status` | 索引里有什么（邮件、邮箱、附件），以及上次同步的情况 |
 | `version` | 打印版本 |
 
@@ -488,6 +516,8 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 ## 搜索
 
 多个词按 AND 组合；支持 `"精确短语"`、`a OR b` 和 `-排除词`。搜索是英文的：词会还原为词干（attached、attaching、attach），"the"、"after" 这类很常见的词会被忽略，所以只由它们组成的查询什么也找不到。型号、批号、错误代码都是普通的词；尖括号里的文字（`<ABC123>`）也能搜到。搜索范围包括发件人、主题、收件人、附件名和正文；主题的权重最大。过滤（在结果左侧的一栏里）：发件人、收到日期的起止、仅含附件的邮件，以及（只给邮箱主人）仅未读的邮件；**清除全部**会清除搜索词和所有过滤条件，并重新显示最新的邮件。页面没有文件夹过滤，也不显示文件夹（`maillens search -folder` 和 API 的 `folder` 参数仍然有）。排序：按相关度（对最新的 `search.max_candidates` 个匹配排序）或最新的在前。附件里面的文字不会被搜索。
+
+结果每页 `web.page_size` 封。结果上方的一行说明搜索找到了多少封邮件，列表上方和下方有翻页按钮（**首页**、**上一页**、**下一页**、**末页**），以及一个显示当前页和总页数的输入框：输入页码后按回车（或点**跳转**）就会到那一页；太大的数字会显示最后一页。按相关度搜索只对最新的 `search.max_candidates` 个匹配结果排序，所以它的数量后面带一个加号（`5,000+`），它的页数是排序结果的页数；按最新优先排序则包含所有匹配。`maillens search` 的最后一行也会这样说（`page 2 of 25, 1,234 found`）。任何数字都不会数到这个人不能看的邮件：数量是在他的范围里算出来的，和结果一样。
 
 ## 索引哪些内容
 
@@ -609,7 +639,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 | `attachments.gc_interval_hours` | `24` | `serve` 每隔这么久删除没人引用的文件；`0`：只用 `maillens gc` |
 | `attachments.gc_min_age_hours` | `24` | 清理时不动更新的文件 |
 | `web.listen` | `127.0.0.1:8765` | 除非 `auth.enabled`，必须是回环地址 |
-| `web.page_size` | `50` | 每页结果数 |
+| `web.page_size` | `50` | 每页结果数（页面按它计算总页数） |
 | `web.base_path` | 空 | 反向代理把页面放在某个路径之下时的前缀，例如 `/maillens`；代理要保留它 |
 | `web.trusted_proxies` | `["127.0.0.1", "::1"]` | 其 `X-Forwarded-For` 会被相信的代理（地址或 `10.0.0.0/8` 这样的网段） |
 | `web.allowed_hosts` | `[]` | `auth.enabled` 时：页面应答的主机名；空：任意 |

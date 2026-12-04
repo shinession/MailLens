@@ -43,35 +43,22 @@ func roleCol(alias, me string) string {
 		ELSE '' END`
 }
 
-// buildSearchSQL builds the statement of one search and its arguments. Three shapes:
-//
-//   - a query sorted by relevance: the newest maxCand matches are ranked (ranking needs the whole text search column
-//     of every candidate, so it is bounded), the best page is returned with a snippet;
-//   - a query sorted by date: the matches are paged straight from the date index;
-//   - no query: the newest messages that fit the filters.
-//
-// Every placeholder that appears in the statement has an argument and the other way round.
-func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, []any) {
-	tbl := `"` + schema + `".message`
-	var args []any
-	arg := func(v any) string {
-		args = append(args, v)
-		return "$" + strconv.Itoa(len(args))
-	}
+// hasQuery says whether a search has words to look for.
+func hasQuery(p model.SearchParams) bool { return strings.TrimSpace(p.Query) != "" }
 
-	me := "" // the placeholder of the person's addresses, for what the person is in a message
-	if addrs := (model.Scope{Addrs: p.Me}).Matchable(); len(addrs) > 0 {
-		me = arg(addrs) + "::text[]"
-	}
+// byRelevance says whether a search is ranked by relevance: it has words, and the person did not ask for the newest first.
+func byRelevance(p model.SearchParams) bool { return hasQuery(p) && p.Sort != "date" }
 
-	hasQuery := strings.TrimSpace(p.Query) != ""
-	tsq := ""
+// searchWhere is the WHERE clause that says which messages a search matches, and the text search query that its words
+// make (empty without words). arg adds an argument and returns its placeholder. Who may see the mail comes first: the
+// condition is part of every statement that reads or counts the matches, the candidates of the ranking included, so that
+// neither the results nor their number ever come from mail that is not the person's.
+func searchWhere(p model.SearchParams, arg func(any) string) (where, tsq string) {
 	var conds []string
-	// who may see the mail comes first: it is part of every shape of the search, the candidates of the ranking included
 	if c := scopeCond(p.Scope, "m", arg); c != "" {
 		conds = append(conds, c)
 	}
-	if hasQuery {
+	if hasQuery(p) {
 		tsq = "websearch_to_tsquery('english', " + arg(p.Query) + ")"
 		conds = append(conds, "m.search @@ "+tsq)
 	}
@@ -96,10 +83,48 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 	if p.Unread {
 		conds = append(conds, "m.unread")
 	}
-	where := ""
-	if len(conds) > 0 {
-		where = " WHERE " + strings.Join(conds, " AND ")
+	return whereOf(conds...), tsq
+}
+
+// buildCountSQL builds the statement that counts the messages that a search matches, and its arguments: the conditions of
+// the search and nothing else. limit is the most it counts (0: no limit); a search by relevance ranks the newest maxCand
+// matches only, so it counts that many at most, and the count stops there instead of going through every match.
+func buildCountSQL(schema string, p model.SearchParams, limit int) (string, []any) {
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
 	}
+	where, _ := searchWhere(p, arg)
+	from := `"` + schema + `".message m` + where
+	if limit > 0 {
+		return `SELECT count(*) FROM (SELECT 1 FROM ` + from + ` LIMIT ` + arg(limit) + `) c`, args
+	}
+	return `SELECT count(*) FROM ` + from, args
+}
+
+// buildSearchSQL builds the statement of one search and its arguments. Three shapes:
+//
+//   - a query sorted by relevance: the newest maxCand matches are ranked (ranking needs the whole text search column
+//     of every candidate, so it is bounded), the best page is returned with a snippet;
+//   - a query sorted by date: the matches are paged straight from the date index;
+//   - no query: the newest messages that fit the filters.
+//
+// Every placeholder that appears in the statement has an argument and the other way round.
+func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, []any) {
+	tbl := `"` + schema + `".message`
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+
+	me := "" // the placeholder of the person's addresses, for what the person is in a message
+	if addrs := (model.Scope{Addrs: p.Me}).Matchable(); len(addrs) > 0 {
+		me = arg(addrs) + "::text[]"
+	}
+
+	where, tsq := searchWhere(p, arg)
 
 	cols := `m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id, m.unread, ` +
 		roleCol("m", me)
@@ -108,7 +133,7 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 	offset := arg(p.Offset)
 
 	switch {
-	case hasQuery && p.Sort != "date":
+	case byRelevance(p):
 		capacity := arg(maxCand)
 		opts := arg(headlineOpts)
 		return `WITH cand AS MATERIALIZED (
@@ -123,7 +148,7 @@ SELECT ` + cols + `, ts_headline('english', translate(left(m.body, 100000), '<>'
 FROM ranked r JOIN ` + tbl + ` m ON m.id = r.id
 ORDER BY r.rank DESC, m.id DESC`, args
 
-	case hasQuery:
+	case hasQuery(p):
 		opts := arg(headlineOpts)
 		return `WITH page AS (
 	SELECT m.id FROM ` + tbl + ` m` + where + ` ORDER BY ` + byDate + ` LIMIT ` + limit + ` OFFSET ` + offset + `
@@ -183,11 +208,42 @@ func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResu
 	if err := rows.Err(); err != nil {
 		return model.SearchResult{}, err
 	}
+	rows.Close() // the connection goes back to the pool before the count asks for one
 	if len(res.Hits) > p.Limit {
 		res.Hits = res.Hits[:p.Limit]
 		res.HasMore = true
 	}
-	res.Truncated = candidates >= int64(d.maxCandidates)
+	if res.Total, err = d.totalOf(ctx, p, len(res.Hits), res.HasMore, candidates); err != nil {
+		return model.SearchResult{}, err
+	}
+	res.Truncated = byRelevance(p) && res.Total >= int64(d.maxCandidates)
 	res.Took = time.Since(start)
 	return res, nil
+}
+
+// totalOf says how many messages a search has in all. The page often says it itself, and then nothing is counted: a search
+// that found nothing, the page that holds the end of the results, and a search by relevance, whose rows all carry the number
+// of candidates that were ranked. A statement counts only when more pages follow, or when the page lies beyond the end (a
+// stale link, or a mailbox that shrank since): that is the one case where the answer has to be more than the page.
+// hits and more describe the page that was read.
+func (d *DB) totalOf(ctx context.Context, p model.SearchParams, hits int, more bool, candidates int64) (int64, error) {
+	rel := byRelevance(p)
+	switch {
+	case hits == 0 && p.Offset == 0:
+		return 0, nil
+	case rel && hits > 0:
+		return candidates, nil
+	case !rel && hits > 0 && !more:
+		return int64(p.Offset + hits), nil
+	}
+	limit := 0 // a search by relevance has the candidates it ranks, and no more
+	if rel {
+		limit = d.maxCandidates
+	}
+	sql, args := buildCountSQL(d.schema, p, limit)
+	var n int64
+	if err := d.pool.QueryRow(ctx, sql, args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
 }

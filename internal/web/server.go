@@ -40,8 +40,10 @@ var embedded embed.FS
 const (
 	maxQueryChars = 500
 	maxFieldChars = 300
-	maxPage       = 1000
-	viewMaxBytes  = 1 << 20 // the message view shows at most this much of a body
+	// maxPage is a sanity limit on the page number in the address, far above the last page of the indexes this program is
+	// for (a million messages at 50 a page): the page jumps to the last page of the results, so it must be reachable.
+	maxPage      = 20000
+	viewMaxBytes = 1 << 20 // the message view shows at most this much of a body
 )
 
 // AttachmentOpener gives access to the saved attachment files (internal/attach implements it).

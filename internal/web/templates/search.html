@@ -32,13 +32,12 @@
   </aside>
 
   <section class="ml-answer"{{.Tour "tour.results"}}>
-    <p id="summary" class="ml-summary muted" role="status"></p>
+    <div class="ml-answer-head">
+      <p id="summary" class="ml-summary muted" role="status"></p>
+      <nav id="pager-top" class="ml-pager" aria-label="{{.T "search.pager"}}" hidden></nav>
+    </div>
     <ol id="results" class="ml-results"></ol>
-    <nav id="pager" class="ml-pager" hidden>
-      <button id="prev" type="button" class="ml-btn ml-btn-small">{{.T "search.prev"}}</button>
-      <span id="pageno" class="muted"></span>
-      <button id="next" type="button" class="ml-btn ml-btn-small">{{.T "search.next"}}</button>
-    </nav>
+    <nav id="pager" class="ml-pager" aria-label="{{.T "search.pager"}}" hidden></nav>
   </section>
 </main>
 </div>

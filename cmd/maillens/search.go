@@ -22,6 +22,16 @@ func parseDate(s string, addDays int) (time.Time, error) {
 	return t.AddDate(0, 0, addDays), nil
 }
 
+// pageLine says where a page is among the results: "page 2 of 25, 1,234 found". A search by relevance ranks the newest
+// matches only, so its number is what was ranked and has a plus sign.
+func pageLine(total int64, truncated bool, size, page int) string {
+	found := commas(total)
+	if truncated {
+		found += "+"
+	}
+	return fmt.Sprintf("page %d of %d, %s found", page, (total+int64(size)-1)/int64(size), found)
+}
+
 func cmdSearch(args []string, stdout, stderr io.Writer) int {
 	fs, cfgPath := newFlags("search", stderr)
 	from := fs.String("from", "", "part of the sender name or address")
@@ -40,9 +50,10 @@ func cmdSearch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "maillens:", err)
 		return 1
 	}
+	size, pageNo := max(1, min(*n, 200)), max(1, *page)
 	p := model.SearchParams{
 		Query: strings.Join(fs.Args(), " "), From: *from, Folder: *folder, Attachments: *attach,
-		Sort: *sortBy, Limit: max(1, min(*n, 200)), Offset: (max(1, *page) - 1) * max(1, min(*n, 200)),
+		Sort: *sortBy, Limit: size, Offset: (pageNo - 1) * size,
 		// the command line runs on the computer of the mailbox owner, with the settings of the owner: all mail
 		Scope: model.AllMail(),
 	}
@@ -98,8 +109,11 @@ func cmdSearch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "no messages found (words such as \"the\" or \"after\" are ignored by the search)")
 	default:
 		fmt.Fprintf(stdout, "%d result(s) shown, %d ms", len(res.Hits), res.Took.Milliseconds())
+		if res.Total > 0 {
+			fmt.Fprint(stdout, "; ", pageLine(res.Total, res.Truncated, size, pageNo))
+		}
 		if res.HasMore {
-			fmt.Fprintf(stdout, "; more on page %d (-page %d)", *page+1, *page+1)
+			fmt.Fprintf(stdout, "; more on page %d (-page %d)", pageNo+1, pageNo+1)
 		}
 		if res.Truncated {
 			fmt.Fprint(stdout, "; ranked among the newest matches only: narrow the query or use -sort date")

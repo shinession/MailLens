@@ -17,6 +17,8 @@
     sort: $('sort'), attach: $('attach'), unread: $('unread') // the button for unread mail is the owner's: others have none
   };
   var page = 1;
+  var pages = 0; // how many pages the last answer fills: the last page there is
+  var pagers = []; // the pager above the results and the one below them
   var unreadOnly = false;
   var searchToken = 0; // a slow answer must not overwrite a newer one
   var viewing = null; // the message in the viewer: { id, htmlURL (null when it is shown as text), original (its own colours) }
@@ -171,11 +173,16 @@
     $('summary').textContent = t('search.searching');
     return api('/api/search?' + params.toString()).then(function (data) {
       if (token !== searchToken) { return; }
+      if (data.hits.length === 0 && data.page > 1) {
+        // the page is past the end (an old address, or mail that was removed since): the last page there is is shown instead
+        return runSearch(Math.max(1, Math.min(data.pages, data.page - 1)));
+      }
       render(data, params.get('q'));
     }, function (e) {
       if (token !== searchToken) { return; }
       $('results').replaceChildren();
-      $('pager').hidden = true;
+      pages = 0;
+      showPagers();
       $('summary').textContent = t('search.error', { message: e.message });
     });
   }
@@ -215,15 +222,78 @@
       if (unreadOnly && !query) { text = t('search.none_unread'); }
       else { text = query ? t('search.none_query') : t(owner ? 'search.none_owner' : 'search.none_person'); }
     } else {
-      text = t(n === 1 ? 'search.count_one' : 'search.count', { n: n, page: data.page, ms: data.took_ms });
+      // a search by relevance ranks the newest matches only: the number is what can be paged through, and says "or more"
+      var found = fmtNum(data.total) + (data.truncated ? '+' : '');
+      text = t(data.total === 1 ? 'search.count_one' : 'search.count', { n: found, ms: data.took_ms });
       if (data.truncated) { text += '  ·  ' + t('search.truncated'); }
     }
     $('summary').textContent = text;
 
-    $('pager').hidden = !(data.page > 1 || data.has_more);
-    $('prev').disabled = data.page <= 1;
-    $('next').disabled = !data.has_more;
-    $('pageno').textContent = t('search.page', { n: data.page });
+    page = data.page;
+    pages = data.pages;
+    showPagers();
+  }
+
+  // ---- the pager -----------------------------------------------------------------------------------------------
+
+  // A pager: First and Previous, "Page [number] of N" with a button that goes to the number that was typed, Next and Last.
+  // There are two of them, above the results (so that nobody has to scroll to turn the page) and below them.
+  function buildPager(nav) {
+    var button = function (label, onClick) {
+      var b = el('button', 'ml-btn ml-btn-small', label);
+      b.type = 'button';
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    var p = { nav: nav };
+    p.first = button(t('search.first'), function () { goToPage(1); });
+    p.prev = button(t('search.prev'), function () { goToPage(page - 1); });
+    p.next = button(t('search.next'), function () { goToPage(page + 1); });
+    p.last = button(t('search.last'), function () { goToPage(pages); });
+    p.input = el('input', 'ml-pager-input');
+    p.input.type = 'number';
+    p.input.min = '1';
+    p.input.step = '1';
+    p.input.inputMode = 'numeric';
+    p.input.setAttribute('aria-label', t('search.page_number'));
+    p.input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); jumpTo(p); }
+    });
+    p.of = el('span', 'ml-pager-of');
+    p.go = button(t('search.go'), function () { jumpTo(p); });
+    var jump = el('span', 'ml-pager-jump');
+    jump.append(el('span', '', t('search.page_before')), p.input, p.of, p.go);
+    nav.append(p.first, p.prev, jump, p.next, p.last);
+    return p;
+  }
+
+  // The pagers show the page that is open and how many pages there are. With one page (or none) there is nothing to turn.
+  function showPagers() {
+    pagers.forEach(function (p) {
+      p.nav.hidden = pages <= 1;
+      p.first.disabled = p.prev.disabled = page <= 1;
+      p.next.disabled = p.last.disabled = page >= pages;
+      p.input.max = String(pages);
+      p.input.value = String(page);
+      p.of.textContent = t('search.page_after', { n: fmtNum(pages) });
+    });
+  }
+
+  // goToPage opens page n, or the nearest page there is: not before the first and not after the last.
+  function goToPage(n) {
+    n = Math.max(1, Math.min(n, pages));
+    if (n === page) { showPagers(); return; }
+    runSearch(n);
+    window.scrollTo(0, 0);
+  }
+
+  // jumpTo goes to the page number that was typed in a pager. Whole numbers only; what is not a number (nothing, or
+  // something the box did not accept) goes nowhere, and the box shows the page that is open again.
+  function jumpTo(p) {
+    var raw = p.input.value.trim();
+    var n = raw === '' ? NaN : Math.floor(Number(raw));
+    if (!isFinite(n)) { showPagers(); return; }
+    goToPage(n);
   }
 
   // ---- one message ---------------------------------------------------------------------------------------------
@@ -480,8 +550,7 @@
   // ---- wiring --------------------------------------------------------------------------------------------------
 
   form.addEventListener('submit', function (ev) { ev.preventDefault(); runSearch(1); });
-  $('prev').addEventListener('click', function () { runSearch(page - 1); window.scrollTo(0, 0); });
-  $('next').addEventListener('click', function () { runSearch(page + 1); window.scrollTo(0, 0); });
+  pagers = [buildPager($('pager-top')), buildPager($('pager'))];
   $('close-viewer').addEventListener('click', closeViewer);
   $('open-outlook').addEventListener('click', openInOutlook);
   $('v-colors').addEventListener('click', function () {

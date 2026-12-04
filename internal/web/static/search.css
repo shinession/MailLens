@@ -23,12 +23,12 @@
 .ml-search-row .ml-btn { padding-left: 1.4rem; padding-right: 1.4rem; }
 .ml-hint { margin: .45rem 0 0; font-size: .78rem; line-height: 1.35; color: var(--muted); }
 
-input[type="search"], input[type="text"], input[type="date"], select {
+input[type="search"], input[type="text"], input[type="date"], input[type="number"], select {
   font: inherit; color: var(--text); background: var(--field);
   border: 1px solid var(--line); border-radius: 8px; padding: .5rem .7rem;
 }
 input[type="search"] { width: 100%; min-width: 0; font-size: 1.05rem; }
-input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, input[type="number"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 
 .ml-filters { margin-top: .9rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .ml-filters-title { margin: 0; font-size: .82rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
@@ -48,7 +48,9 @@ input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, 
 
 /* the answer: a line of text, the results, the pager */
 .ml-answer { min-height: 8rem; min-width: 0; }
-.ml-summary { margin: .2rem 0 .7rem; min-height: 1.4em; }
+/* the line about the results, and the pager above them: the summary takes what is left, the pager wraps below it when it must */
+.ml-answer-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; margin: .2rem 0 .7rem; }
+.ml-summary { margin: 0; min-height: 1.4em; flex: 1 1 18rem; min-width: 0; }
 .ml-results { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
 .ml-result {
   display: grid; grid-template-columns: minmax(150px, 250px) minmax(0, 1fr); gap: .2rem 1rem; align-items: start;
@@ -56,6 +58,10 @@ input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, 
 }
 /* with the mark of what the person is in the message, the card has a column for it */
 .ml-results.has-roles .ml-result { grid-template-columns: 2.1rem minmax(150px, 250px) minmax(0, 1fr); }
+/* the empty place of a result without a mark only exists where the other results have marks: without it the cell would push the
+   sender and the text out of their columns */
+.ml-result .ml-role-gap { display: none; }
+.ml-results.has-roles .ml-result .ml-role-gap { display: block; }
 .ml-result.is-unread { border-left: 4px solid var(--accent); padding-left: calc(.9rem - 3px); }
 .ml-result .subject { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .ml-result.is-unread .subject { font-weight: 800; }
@@ -73,7 +79,18 @@ input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, 
 .ml-people { display: flex; flex-wrap: wrap; gap: .45rem 1.1rem; min-width: 0; }
 .ml-people .ml-btn { align-self: center; }
 
-.ml-pager { display: flex; align-items: center; justify-content: center; gap: .9rem; margin-top: 1rem; }
+/* the pager: First, Previous, "Page [number] of N" with a button, Next, Last; the one above the results sits at the right */
+.ml-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem .6rem; margin-top: 1rem; }
+.ml-answer-head .ml-pager { margin-top: 0; justify-content: flex-end; flex: 0 1 auto; }
+.ml-pager[hidden] { display: none; }
+.ml-pager-jump { display: inline-flex; align-items: center; gap: .4rem; margin: 0 .3rem; color: var(--muted); }
+.ml-pager-input { width: 4.6rem; height: 1.875rem; padding: 0 .4rem; font-size: .9rem; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.ml-pager-input::-webkit-outer-spin-button, .ml-pager-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+/* on a narrow window the buttons make a row and the box for the page number a row of its own, centred, so that no button is left alone */
+@media (max-width: 640px) {
+  .ml-answer-head .ml-pager { flex: 1 1 100%; justify-content: center; }
+  .ml-pager-jump { order: 10; flex: 1 1 100%; justify-content: center; margin: 0; }
+}
 
 /* one message, in a panel that slides in from the right, between the header and the footer */
 .ml-viewer {
