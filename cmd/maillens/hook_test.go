@@ -9,6 +9,7 @@ import (
 	"net/mail"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,22 +129,42 @@ func TestTheNotifierIsMadeFromTheSettingsAndNeverTellsAboutItsOwnAddresses(t *te
 	if s.To != "Jane.Doe@Example.com" || s.After.Minutes() != 7 || s.MaxAge.Minutes() != 90 || s.ExcerptChars != 123 {
 		t.Errorf("%+v", s)
 	}
-	want := map[string]bool{"jane.doe@example.com": true, "maillens@example.com": true, "owner@example.com": true, "login@example.com": true}
+	// where the notice goes, where it comes from and the owner; the login of the mail server is not one of them (0.2.4)
+	want := map[string]bool{"jane.doe@example.com": true, "maillens@example.com": true, "owner@example.com": true}
 	if len(s.Never) != len(want) {
 		t.Errorf("%v", s.Never)
 	}
 	for _, a := range s.Never {
 		if !want[a] {
-			t.Errorf("%q is not a lower case address of the settings", a)
+			t.Errorf("%q is not a lower case address of the notice or of the owner", a)
 		}
 	}
-	// a login that is not an address is no address to leave out, and an empty owner is none
-	cfg.SMTP.User, cfg.Auth.OwnerEmail = "svc-maillens", ""
+	// an empty owner is none
+	cfg.Auth.OwnerEmail = ""
 	if got := newUnreadNotifier(&cfg, nil, nil).Set.Never; len(got) != 2 {
 		t.Errorf("%v", got)
 	}
 	if n.DryRun || n.Mail == nil || n.Open == nil {
 		t.Error("a notifier that sends, with a mail server and a way to reach Outlook")
+	}
+}
+
+// Until 0.2.3 the login of the mail server (smtp.user) was left out like an address of the notice. It is often a service account,
+// and the owner's mail from it was never told about: an unread mail of it sat in the Inbox and nobody was told. Only the two
+// addresses of the notice and the owner are left out, whatever the login looks like.
+func TestTheLoginOfTheMailServerIsNotLeftOut(t *testing.T) {
+	cfg := config.Default()
+	cfg.Hooks.UnreadNotify = config.UnreadNotify{Enabled: true, To: "jane.doe@example.com", AfterMinutes: 10, MaxAgeMinutes: 120, BodyChars: 300}
+	cfg.Auth.OwnerEmail = "owner@example.com"
+	for _, login := range []string{"service@example.com", "Service@Example.com", " service@example.com ", "service"} {
+		cfg.SMTP = config.SMTP{Host: "smtp.example.com", Port: 587, Security: "starttls", User: login, Password: "pw", From: "maillens@example.com"}
+		never := newUnreadNotifier(&cfg, nil, nil).Set.Never
+		if slices.Contains(never, strings.ToLower(strings.TrimSpace(login))) {
+			t.Errorf("login %q: its mail is left out: %v", login, never)
+		}
+		if len(never) != 3 {
+			t.Errorf("login %q: what is left out is the address the notice goes to, the one it comes from and the owner, and nothing else: %v", login, never)
+		}
 	}
 }
 
