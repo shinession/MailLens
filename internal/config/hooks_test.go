@@ -87,9 +87,6 @@ func TestTheNoticeOfUnreadMailIsCheckedWhenItIsSwitchedOn(t *testing.T) {
 		"a security that is none":   {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "security": "ssl"}}`, "smtp.security"},
 		"a user without a password": {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "user": "u"}}`, "smtp.password"},
 		"a password without a user": {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com"}}, "smtp": {"host": "h", "from": "a@example.com", "password": "p"}}`, "smtp.user"},
-		"an unknown key":            {`{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com", "also_to": "b@example.com"}}, "smtp": {"host": "h", "from": "a@example.com"}}`, "also_to"},
-		"an unknown hook":           {`{"hooks": {"unread_forward": {"enabled": true}}}`, "unread_forward"},
-		"an unknown smtp key":       {`{"smtp": {"hots": "h"}}`, "hots"},
 	} {
 		_, err := parseHooks(t, c.json)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -160,5 +157,21 @@ func TestTheExampleFileHoldsTheNoticeSwitchedOffAndEmpty(t *testing.T) {
 	}
 	if cfg.Hooks.UnreadNotify.Enabled || cfg.Hooks.UnreadNotify.To != "" || cfg.SMTP.Host != "" || cfg.SMTP.Password != "" {
 		t.Errorf("the example must send nothing anywhere: %+v %+v", cfg.Hooks, cfg.SMTP)
+	}
+}
+
+// A hook or a key of a newer version is listed, not refused: this version does not run what it does not know.
+func TestUnknownKeysOfTheHooksAreListedNotRefused(t *testing.T) {
+	cfg, err := parseHooks(t, `{"hooks": {"unread_notify": {"enabled": true, "to": "a@example.com", "also_to": "b@example.com"},
+		"unread_forward": {"enabled": true}}, "smtp": {"host": "h", "from": "a@example.com", "hots": "x"}}`)
+	if err != nil {
+		t.Fatalf("unknown keys must not be refused: %v", err)
+	}
+	want := "hooks.unread_forward hooks.unread_notify.also_to smtp.hots"
+	if got := strings.Join(cfg.Unknown, " "); got != want {
+		t.Errorf("Unknown = %q, want %q", got, want)
+	}
+	if !cfg.Hooks.UnreadNotify.Enabled || cfg.Hooks.UnreadNotify.To != "a@example.com" || cfg.SMTP.Host != "h" {
+		t.Errorf("the keys it knows still apply: %+v %+v", cfg.Hooks.UnreadNotify, cfg.SMTP)
 	}
 }

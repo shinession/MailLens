@@ -30,7 +30,7 @@ The index holds the text of all of the user's mail.
 
 ## 3. Configuration and Secrets
 
-Do not hard-code credentials, hosts, ports, paths or addresses. Settings come from `config\maillens.json` (git-ignored; only `config\maillens.example.json` is tracked). The database password may be given in the environment variable `MAILLENS_PG_PASSWORD`. Unknown keys in the config file are an error, not ignored. All settings are in that file and never in a database, including the `auth` section and its secrets (the salts of the Dash API and of the sign-on service, the passwords of the account database and of Redis) and the `smtp` section with the password of the mail server; the example file leaves them empty (and the notice of unread mail off).
+Do not hard-code credentials, hosts, ports, paths or addresses. Settings come from `config\maillens.json` (git-ignored; only `config\maillens.example.json` is tracked). The database password may be given in the environment variable `MAILLENS_PG_PASSWORD`. Keys of the config file that this version does not know are ignored, not refused, and named (a `WARN` row of `maillens check`, a warning in the log of a command), so that the file of a newer version still starts an older one after a rollback, and a misspelt key is still seen; a known key with a wrong value is an error. Do not make the decoding strict again (`DisallowUnknownFields`): 0.2.4 and earlier refuse a key they do not know, and api 0.3.4 refused an `api.json` with a key of 0.3.5, so settings could not be copied before an update (2026-12-13). All settings are in that file and never in a database, including the `auth` section and its secrets (the salts of the Dash API and of the sign-on service, the passwords of the account database and of Redis) and the `smtp` section with the password of the mail server; the example file leaves them empty (and the notice of unread mail off).
 
 ## 4. Database
 
@@ -284,7 +284,7 @@ Measured against a real mailbox (counts only: no name, address or text): of 2,22
 
 ## 3. 配置与机密
 
-不要硬编码凭据、主机、端口、路径或地址。设置来自 `config\maillens.json`（被 git 忽略，只跟踪 `config\maillens.example.json`）。数据库密码可以放在环境变量 `MAILLENS_PG_PASSWORD` 中。配置文件里的未知键是错误，不会被忽略。所有设置都在这个文件里，绝不放进数据库，包括 `auth` 部分和其中的机密（Dash API 与单点登录服务的盐、账号库和 Redis 的口令），以及带着邮件服务器口令的 `smtp` 部分；示例文件里这些都是空的（未读邮件通知也是关闭的）。
+不要硬编码凭据、主机、端口、路径或地址。设置来自 `config\maillens.json`（被 git 忽略，只跟踪 `config\maillens.example.json`）。数据库密码可以放在环境变量 `MAILLENS_PG_PASSWORD` 中。配置文件里本版本不认识的键会被忽略，不会被拒绝，并且会被列出（`maillens check` 的一行 `WARN`、命令日志里的一条警告），这样回退之后，较新版本的文件仍能让旧版本启动，拼错的键也仍然看得到；认识的键如果值不对，仍然是错误。不要把解析改回严格模式（`DisallowUnknownFields`）：0.2.4 及更早的版本会拒绝不认识的键，而 api 0.3.4 曾拒绝含有 0.3.5 新键的 `api.json`，导致不能在更新之前先复制设置（2026-12-13）。所有设置都在这个文件里，绝不放进数据库，包括 `auth` 部分和其中的机密（Dash API 与单点登录服务的盐、账号库和 Redis 的口令），以及带着邮件服务器口令的 `smtp` 部分；示例文件里这些都是空的（未读邮件通知也是关闭的）。
 
 ## 4. 数据库
 

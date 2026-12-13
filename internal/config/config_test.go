@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +20,7 @@ func TestDefaultIsValid(t *testing.T) {
 	}
 }
 
-func TestParseKeepsDefaultsForMissingKeysAndRejectsUnknownKeys(t *testing.T) {
+func TestParseKeepsDefaultsForMissingKeysAndListsUnknownKeys(t *testing.T) {
 	cfg, err := parse([]byte(`{"postgres": {"database": "mail2", "password": "pw"}}`), filepath.Join(t.TempDir(), "config", "maillens.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -26,8 +28,33 @@ func TestParseKeepsDefaultsForMissingKeysAndRejectsUnknownKeys(t *testing.T) {
 	if cfg.Postgres.Database != "mail2" || cfg.Postgres.Host != "127.0.0.1" || cfg.Postgres.Port != 5432 || !cfg.Sync.MirrorDeletions {
 		t.Errorf("defaults were not kept: %+v", cfg.Postgres)
 	}
-	if _, err := parse([]byte(`{"postgres": {"databse": "typo"}}`), "x.json"); err == nil || !strings.Contains(err.Error(), "databse") {
-		t.Errorf("a misspelt key must be reported, got %v", err)
+	if len(cfg.Unknown) != 0 {
+		t.Errorf("no unknown key: %q", cfg.Unknown)
+	}
+	// A key that this version does not know is listed, not refused (a file of a newer version, or a misspelt key),
+	// and the keys it knows still apply.
+	cfg, err = parse([]byte(`{"postgres": {"databse": "typo", "password": "pw", "Port": 5433}, "a_section_of_a_newer_version": {"x": [1]},
+		"web": {"office_open": {"pdf": ["pdf"]}}, "outlook": {"stores": ["mailbox"], "later": true}}`), filepath.Join(t.TempDir(), "config", "maillens.json"))
+	if err != nil {
+		t.Fatalf("unknown keys must not be refused: %v", err)
+	}
+	want := []string{"a_section_of_a_newer_version", "outlook.later", "postgres.databse", "web.office_open.pdf"}
+	if !slices.Equal(cfg.Unknown, want) {
+		t.Errorf("Unknown = %q, want %q", cfg.Unknown, want)
+	}
+	if cfg.Postgres.Database != Default().Postgres.Database || cfg.Postgres.Password != "pw" || cfg.Postgres.Port != 5433 {
+		t.Errorf("known keys (a key in another case is known, as encoding/json takes it): %+v", cfg.Postgres)
+	}
+	// Ignoring the keys it does not know does not make a wrong value of a key it knows acceptable.
+	for text, want := range map[string]string{
+		`{"later": 1, "postgres": {"port": "5432"}}`:                  "port",
+		`{"later": 1, "web": {"office_open": {"mode": "view"}}}`:      "ofv",
+		`{"later": 1, "outlook": {"stores": "mailbox"}}`:              "stores",
+		`{"later": 1, "postgres": {"password": "pw", "port": 70000}}`: "port",
+	} {
+		if _, err := parse([]byte(text), filepath.Join(t.TempDir(), "config", "maillens.json")); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want an error about %q, got %v", text, want, err)
+		}
 	}
 }
 
@@ -86,7 +113,6 @@ func TestOpeningAttachmentsInOfficeIsCheckedWhenTheFileIsLoaded(t *testing.T) {
 		"an empty type":            {`{"word": [""]}`, "web.office_open.word"},
 		"a type that is too long":  {`{"word": ["abcdefghijk"]}`, "abcdefghijk"},
 		"one type in two programs": {`{"excel": ["csv"], "word": ["csv"]}`, "csv"},
-		"an unknown key":           {`{"pdf": ["pdf"]}`, "pdf"},
 	} {
 		_, err := parse([]byte(`{"postgres": {"password": "pw"}, "web": {"office_open": `+c.json+`}}`), filepath.Join(t.TempDir(), "config", "maillens.json"))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -295,8 +321,8 @@ func TestLoadSaysWhatToDoWhenTheFileIsMissing(t *testing.T) {
 	}
 }
 
-// The example file is what people copy: it must parse (an unknown key is an error), be valid, and say what the defaults
-// say, so that it never drifts away from the program.
+// The example file is what people copy: it must parse without a key that this version does not know, be valid, and say
+// what the defaults say, so that it never drifts away from the program.
 func TestTheExampleFileIsValidAndSaysWhatTheDefaultsSay(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "config", "maillens.example.json"))
 	if err != nil {
@@ -305,6 +331,9 @@ func TestTheExampleFileIsValidAndSaysWhatTheDefaultsSay(t *testing.T) {
 	cfg, err := parse(data, filepath.Join(t.TempDir(), "config", "maillens.json"))
 	if err != nil {
 		t.Fatalf("the example file does not load: %v", err)
+	}
+	if len(cfg.Unknown) != 0 {
+		t.Errorf("the example file has keys that the program does not know: %q", cfg.Unknown)
 	}
 	def := Default()
 	cfg.Path, cfg.BaseDir, cfg.Log.Dir = "", "", def.Log.Dir // resolved against the folder of the file
@@ -317,5 +346,23 @@ func TestTheExampleFileIsValidAndSaysWhatTheDefaultsSay(t *testing.T) {
 	}
 	if cfg.Postgres.Password != "" || cfg.Attachments.Dir != "" {
 		t.Error("the example holds no password and no attachment folder")
+	}
+}
+
+// The settings have no list of objects today; the walk looks inside one all the same, for the keys that come later.
+func TestUnknownKeysInsideAListOfObjects(t *testing.T) {
+	type entry struct {
+		Name string `json:"name"`
+	}
+	type file struct {
+		Entries []entry  `json:"entries"`
+		Names   []string `json:"names"`
+		Ignored string   `json:"-"`
+	}
+	got := unknownKeys([]byte(`{"entries": [{"name": "a"}, {"name": "b", "extra": 1}], "names": ["x"], "Ignored": "y", "-": 1}`),
+		reflect.TypeFor[file](), "")
+	slices.Sort(got)
+	if want := []string{"-", "Ignored", "entries[1].extra"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

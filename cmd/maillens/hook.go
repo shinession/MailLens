@@ -125,6 +125,7 @@ func cmdHook(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer closer.Close()
+	warnUnknown(log, cfg)
 	db, err := pg.Open(ctx, cfg.Postgres, cfg.Search.MaxCandidates, log)
 	if err != nil {
 		fmt.Fprintln(stderr, "maillens: PostgreSQL:", explainPG(err, cfg.Postgres))

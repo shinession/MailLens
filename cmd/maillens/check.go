@@ -52,12 +52,10 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%-13s: %-6s %s\n", label, status, detail)
 	}
 
-	cfg, err := loadConfig(*cfgPath)
-	if err != nil {
-		row("configuration", "FAILED", err.Error())
+	cfg, ok := checkConfig(*cfgPath, row)
+	if !ok {
 		return 1
 	}
-	row("configuration", "ok", cfg.Path)
 
 	ctx, stop := interruptContext()
 	defer stop()

@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.2.4** (see `VERSION`).
+Current version: **0.2.5** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -98,6 +98,12 @@ Current version: **0.2.4** (see `VERSION`).
   - the rule, taken out in turn so that a test failed: with `smtp.user` put back into the list, the changed test of the list and the new `TestTheLoginOfTheMailServerIsNotLeftOut` (a login that is an address, one in capital letters, one with spaces around it, and one that is no address) both fail, and both pass without it; the earlier rounds of such changes were not run again, because only the list of the addresses that are left out changed;
   - a mail that was left out before this version keeps its decision (`skipped`) and is not told about afterwards: a mail with a decision is never a candidate again.
 - **Not verified for 0.2.4:** a real notice about a real mail from the login of the mail server (the list was tested, and the notice has been through fakes and one real run before; the first real mail from the login that stays unread for 10 minutes shows it); whether the mail server rewrites the sender of a notice to the login, which would let a notice that is forwarded back through, with only the limit of 30 notices an hour to end such a loop (the owner's mail server and the other mailbox were not looked at). What is listed under "Not verified for 0.2.3" and older, and is not named above, still holds.
+- **Verified for 0.2.5 (2026-12-13):** a key of the config file that this version does not know is ignored and named, not refused:
+  - `gofmt`, `go vet` and `go test ./...` (without databases: the PostgreSQL and Outlook tests are skipped, nothing they cover was changed);
+  - a key of a newer version and a misspelt key, at the top, inside a section and inside a hook, are listed as paths (`postgres.databse`, `hooks.unread_notify.also_to`), the keys it knows still apply (also a key in another case, as Go's JSON reader takes it), and a known key with a wrong value is still refused; the example file has no key the program does not know;
+  - `gc`, `dedupe`, `fixsenders`, `hook -dry-run`, `sync`, `serve` and `run`, each started with such a file and a database that does not answer: each writes one warning with the keys to its log and goes on to the database; the rows of `check` (an `ok` row and a `WARN` row, and `FAILED` for a file that does not load);
+  - 26 changes of the code (strict decoding, the list and its order, the look inside sections and lists, the case, the tag `-`, the path, the line and the rows of `check`, the warning, and the warning at each of the six places where a command opens its log), each taken in turn: every one made a test fail. One survived at first (`check` without its rows: `check` as a whole is not run by the tests, as it reads Outlook), so the loading of the file for `check` was moved into a function of its own with a test.
+- **Not verified for 0.2.5:** `maillens check` as a whole with such a file (it also reads Outlook, so it was not run; its rows are tested by themselves); a real rollback. What is listed under "Not verified for 0.2.4" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -315,7 +321,7 @@ For the time when you are away from the computer. With `hooks.unread_notify` swi
 
 ## Configuration (`config\maillens.json`)
 
-A key that is left out keeps its default; an unknown key is an error. Relative folders are relative to the folder above `config`.
+A key that is left out keeps its default. A key that this version does not know is ignored, not refused (since 0.2.5), so that the file of a newer version still starts an older one after a rollback: `maillens check` shows such keys in a `WARN` row and every command that writes a log names them in a warning (`settings not known to this version, ignored`), so a misspelt key is still seen. A key it knows with a wrong value is still an error. Up to 0.2.4 an unknown key was an error, so going back to 0.2.4 or earlier still needs such keys taken out of the file. Relative folders are relative to the folder above `config`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -437,7 +443,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.2.4**（见 `VERSION`）。
+当前版本：**0.2.5**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -531,6 +537,12 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 规则，拿掉看有测试失败：把 `smtp.user` 放回名单时，修改过的名单测试和新的 `TestTheLoginOfTheMailServerIsNotLeftOut`（是地址的登录名、大写的、前后有空格的，以及不是地址的）都会失败，拿掉它就都通过；之前几轮这样的改动没有再运行，因为只有被排除的地址的名单变了；
   - 这个版本之前被排除的邮件保持它的决定（`skipped`），之后也不会被通知：有了决定的邮件不会再成为候选。
 - **0.2.4 未验证：** 对一封来自邮件服务器登录名的真实邮件发出的真实通知（名单测试过，通知以前对着假对象和一次真实运行试过；第一封来自登录名、在收件箱里未读满 10 分钟的真实邮件会显示结果）；邮件服务器是否会把通知的发件人改写成登录名，那样转发回来的通知就会漏过去，只有每小时 30 次通知的上限能结束这个循环（没有看主人的邮件服务器和另一个邮箱）。"0.2.3 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.2.5 已验证（2026-12-13）：** 配置文件里本版本不认识的键会被忽略并列出，不再被拒绝：
+  - `gofmt`、`go vet` 和 `go test ./...`（没有数据库：PostgreSQL 和 Outlook 的测试被跳过，它们覆盖的部分没有改动）；
+  - 较新版本的键和拼错的键，不论在最外层、某一节里面还是某个 hook 里面，都以路径列出（`postgres.databse`、`hooks.unread_notify.also_to`），认识的键照样生效（包括大小写不同的键，与 Go 的 JSON 解析一致），认识的键如果值不对仍然被拒绝；示例文件里没有程序不认识的键；
+  - `gc`、`dedupe`、`fixsenders`、`hook -dry-run`、`sync`、`serve` 和 `run` 各自用这样的文件和一个不应答的数据库启动：每个都在日志里写一条列出这些键的警告，然后继续走到数据库这一步；`check` 的行（一行 `ok` 和一行 `WARN`，文件读不进来时是 `FAILED`）；
+  - 对代码做了 26 处改动，逐一测试（严格解析、列表及其顺序、查看节和列表内部、大小写、标签 `-`、路径、`check` 的那一行和那几行、警告，以及命令打开日志的六个地方各自的警告）：每一处都让测试失败。其中一处起初没被发现（`check` 不输出那几行：测试不会完整运行 `check`，因为它会读取 Outlook），所以把 `check` 读取文件的部分移到一个单独的函数里，并加了测试。
+- **0.2.5 未验证：** 带这种文件完整运行 `maillens check`（它还会读取 Outlook，所以没有运行；它的那几行单独测试过）；真实的回退。"0.2.4 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
 ## 要求
 
@@ -748,7 +760,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 
 ## 配置（`config\maillens.json`）
 
-省略的键保持默认值；未知的键会报错。相对路径的文件夹相对于 `config` 的上一级。
+省略的键保持默认值。本版本不认识的键会被忽略，不会被拒绝（从 0.2.5 起），这样回退之后，较新版本的配置文件仍能让旧版本启动：`maillens check` 用一行 `WARN` 列出这些键，每个会写日志的命令也在一条警告里列出它们（`settings not known to this version, ignored`），所以拼错的键仍然看得到。认识的键如果值不对，仍然是错误。0.2.4 及更早的版本把未知的键视为错误，所以回退到这些版本时，仍要从文件中删掉这样的键。相对路径的文件夹相对于 `config` 的上一级。
 
 | 键 | 默认值 | 含义 |
 |---|---|---|

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -32,6 +33,11 @@ type Config struct {
 
 	Path    string `json:"-"` // the file the settings came from
 	BaseDir string `json:"-"` // relative paths in the settings are relative to this folder
+	// Unknown names the keys of the file that this version does not know, as paths such as postgres.databse. They are
+	// ignored, not refused: the file of a newer version must still start an older one, for example after a rollback.
+	// "maillens check" and the log of the commands name them, so that a misspelt key is still seen. A known key with a
+	// wrong value is still an error.
+	Unknown []string `json:"-"`
 }
 
 // Postgres is the database that holds the index. The password may be left empty and given in the environment
@@ -263,11 +269,12 @@ func Load(path string) (*Config, error) {
 func parse(data []byte, path string) (*Config, error) {
 	cfg := Default()
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}) // a byte order mark, written by some editors
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields() // a misspelt key must not be ignored silently
-	if err := dec.Decode(&cfg); err != nil {
+	// Keys that this version does not know are left out and listed (Config.Unknown), not refused.
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
+	cfg.Unknown = unknownKeys(data, reflect.TypeFor[Config](), "")
+	slices.Sort(cfg.Unknown)
 	if v := os.Getenv("MAILLENS_PG_PASSWORD"); v != "" {
 		cfg.Postgres.Password = v
 	}
@@ -434,4 +441,63 @@ func (p Postgres) DSN() string {
 	q.Set("connect_timeout", "10")
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// unknownKeys names the keys of the JSON object raw that no field of the struct type t takes, matched the way
+// encoding/json matches them (the name of the json tag, or of the field, in any case), and so inside the objects and the
+// lists of objects of the keys it knows; path is put in front of every name. A value of another kind than t gives
+// nothing here: decoding it is what reports it.
+func unknownKeys(raw []byte, t reflect.Type, path string) []string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var unknown []string
+	switch t.Kind() {
+	case reflect.Struct:
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return nil
+		}
+		for key, value := range fields {
+			if f, ok := fieldOf(t, key); ok {
+				unknown = append(unknown, unknownKeys(value, f.Type, path+key+".")...)
+			} else {
+				unknown = append(unknown, path+key)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil {
+			return nil
+		}
+		list := strings.TrimSuffix(path, ".")
+		for i, item := range items {
+			unknown = append(unknown, unknownKeys(item, t.Elem(), fmt.Sprintf("%s[%d].", list, i))...)
+		}
+	}
+	return unknown
+}
+
+// fieldOf finds the field of the struct type t that encoding/json fills from the key: the one whose name is the key,
+// else the first whose name is the key in another case.
+func fieldOf(t reflect.Type, key string) (reflect.StructField, bool) {
+	var folded reflect.StructField
+	found := false
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "-" {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if name == key {
+			return f, true
+		}
+		if !found && strings.EqualFold(name, key) {
+			folded, found = f, true
+		}
+	}
+	return folded, found
 }

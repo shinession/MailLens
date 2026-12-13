@@ -241,6 +241,7 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer closer.Close()
+	warnUnknown(log, cfg)
 	ctx, stop := interruptContext()
 	defer stop()
 
@@ -296,6 +297,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer closer.Close()
+	warnUnknown(log, cfg)
 	ctx, stop := interruptContext()
 	defer stop()
 
