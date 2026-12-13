@@ -30,6 +30,7 @@ type Config struct {
 	SMTP        SMTP        `json:"smtp"`
 	Hooks       Hooks       `json:"hooks"`
 	Log         Log         `json:"log"`
+	Update      Update      `json:"update"`
 
 	Path    string `json:"-"` // the file the settings came from
 	BaseDir string `json:"-"` // relative paths in the settings are relative to this folder
@@ -217,6 +218,7 @@ func Default() Config {
 		SMTP:   SMTP{Port: 587, Security: SecurityStartTLS},
 		Hooks:  Hooks{UnreadNotify: UnreadNotify{AfterMinutes: 10, MaxAgeMinutes: 60, BodyChars: 300}},
 		Log:    Log{Dir: "logs", Level: "info"},
+		Update: Update{IntervalMinutes: 5},
 	}
 }
 
@@ -300,6 +302,7 @@ func parse(data []byte, path string) (*Config, error) {
 	}
 	cfg.normalizeWebAndAuth()
 	cfg.normalizeHooks()
+	cfg.normalizeUpdate()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -388,7 +391,7 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("log.level %q is not valid", c.Log.Level)
 	}
-	return nil
+	return c.validateUpdate()
 }
 
 // checkLoopback refuses an address that other computers could reach: the page shows the text of all mail and, without the

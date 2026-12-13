@@ -189,6 +189,8 @@ Without a primary mailbox in `outlook.stores` there is no mailbox to bind: nothi
 
 `maillens serve` opens the page and, with `sync.background` (default on) and without `-no-sync`, starts a thread that syncs every `sync.interval_minutes` after the end of the previous run. `run` is the old name of `serve`. The port is opened first, so that a port in use is reported at once.
 
+With `update.enabled` (since 0.2.6) `serve` runs as the child of a launcher that moves it to each published release without closing the port; a new program starts this thread and the notice of unread mail only when the launcher has accepted it, and the program it replaces stops them first, so they never run in two processes ([auto_update.md](auto_update.md)).
+
 - **Outlook not running** (or running at another privilege level) is a normal state: the thread logs it once (again when the text changes), the page says "waiting for Outlook", and it tries again after two minutes. The same for a schema that belongs to another mailbox ("blocked").
 - **The connection.** When `outlook.start_if_needed` is on and Outlook was not running, maillens starts it (without a window) and keeps the connection for as long as `serve` runs, so that the cycles cost a scan and not the start of Outlook. Outlook ends with `serve` (Ctrl+C, closing the window). An Outlook that a person started is only connected for the time of a run. A failed run drops a kept connection; the next run connects again. A `serve` that is killed leaves the headless Outlook for several minutes (8 in a test), until Windows notices that its client is gone; `go test` with `MAILLENS_TEST_OUTLOOK_QUIT=1` (`TestOutlookQuitHeadless`) asks it to quit.
 - **The clean up** of the attachment folder runs after a successful sync every `attachments.gc_interval_hours`.
@@ -510,6 +512,8 @@ Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判
 ## 9. `serve` 的后台同步
 
 `maillens serve` 打开页面，并且在 `sync.background`（默认开启）开启、没有 `-no-sync` 时，启动一个线程，在上一次运行结束后每隔 `sync.interval_minutes` 同步一次。`run` 是 `serve` 的旧名字。先打开端口，所以端口被占用时会立即报告。
+
+开启 `update.enabled` 时（从 0.2.6 起），`serve` 作为一个 launcher 的子进程运行，launcher 在不关闭端口的情况下把它换到每个发布的版本；新程序要等 launcher 接受它之后，才启动这个线程和未读邮件通知，被替换的程序会先停掉它们，所以它们绝不会在两个进程里同时运行（[auto_update.md](auto_update.md)）。
 
 - **Outlook 没在运行**（或运行在另一个权限级别）是正常状态：线程只记录一次（文字变了才再记录），页面显示"waiting for Outlook"，两分钟后再试。schema 属于另一个邮箱时也一样（"blocked"）。
 - **连接。** `outlook.start_if_needed` 开启而且 Outlook 没在运行时，maillens 会启动它（没有窗口），并在 `serve` 运行期间一直保持连接，这样每个周期只花一次扫描的时间，而不是启动 Outlook 的时间。Outlook 随 `serve` 结束（Ctrl+C，关闭窗口）。人启动的 Outlook 只在运行期间连接。失败的运行会丢弃保持着的连接；下一次运行重新连接。被杀掉的 `serve` 会让无窗口的 Outlook 留下几分钟（测试中是 8 分钟），直到 Windows 发现它的客户端没了；带 `MAILLENS_TEST_OUTLOOK_QUIT=1` 运行 `go test`（`TestOutlookQuitHeadless`）可以让它退出。

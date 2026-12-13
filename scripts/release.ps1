@@ -14,6 +14,13 @@
 
   and makes release\maillens-<version>-windows-amd64.zip and release\SHA256SUMS.txt next to the folder.
 
+  With the key of the automatic update it also makes the release that the services read (docs\auto_update.md):
+  release\cd\maillens.exe and its manifest release\cd\maillens.json, signed with the key. The key comes from
+  -UpdateKey, else from the variable MAILLENS_UPDATE_KEY, else from update.hmac_key of config\maillens.json of this
+  repository (that file is never packed); without a key there is no release for the automatic update, only a warning.
+  The key is never printed. To publish: copy release\cd\maillens.exe into the release folder of the server
+  (update.release_dir), then release\cd\maillens.json: the program first, the manifest last.
+
   The settings of this machine (config\maillens.json: it holds the database password), the logs and the attachment
   folder are never copied: the script stops when it finds a password or a mail setting file in the package.
 
@@ -33,6 +40,10 @@
 .PARAMETER NoZip
   Only make the folder.
 
+.PARAMETER UpdateKey
+  The key that signs the release of the automatic update (update.hmac_key of the services). See above for the other
+  places it is taken from.
+
 .EXAMPLE
   .\scripts\release.ps1
   .\scripts\release.ps1 -SkipTests -NoZip
@@ -42,7 +53,8 @@ param(
     [string] $OutDir = 'release',
     [string] $Version = '',
     [switch] $SkipTests,
-    [switch] $NoZip
+    [switch] $NoZip,
+    [string] $UpdateKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -127,8 +139,44 @@ if (-not $NoZip) {
 $sums += "$exeHash  $name\maillens.exe"
 $sums | Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -Encoding ASCII
 
+# the release of the automatic update: the program and its signed manifest, outside the package
+$key = $UpdateKey
+if (-not $key) { $key = $env:MAILLENS_UPDATE_KEY }
+$localConfig = Join-Path $root 'config\maillens.json'
+if (-not $key -and (Test-Path -LiteralPath $localConfig)) {
+    try {
+        $local = Get-Content -LiteralPath $localConfig -Raw | ConvertFrom-Json
+        if ($local.update -and $local.update.hmac_key) { $key = "$($local.update.hmac_key)".Trim() }
+    } catch { Write-Warning "config\maillens.json cannot be read for update.hmac_key: $($_.Exception.Message)" }
+}
+$cd = Join-Path $OutDir 'cd'
+$manifestFile = Join-Path $cd 'maillens.json'
+if ($key) {
+    $size = (Get-Item -LiteralPath $exe).Length
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $mac = New-Object System.Security.Cryptography.HMACSHA256
+    $mac.Key = $utf8.GetBytes($key)
+    $signature = -join ($mac.ComputeHash($utf8.GetBytes("$Version|$exeHash|$size")) | ForEach-Object { $_.ToString('x2') })
+    $mac.Dispose()
+    New-Item -ItemType Directory -Force -Path $cd | Out-Null
+    $previous = $null
+    if (Test-Path -LiteralPath $manifestFile) { try { $previous = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json } catch { $previous = $null } }
+    if ($previous -and $previous.latest_version -eq $Version -and $previous.sha256 -ne $exeHash) {
+        Write-Warning "The release in $cd had the version $Version as well, with another program: services that run $Version do not update to it. Raise the version to release a new one."
+    }
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $cd 'maillens.exe') -Force
+    $manifest = [ordered]@{ latest_version = $Version; sha256 = $exeHash; package_url = 'maillens.exe'; size = [int64] $size; hmac = $signature }
+    [System.IO.File]::WriteAllText($manifestFile, (($manifest | ConvertTo-Json) + "`n"), $utf8)
+} else {
+    Write-Warning 'No key for the automatic update (-UpdateKey, MAILLENS_UPDATE_KEY or update.hmac_key of config\maillens.json): no release in release\cd was made.'
+}
+
 Write-Host ''
 Write-Host "== release $Version ($commit$dirty)"
 Write-Host "   folder: $pkg"
 if (-not $NoZip) { Write-Host ("   zip:    {0} ({1:N1} MB)" -f $zip, ((Get-Item -LiteralPath $zip).Length / 1MB)) }
 Write-Host "   sums:   $(Join-Path $OutDir 'SHA256SUMS.txt')"
+if ($key) {
+    Write-Host "   update: $cd (maillens.exe and its signed manifest maillens.json)"
+    Write-Host '           publish: copy maillens.exe into update.release_dir of the server first, maillens.json last'
+}

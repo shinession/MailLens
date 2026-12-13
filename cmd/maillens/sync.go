@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"maillens/internal/hook"
 	"maillens/internal/logx"
 	"maillens/internal/model"
+	"maillens/internal/selfupdate"
 	"maillens/internal/source/outlook"
 	"maillens/internal/store"
 	"maillens/internal/store/pg"
@@ -281,6 +285,9 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 // cmdServe opens the search page and, unless told not to, keeps the index up to date from Outlook in a thread of its
 // own. When Outlook is not running the page still works and the sync tries again a little later.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
+	// The file of the program is taken before anything else: an update renames it, and Windows goes on reporting the path
+	// the process was started from, which is where the new program is.
+	exe, exeErr := os.Executable()
 	fs, cfgPath := newFlags("serve", stderr)
 	noSync := fs.Bool("no-sync", false, "only serve the page: do not keep the index up to date from Outlook (sync.background)")
 	if code, ok := parseFlags(fs, args); !ok {
@@ -301,6 +308,26 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := interruptContext()
 	defer stop()
 
+	link := selfupdate.Attach()
+	if cfg.Update.Enabled && link == nil {
+		// A problem with the automatic update never keeps the page from running: it matters more than its updates.
+		if err := canUpdate(exe, exeErr); err != nil {
+			log.Error("automatic update is off", "error", err)
+		} else {
+			return launch(ctx, cfg, exe, append([]string{"serve"}, args...), log)
+		}
+	}
+	if link != nil {
+		go func() {
+			select {
+			case <-link.Gone():
+				log.Info("the launcher of this service is stopping or gone, so this service stops")
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+	}
+
 	db, err := pg.Open(ctx, cfg.Postgres, cfg.Search.MaxCandidates, log)
 	if err != nil {
 		fmt.Fprintln(stderr, "maillens: PostgreSQL:", explainPG(err, cfg.Postgres))
@@ -312,11 +339,20 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	// the port is opened before anything else, so that a port in use is reported at once
-	ln, err := web.Listen(cfg.Web.Listen)
-	if err != nil {
-		fmt.Fprintln(stderr, "maillens: web server:", err)
-		return 1
+	// The port is opened before anything else, so that a port in use is reported at once; a service that takes the port
+	// over from a running one gets it last, when it is ready to serve.
+	takeOver := link != nil && link.TakeOver()
+	var ln net.Listener
+	if !takeOver {
+		if ln, err = listen(ctx, cfg.Web.Listen, link); err != nil {
+			fmt.Fprintln(stderr, "maillens: web server:", err)
+			return 1
+		}
+	}
+	closeEarly := func() {
+		if ln != nil {
+			_ = ln.Close()
+		}
 	}
 	opt := web.Options{
 		Reader: db, Log: log, PageSize: cfg.Web.PageSize, Version: version.Version, BasePath: cfg.Web.BasePath,
@@ -330,7 +366,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	if cfg.Auth.Enabled {
 		stack, err := openAuth(ctx, cfg, log)
 		if err != nil {
-			_ = ln.Close()
+			closeEarly()
 			fmt.Fprintln(stderr, "maillens: sign-in:", err)
 			return 1
 		}
@@ -358,15 +394,47 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	if noticeWanted(cfg, bg != nil) {
 		notifier = newUnreadNotifier(cfg, db, log)
 	}
-	srv, err := web.New(opt)
+	page, err := web.New(opt)
 	if err != nil {
-		_ = ln.Close()
+		closeEarly()
 		fmt.Fprintln(stderr, "maillens: web server:", err)
 		return 1
 	}
-
-	webDone := make(chan error, 1)
-	go func() { webDone <- web.Serve(ctx, ln, srv.Handler(), log) }()
+	srv := web.NewHTTPServer(page.Handler())
+	svc := &service{link: link, log: log}
+	if link != nil {
+		svc.drain = selfupdate.Follow(srv) // so that it can give the port up for a new program without dropping a request
+		if cfg.Update.Enabled {
+			svc.watcher = func() *selfupdate.Watcher { return newWatcher(cfg, exe, log) }
+		}
+	}
+	svc.startWork = func(ctx context.Context) {
+		if bg != nil {
+			done := make(chan struct{})
+			svc.workDone = append(svc.workDone, done)
+			go func() { defer close(done); bg.loop(ctx) }()
+		}
+		if notifier != nil {
+			fmt.Fprintf(stdout, "notice of unread mail: on (mail of the Inbox that is still unread %d minute(s) after it was received is listed in a mail to hooks.unread_notify.to)\n",
+				cfg.Hooks.UnreadNotify.AfterMinutes)
+			done := make(chan struct{})
+			svc.workDone = append(svc.workDone, done)
+			go func() { defer close(done); notifier.Run(ctx) }()
+		}
+	}
+	if takeOver {
+		if ln, err = listen(ctx, cfg.Web.Listen, link); err != nil {
+			if ctx.Err() != nil {
+				return 0 // stopped while it waited for the port
+			}
+			fmt.Fprintln(stderr, "maillens: web server:", err)
+			return 1
+		}
+	}
+	if link != nil {
+		link.Listening(ln.Addr().String())
+	}
+	log.Info("the search page is open", "listen", ln.Addr().String(), "version", version.Version)
 	where := "http://" + cfg.Web.Listen + cfg.Web.BasePath + "/"
 	if cfg.Auth.Enabled {
 		where += "   sign-in is on"
@@ -378,34 +446,11 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "search page: %s   not syncing: this process only searches   (Ctrl+C stops)\n", where)
 	}
-	var bgDone, hookDone chan struct{}
-	if bg != nil {
-		bgDone = make(chan struct{})
-		go func() { defer close(bgDone); bg.loop(ctx) }()
-	}
-	if notifier != nil {
-		fmt.Fprintf(stdout, "notice of unread mail: on (mail of the Inbox that is still unread %d minute(s) after it was received is listed in a mail to hooks.unread_notify.to)\n",
-			cfg.Hooks.UnreadNotify.AfterMinutes)
-		hookDone = make(chan struct{})
-		go func() { defer close(hookDone); notifier.Run(ctx) }()
-	}
-
-	code := 0
-	if err := <-webDone; err != nil {
+	if err := svc.run(ctx, srv, ln, exe); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, "maillens: web server:", err)
-		code = 1
+		return 1
 	}
-	stop() // the web server ended: so does the sync
-	if bgDone != nil {
-		<-bgDone
-	}
-	if hookDone != nil {
-		select { // a call to Outlook cannot be interrupted: do not wait for one that hangs
-		case <-hookDone:
-		case <-time.After(15 * time.Second):
-		}
-	}
-	return code
+	return 0
 }
 
 // cmdRun is the old name of "serve", which now does what "run" did.

@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.2.5** (see `VERSION`).
+Current version: **0.2.6** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -104,6 +104,8 @@ Current version: **0.2.5** (see `VERSION`).
   - `gc`, `dedupe`, `fixsenders`, `hook -dry-run`, `sync`, `serve` and `run`, each started with such a file and a database that does not answer: each writes one warning with the keys to its log and goes on to the database; the rows of `check` (an `ok` row and a `WARN` row, and `FAILED` for a file that does not load);
   - 26 changes of the code (strict decoding, the list and its order, the look inside sections and lists, the case, the tag `-`, the path, the line and the rows of `check`, the warning, and the warning at each of the six places where a command opens its log), each taken in turn: every one made a test fail. One survived at first (`check` without its rows: `check` as a whole is not run by the tests, as it reads Outlook), so the loading of the file for `check` was moved into a function of its own with a test.
 - **Not verified for 0.2.5:** `maillens check` as a whole with such a file (it also reads Outlook, so it was not run; its rows are tested by themselves); a real rollback. What is listed under "Not verified for 0.2.4" and older, and is not named above, still holds.
+- **Verified for 0.2.6 (2026-12-14):** the automatic update of `maillens serve` ([docs/auto_update.md](docs/auto_update.md), section 11): the code that comes from the other programs with its tests, the tests of the service under a launcher (its work starts only when a new program is accepted; a retired service lets the port go at once and still answers), the health route, the settings and `check -update`; a rehearsal with real programs against a scratch PostgreSQL and four clients that sent requests all the time: 0.2.6 to 0.2.7 with 2 ms between the old service giving up the port and the new one listening and no failed request (33,672 requests), a broken 0.2.8 taken back with 0.2.7 listening again 94 ms after it ended (the 4 requests that had reached the broken program failed) and not tried again, 16 of 16 checks; 22 changes of the new code each made a test fail (docs/auto_update.md, section 11); `scripts\release.ps1` with a test key (the manifest is the one the program checks); `gofmt`, `go vet` and `go test ./...`, also with a scratch PostgreSQL 18 (`MAILLENS_TEST_PG`).
+- **Not verified for 0.2.6:** a real computer with Outlook and the sync on, the sign-in and Redis across a switch, a share as the release folder, a virus scanner of a server, a reverse proxy in front during a switch. What is listed under "Not verified for 0.2.5" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -135,6 +137,12 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.2.5
+
+1. Stop `maillens serve`, replace `maillens.exe` and start it. There is no migration, and the configuration needs nothing new: the `update` section is optional and off by default.
+2. **The automatic update.** This is the last version that has to be installed by hand on a computer that turns it on: fill the `update` section of `config\maillens.json` (`enabled`, `release_dir`, `hmac_key`) and restart once; from then on `serve` installs the releases that are published in that folder without stopping the page. See [docs/auto_update.md](docs/auto_update.md).
+3. `maillens check -update` is the check without Outlook that a new program has to pass; `<web.base_path>/api/health` answers the status and the version without a sign-in.
 
 ## Upgrading from 0.2.2
 
@@ -196,10 +204,10 @@ On the other machine: copy the folder (or unpack the zip), copy `config\maillens
 
 | Command | What it does |
 |---|---|
-| `check [-v]` | tests the configuration, PostgreSQL, the sign-in (the account table and the account of the owner, the Dash API, the Windows sign-on service, Redis; with `auth.enabled`), the attachment folder, the mailbox of the schema and the connection to Outlook (reads a few rows, one message, and the recipients and the layout of a few to time them; the `layout` row says how many of the pictures that the HTML refers to were found, and saves nothing) |
+| `check [-v] [-update]` | tests the configuration, PostgreSQL, the sign-in (the account table and the account of the owner, the Dash API, the Windows sign-on service, Redis; with `auth.enabled`), the attachment folder, the mailbox of the schema and the connection to Outlook (reads a few rows, one message, and the recipients and the layout of a few to time them; the `layout` row says how many of the pictures that the HTML refers to were found, and saves nothing); `check -update` leaves Outlook out: the check that a new program passes before it takes over (see the automatic update) |
 | `migrate` | creates or updates the tables (`sync`, `serve` and `gc` do it too) |
 | `sync` | copies mail from Outlook into PostgreSQL once, the mailbox first and then the `.pst` files, saves the attachments, and reads the layout and the pictures of the mail; flags: `-limit N` (read at most N messages, and save the attachments of as many, in the whole run, newest first), `-store text`, `-folder text`, `-full` (scan every folder completely), `-retry-failed`, `-dry-run`, `-allow-mass-delete` |
-| `serve` | serves the search page (behind the sign-in when `auth.enabled`) and keeps the index up to date from Outlook in the background, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again; `serve -no-sync` only serves the page (needs no Outlook) |
+| `serve` | serves the search page (behind the sign-in when `auth.enabled`) and keeps the index up to date from Outlook in the background, until Ctrl+C; when Outlook cannot be reached the page still works and the sync is tried again; `serve -no-sync` only serves the page (needs no Outlook); with `update.enabled` the process stays as the launcher of the page and moves it to each release without closing the port ([docs/auto_update.md](docs/auto_update.md)) |
 | `run` | the old name of `serve` |
 | `gc` | removes the attachment files that no message refers to any more (`serve` does it by itself every `attachments.gc_interval_hours`); flags: `-dry-run`, `-min-age 48h`, `-allow-mass-delete` |
 | `dedupe` | shows the messages of the index that are copies of a mail that another message holds (a mail backed up into a `.pst`, a mail that was delivered to its own sender) and changes nothing; `dedupe -apply` removes them and keeps one message of each mail (see "The same mail twice"); flag: `-allow-mass-delete`; a running sync stops it |
@@ -311,6 +319,10 @@ For the time when you are away from the computer. With `hooks.unread_notify` swi
 - **When it comes.** A mail is found when the sync has put it into the index, and the sync looks for new mail about every `sync.interval_minutes` (10 by default; a long run, such as the first complete scan or the passes for attachments and layout, makes it later). With the defaults a notice therefore usually comes 10 to 12 minutes after the mail was received. When `after_minutes` is small, lower the interval (2 or 3) to keep the notice close to it. While Outlook is not running nothing is sent (the log says so once), and a mail waits until it is older than `max_age_minutes`. The notice connects to the Outlook that a person started, the way `maillens check` does, and never starts one: an Outlook that `outlook.start_if_needed` started without a window cannot be reached that way (AGENTS.md, 10.1), so the notice waits for a person to start Outlook then, too.
 - **What it asks of you.** It is the one way that mail text leaves your computer: the other mailbox, and the SMTP server on the way to it, see it. Choose a server and an address that you trust, keep `body_chars` as small as you need (`0` for no text at all), and protect `smtp.password` like the other secrets of the file. With `smtp.security` `none` and a login the password also crosses your own network in clear text: use that only for a server on a network that you trust.
 
+## The automatic update
+
+With `update.enabled`, `maillens serve` replaces itself with the releases that are published in `update.release_dir`, without stopping the page: the process that was started stays as a launcher, the page runs as its child, and a new program takes the port over from the running one (at the switch nobody listens for about a millisecond). The new program is checked first (its version, and `check -update` with the configuration of the running one), has to answer its health route as its version and keep running for a minute, and is taken back otherwise. Only when it is accepted does it start the sync and the notice of unread mail, so they never run twice. A release is signed with `update.hmac_key`; `scripts\release.ps1` makes it. Everything else: [docs/auto_update.md](docs/auto_update.md).
+
 ## Privacy and security
 
 - Mail text never leaves your computer **unless you switch on the notice of unread mail** (`hooks.unread_notify`, off by default; see "The notice of unread mail"): then the sender, the time, the subject and the start of the text of the unread mail of your Inbox go to the one address you set, through the SMTP server you set, and nothing else does (no attachment, no HTML, nothing of other folders or of a `.pst`). Apart from that, the network connections of maillens are those to your PostgreSQL and, with `auth.enabled`, those of the sign-in: the Dash application (the account and password a person types, nothing else), the Windows sign-on service, Redis (the sessions) and the table of accounts (read only, its password column is never read).
@@ -381,6 +393,10 @@ A key that is left out keeps its default. A key that this version does not know 
 | `hooks.unread_notify.max_age_minutes` | `60` | older mail is never told about (more than `after_minutes`, at most 4320) |
 | `hooks.unread_notify.body_chars` | `300` | how much of the text of a mail the notice shows; `0`: none (at most 2000) |
 | `log.dir` / `log.level` | `logs` / `info` | one file per day; `debug`, `info`, `warn`, `error` |
+| `update.enabled` | `false` | the automatic update of `serve` ([docs/auto_update.md](docs/auto_update.md)); a section that is off is not checked, except its interval |
+| `update.release_dir` | empty | the folder of the releases (the program `maillens.exe` and its manifest `maillens.json`), on the disk or a share; relative to the folder above `config` |
+| `update.hmac_key` | empty | the key the manifest of a release must be signed with (the same as for `scripts\release.ps1`); a secret |
+| `update.interval_minutes` | `5` | minutes between two looks for a release (1 to 1440) |
 
 ## Troubleshooting
 
@@ -443,7 +459,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.2.5**（见 `VERSION`）。
+当前版本：**0.2.6**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -543,6 +559,8 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - `gc`、`dedupe`、`fixsenders`、`hook -dry-run`、`sync`、`serve` 和 `run` 各自用这样的文件和一个不应答的数据库启动：每个都在日志里写一条列出这些键的警告，然后继续走到数据库这一步；`check` 的行（一行 `ok` 和一行 `WARN`，文件读不进来时是 `FAILED`）；
   - 对代码做了 26 处改动，逐一测试（严格解析、列表及其顺序、查看节和列表内部、大小写、标签 `-`、路径、`check` 的那一行和那几行、警告，以及命令打开日志的六个地方各自的警告）：每一处都让测试失败。其中一处起初没被发现（`check` 不输出那几行：测试不会完整运行 `check`，因为它会读取 Outlook），所以把 `check` 读取文件的部分移到一个单独的函数里，并加了测试。
 - **0.2.5 未验证：** 带这种文件完整运行 `maillens check`（它还会读取 Outlook，所以没有运行；它的那几行单独测试过）；真实的回退。"0.2.4 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.2.6 已验证（2026-12-14）：** `maillens serve` 的自动更新（[docs/auto_update.md](docs/auto_update.md) 第 11 节）：从其他程序搬来的代码及其测试，服务在 launcher 下的测试（新程序被接受后才开始后台工作；被替换的服务立刻让出端口并仍然应答），健康检查接口、设置和 `check -update`；用真实程序连接临时 PostgreSQL、四个客户端一直发请求的演练：0.2.6 换到 0.2.7，旧服务让出端口与新程序开始监听相差 2 毫秒，没有一个请求失败（33,672 个请求）；一个坏的 0.2.8 被退回，它结束后 94 毫秒 0.2.7 重新监听（已到达坏程序的 4 个请求失败），且没有再被尝试，16 项检查全部通过；对新代码做的 22 处改动每一处都让测试失败（docs/auto_update.md 第 11 节）；用测试 key 运行 `scripts\release.ps1`（清单与程序检查的一致）；`gofmt`、`go vet` 和 `go test ./...`，也连接临时的 PostgreSQL 18（`MAILLENS_TEST_PG`）跑过。
+- **0.2.6 未验证：** 装着 Outlook、开着同步的真实电脑，切换时的登录和 Redis，用共享文件夹做发布文件夹，服务器上的杀毒软件，切换时前面有反向代理的情况。"0.2.5 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
 ## 要求
 
@@ -574,6 +592,12 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.2.5 升级
+
+1. 停掉 `maillens serve`，替换 `maillens.exe`，再启动。没有迁移，配置也不需要新内容：`update` 部分可选，默认关闭。
+2. **自动更新。** 对要开启它的电脑来说，这是最后一个需要手动安装的版本：填写 `config\maillens.json` 的 `update` 部分（`enabled`、`release_dir`、`hmac_key`），重启一次；之后 `serve` 会安装发布到那个文件夹的版本，页面不停。见 [docs/auto_update.md](docs/auto_update.md)。
+3. `maillens check -update` 是新程序必须通过的、不含 Outlook 的检查；`<web.base_path>/api/health` 不需要登录，返回状态和版本。
 
 ## 从 0.2.2 升级
 
@@ -635,10 +659,10 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 | 命令 | 作用 |
 |---|---|
-| `check [-v]` | 测试配置、PostgreSQL、登录（账号表和主人的账号、Dash API、Windows 单点登录服务、Redis；`auth.enabled` 时）、附件文件夹、schema 所属的邮箱以及与 Outlook 的连接（读取几行、一封邮件，以及其中几封的收件人和排版来计时；`layout` 行会说明 HTML 引用的图片有多少被找到，它不保存任何东西） |
+| `check [-v] [-update]` | 测试配置、PostgreSQL、登录（账号表和主人的账号、Dash API、Windows 单点登录服务、Redis；`auth.enabled` 时）、附件文件夹、schema 所属的邮箱以及与 Outlook 的连接（读取几行、一封邮件，以及其中几封的收件人和排版来计时；`layout` 行会说明 HTML 引用的图片有多少被找到，它不保存任何东西）；`check -update` 不检查 Outlook：这是新程序接管之前必须通过的检查（见自动更新） |
 | `migrate` | 创建或更新表（`sync`、`serve`、`gc` 也会执行） |
 | `sync` | 把邮件从 Outlook 复制到 PostgreSQL 一次，先邮箱，再 `.pst` 文件，保存附件，并读取邮件的排版和图片；参数：`-limit N`（整次运行最多读 N 封，并为同样多的邮件保存附件，最新的在前）、`-store 文字`、`-folder 文字`、`-full`（完整扫描每个文件夹）、`-retry-failed`、`-dry-run`、`-allow-mass-delete` |
-| `serve` | 提供搜索页（`auth.enabled` 时在登录之后），并在后台让索引与 Outlook 保持一致，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试；`serve -no-sync` 只提供页面（不需要 Outlook） |
+| `serve` | 提供搜索页（`auth.enabled` 时在登录之后），并在后台让索引与 Outlook 保持一致，直到按 Ctrl+C；Outlook 连不上时页面仍然可用，同步会稍后重试；`serve -no-sync` 只提供页面（不需要 Outlook）；开启 `update.enabled` 时，这个进程留下来做页面的 launcher，在不关闭端口的情况下换到每个发布的版本（[docs/auto_update.md](docs/auto_update.md)） |
 | `run` | `serve` 的旧名字 |
 | `gc` | 删除没有任何邮件引用的附件文件（`serve` 每隔 `attachments.gc_interval_hours` 自己会做）；参数：`-dry-run`、`-min-age 48h`、`-allow-mass-delete` |
 | `dedupe` | 显示索引里是另一条记录所持有邮件的副本的那些记录（备份到 `.pst` 的邮件、被投递给发件人自己的邮件），不改动任何东西；`dedupe -apply` 删除它们，每封邮件只留一条记录（见"同一封邮件出现两次"）；参数：`-allow-mass-delete`；正在运行的同步会拦住它 |
@@ -750,6 +774,10 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 - **什么时候到。** 一封邮件要等同步把它放进索引之后才会被发现，而同步大约每隔 `sync.interval_minutes`（默认 10）找一次新邮件（很长的一次运行，例如第一次完整扫描，或者附件和排版阶段，会让它更晚），所以用默认值时，通知通常在邮件收到之后 10 到 12 分钟到来。`after_minutes` 很小时，把这个间隔调小（2 或 3），通知就能更贴近它。Outlook 没在运行时什么也不发（日志只说一次），邮件会一直等到超过 `max_age_minutes`。通知连接的是人启动的那个 Outlook，方式和 `maillens check` 一样，而且绝不会去启动 Outlook：由 `outlook.start_if_needed` 启动的、没有窗口的 Outlook 用这种方式连不上（AGENTS.md，10.1），所以这时通知也要等人来启动 Outlook。
 - **它对你的要求。** 这是邮件文本离开你的电脑的唯一途径：另一个邮箱，以及去往它的路上的 SMTP 服务器，都看得到。请选你信任的服务器和地址，把 `body_chars` 设得尽量小（`0` 表示完全不带正文），并像保护文件里的其他机密一样保护 `smtp.password`。`smtp.security` 为 `none` 并且有登录时，口令还会在你自己的网络里以明文传送：只对你信任的网络上的服务器这样用。
 
+## 自动更新
+
+开启 `update.enabled` 时，`maillens serve` 会把自己换成发布在 `update.release_dir` 里的版本，页面不停：被启动的进程留下来做 launcher，页面作为它的子进程运行，新程序从正在运行的程序那里接管端口（切换时大约有一毫秒没有程序监听）。新程序先接受检查（它的版本，以及用正在运行的程序的配置运行 `check -update`），然后必须以自己的版本号应答健康检查并持续运行一分钟，否则就被退回。它被接受之后才开始同步和未读邮件通知，所以这两件事绝不会同时运行两份。发布用 `update.hmac_key` 签名，由 `scripts\release.ps1` 生成。其余内容见 [docs/auto_update.md](docs/auto_update.md)。
+
 ## 隐私与安全
 
 - 邮件文本绝不离开你的电脑，**除非你打开未读邮件通知**（`hooks.unread_notify`，默认关闭；见"未读邮件通知"）：那时你收件箱里未读邮件的发件人、时间、主题和正文的开头，会通过你设置的 SMTP 服务器发到你设置的那一个地址，别的什么都不会发（没有附件，没有 HTML，没有其他文件夹或 `.pst` 里的任何东西）。除此之外，maillens 的网络连接是连到你的 PostgreSQL，以及（`auth.enabled` 时）登录用的那些：Dash 应用（人输入的账号和口令，别无他物）、Windows 单点登录服务、Redis（会话）和账号表（只读，从不读它的口令列）。
@@ -820,6 +848,10 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 | `hooks.unread_notify.max_age_minutes` | `60` | 更早的邮件永远不通知（必须大于 `after_minutes`，最大 4320） |
 | `hooks.unread_notify.body_chars` | `300` | 通知里显示邮件正文的多少个字符；`0`：不显示（最大 2000） |
 | `log.dir` / `log.level` | `logs` / `info` | 每天一个文件；`debug`、`info`、`warn`、`error` |
+| `update.enabled` | `false` | `serve` 的自动更新（[docs/auto_update.md](docs/auto_update.md)）；关闭时这一部分除了间隔都不检查 |
+| `update.release_dir` | 空 | 发布文件夹（程序 `maillens.exe` 和它的清单 `maillens.json`），本机磁盘或共享文件夹；相对于 `config` 的上一级 |
+| `update.hmac_key` | 空 | 发布的清单必须用它签名的 key（与 `scripts\release.ps1` 用的相同）；机密 |
+| `update.interval_minutes` | `5` | 两次查找发布之间的分钟数（1 到 1440） |
 
 ## 故障排除
 

@@ -43,6 +43,7 @@ func withTimeout[T any](d time.Duration, what string, fn func() (T, error)) (T, 
 func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	fs, cfgPath := newFlags("check", stderr)
 	verbose := fs.Bool("v", false, "list the stores and folders that would be indexed")
+	forUpdate := fs.Bool("update", false, "the check of a new program before it takes over (automatic update): everything but Outlook")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -68,6 +69,14 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		failed = true
 	}
 	checkAttachments(cfg, row)
+	if *forUpdate {
+		// Outlook is left out: the running service is connected to it, and the new program connects once it serves.
+		if failed {
+			return 1
+		}
+		fmt.Fprintln(stdout, "everything a new program needs before it takes over is in place (Outlook is not checked)")
+		return 0
+	}
 	if !checkOutlook(ctx, cfg, *verbose, stdout, row) {
 		failed = true
 	}

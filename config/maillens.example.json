@@ -102,5 +102,11 @@
   "log": {
     "dir": "logs",
     "level": "info"
+  },
+  "update": {
+    "enabled": false,
+    "release_dir": "",
+    "hmac_key": "",
+    "interval_minutes": 5
   }
 }

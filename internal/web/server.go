@@ -14,6 +14,7 @@ package web
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -216,7 +217,36 @@ func (s *Server) guarded(h handler, page bool) http.Handler {
 }
 
 // Handler is the server behind the guard that checks the Host header, sets the security headers and finds the language.
-func (s *Server) Handler() http.Handler { return s.guard(i18n.Middleware(s.mux)) }
+func (s *Server) Handler() http.Handler {
+	guarded := s.guard(i18n.Middleware(s.mux))
+	health := s.base + HealthPath
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == health {
+			s.health(w, r)
+			return
+		}
+		guarded.ServeHTTP(w, r)
+	})
+}
+
+// HealthPath is the health route below the base path. The launcher of the automatic update asks it whether a new
+// program serves and is the version it should be.
+const HealthPath = "/api/health"
+
+// health says that the process serves, and its version: nothing else, so it needs no sign-in, and it is outside the
+// check of the Host header (the launcher asks it at the address of the port, whatever names web.allowed_hosts lists).
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": s.opt.Version})
+}
 
 // contentSecurityPolicy lets the page load its scripts, styles, images and data from itself only, and nothing inline.
 const contentSecurityPolicy = "default-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -349,12 +379,17 @@ func Listen(addr string) (net.Listener, error) {
 	return ln, nil
 }
 
-// Serve runs the server on ln until ctx ends.
-func Serve(ctx context.Context, ln net.Listener, h http.Handler, log *slog.Logger) error {
-	srv := &http.Server{
+// NewHTTPServer is the http.Server of the page, with its time limits.
+func NewHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
+}
+
+// Serve runs the server on ln until ctx ends.
+func Serve(ctx context.Context, ln net.Listener, h http.Handler, log *slog.Logger) error {
+	srv := NewHTTPServer(h)
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("the search page is open", "listen", ln.Addr().String())
