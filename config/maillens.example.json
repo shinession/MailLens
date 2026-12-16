@@ -60,6 +60,7 @@
     "dash_api_url": "",
     "dash_api_salt": "",
     "sso_server": "",
+    "sso_key": "",
     "sso_salt": "",
     "sso_require_same_ip": true,
     "users": {

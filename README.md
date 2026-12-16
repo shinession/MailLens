@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.2.6** (see `VERSION`).
+Current version: **0.2.7** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -104,6 +104,7 @@ Current version: **0.2.6** (see `VERSION`).
   - `gc`, `dedupe`, `fixsenders`, `hook -dry-run`, `sync`, `serve` and `run`, each started with such a file and a database that does not answer: each writes one warning with the keys to its log and goes on to the database; the rows of `check` (an `ok` row and a `WARN` row, and `FAILED` for a file that does not load);
   - 26 changes of the code (strict decoding, the list and its order, the look inside sections and lists, the case, the tag `-`, the path, the line and the rows of `check`, the warning, and the warning at each of the six places where a command opens its log), each taken in turn: every one made a test fail. One survived at first (`check` without its rows: `check` as a whole is not run by the tests, as it reads Outlook), so the loading of the file for `check` was moved into a function of its own with a test.
 - **Not verified for 0.2.5:** `maillens check` as a whole with such a file (it also reads Outlook, so it was not run; its rows are tested by themselves); a real rollback. What is listed under "Not verified for 0.2.4" and older, and is not named above, still holds.
+- **Verified for 0.2.7 (2026-12-16):** the Windows sign-in reads its result from the sign-on service with a key of MailLens (`auth.sso_key`): the tests of the client, the settings and `maillens check`; the client against a running sign-on service 0.1.3 with a Redis 5.0 (the result once, then "pending"; the log of the service names `maillens`). Not verified for 0.2.7: a Windows sign-in from a browser with the key.
 - **Verified for 0.2.6 (2026-12-14):** the automatic update of `maillens serve` ([docs/auto_update.md](docs/auto_update.md), section 11): the code that comes from the other programs with its tests, the tests of the service under a launcher (its work starts only when a new program is accepted; a retired service lets the port go at once and still answers), the health route, the settings and `check -update`; a rehearsal with real programs against a scratch PostgreSQL and four clients that sent requests all the time: 0.2.6 to 0.2.7 with 2 ms between the old service giving up the port and the new one listening and no failed request (33,672 requests), a broken 0.2.8 taken back with 0.2.7 listening again 94 ms after it ended (the 4 requests that had reached the broken program failed) and not tried again, 16 of 16 checks; 22 changes of the new code each made a test fail (docs/auto_update.md, section 11); `scripts\release.ps1` with a test key (the manifest is the one the program checks); `gofmt`, `go vet` and `go test ./...`, also with a scratch PostgreSQL 18 (`MAILLENS_TEST_PG`).
 - **Not verified for 0.2.6:** a real computer with Outlook and the sync on, the sign-in and Redis across a switch, a share as the release folder, a virus scanner of a server, a reverse proxy in front during a switch. What is listed under "Not verified for 0.2.5" and older, and is not named above, still holds.
 
@@ -378,7 +379,8 @@ A key that is left out keeps its default. A key that this version does not know 
 | `auth.session_hours` | `24` | how long an idle sign-in stays valid (1 to 168) |
 | `auth.password_login` | `true` | the login page asks for an account and a password |
 | `auth.dash_api_url` / `dash_api_salt` | empty | the API of the Dash application including `/api`, and its `api.salt_3`: they check passwords and find the person behind a Windows sign-in |
-| `auth.sso_server` / `sso_salt` | empty | the host of the Windows single sign-on service and its `api.salt_2`; empty: no Windows sign-in |
+| `auth.sso_server` | empty | the host of the Windows single sign-on service; empty: no Windows sign-in |
+| `auth.sso_key` / `sso_salt` | empty | the key of MailLens at that service (since 0.2.7, made there with `scripts/new_key.py maillens`); without a key, the `api.salt_2` of the Dash application, through which the result is then read |
 | `auth.sso_require_same_ip` | `true` | a Windows sign-in only counts for the address it was started from |
 | `auth.users.host` / `port` / `database` / `user` / `password` / `sslmode` / `schema` / `table` | empty / `5432` / `Auth` / empty / empty / `disable` / empty / `T_USER_ALL` | the table of accounts, read only; an empty schema uses the search path of the connection |
 | `auth.redis.host` / `port` / `db` / `password` | empty / `6379` / `0` / empty | where the sessions are kept; an empty host keeps them in memory |
@@ -459,7 +461,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.2.6**（见 `VERSION`）。
+当前版本：**0.2.7**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -559,6 +561,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - `gc`、`dedupe`、`fixsenders`、`hook -dry-run`、`sync`、`serve` 和 `run` 各自用这样的文件和一个不应答的数据库启动：每个都在日志里写一条列出这些键的警告，然后继续走到数据库这一步；`check` 的行（一行 `ok` 和一行 `WARN`，文件读不进来时是 `FAILED`）；
   - 对代码做了 26 处改动，逐一测试（严格解析、列表及其顺序、查看节和列表内部、大小写、标签 `-`、路径、`check` 的那一行和那几行、警告，以及命令打开日志的六个地方各自的警告）：每一处都让测试失败。其中一处起初没被发现（`check` 不输出那几行：测试不会完整运行 `check`，因为它会读取 Outlook），所以把 `check` 读取文件的部分移到一个单独的函数里，并加了测试。
 - **0.2.5 未验证：** 带这种文件完整运行 `maillens check`（它还会读取 Outlook，所以没有运行；它的那几行单独测试过）；真实的回退。"0.2.4 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.2.7 已验证（2026-12-16）：** Windows 登录用 MailLens 自己的 key（`auth.sso_key`）从登录服务读取结果：客户端、设置和 `maillens check` 的测试；客户端对正在运行的登录服务 0.1.3 和 Redis 5.0（结果只给一次，之后是 "pending"；该服务的日志写明是 `maillens`）。0.2.7 未验证：用 key 从浏览器完成一次 Windows 登录。
 - **0.2.6 已验证（2026-12-14）：** `maillens serve` 的自动更新（[docs/auto_update.md](docs/auto_update.md) 第 11 节）：从其他程序搬来的代码及其测试，服务在 launcher 下的测试（新程序被接受后才开始后台工作；被替换的服务立刻让出端口并仍然应答），健康检查接口、设置和 `check -update`；用真实程序连接临时 PostgreSQL、四个客户端一直发请求的演练：0.2.6 换到 0.2.7，旧服务让出端口与新程序开始监听相差 2 毫秒，没有一个请求失败（33,672 个请求）；一个坏的 0.2.8 被退回，它结束后 94 毫秒 0.2.7 重新监听（已到达坏程序的 4 个请求失败），且没有再被尝试，16 项检查全部通过；对新代码做的 22 处改动每一处都让测试失败（docs/auto_update.md 第 11 节）；用测试 key 运行 `scripts\release.ps1`（清单与程序检查的一致）；`gofmt`、`go vet` 和 `go test ./...`，也连接临时的 PostgreSQL 18（`MAILLENS_TEST_PG`）跑过。
 - **0.2.6 未验证：** 装着 Outlook、开着同步的真实电脑，切换时的登录和 Redis，用共享文件夹做发布文件夹，服务器上的杀毒软件，切换时前面有反向代理的情况。"0.2.5 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
@@ -833,7 +836,8 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 | `auth.session_hours` | `24` | 空闲的登录保持有效多久（1 到 168） |
 | `auth.password_login` | `true` | 登录页要求输入账号和口令 |
 | `auth.dash_api_url` / `dash_api_salt` | 空 | Dash 应用的 API（含 `/api`）及其 `api.salt_3`：用来检查口令，以及找出 Windows 登录对应的人 |
-| `auth.sso_server` / `sso_salt` | 空 | Windows 单点登录服务的主机及其 `api.salt_2`；空：没有 Windows 登录 |
+| `auth.sso_server` | 空 | Windows 单点登录服务的主机；空：没有 Windows 登录 |
+| `auth.sso_key` / `sso_salt` | 空 | MailLens 在该服务中的 key（自 0.2.7 起，在那里用 `scripts/new_key.py maillens` 生成）；没有 key 时，是 Dash 应用的 `api.salt_2`，此时结果经由 Dash 应用读取 |
 | `auth.sso_require_same_ip` | `true` | Windows 登录只对发起它的那个地址有效 |
 | `auth.users.host` / `port` / `database` / `user` / `password` / `sslmode` / `schema` / `table` | 空 / `5432` / `Auth` / 空 / 空 / `disable` / 空 / `T_USER_ALL` | 账号表，只读；schema 为空时使用连接的 search path |
 | `auth.redis.host` / `port` / `db` / `password` | 空 / `6379` / `0` / 空 | 会话保存在哪里；host 为空时保存在内存里 |

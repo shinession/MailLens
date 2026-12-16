@@ -77,7 +77,7 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *aut
 		Throttles:        stores.Throttles,
 	}
 	if a.SSOServer != "" {
-		sso, err := dashapi.NewSSO(a.SSOServer, a.SSOSalt, 10*time.Second)
+		sso, err := newSSO(a)
 		if err != nil {
 			return nil, fmt.Errorf("the Windows sign-in (auth.sso_server): %w", err)
 		}
@@ -85,7 +85,15 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *aut
 	}
 	stack.Service = auth.NewService(set)
 	stack.People = users
-	log.Info("the sign-in is on", "password", a.PasswordLogin, "windows_sso", a.SSOServer != "", "sessions_in_redis", stores.Shared,
+	log.Info("the sign-in is on", "password", a.PasswordLogin, "windows_sso", a.SSOServer != "", "sso_key", a.SSOKey != "", "sessions_in_redis", stores.Shared,
 		"session_hours", a.SessionHours, "base_path", cfg.Web.BasePath)
 	return stack, nil
+}
+
+// newSSO is the client of the Windows sign-on service: with the key of MailLens there, or through the Dash application.
+func newSSO(a config.Auth) (*dashapi.SSOClient, error) {
+	if a.SSOKey != "" {
+		return dashapi.NewSSOWithKey(a.SSOServer, a.SSOKey, 10*time.Second)
+	}
+	return dashapi.NewSSO(a.SSOServer, a.SSOSalt, 10*time.Second)
 }

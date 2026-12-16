@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -137,12 +138,12 @@ func TestSSOResultWrongTypedFieldsAreUnreadable(t *testing.T) {
 		"not a dict": pickled("\x80\x02]."),
 	}
 	for name, raw := range cases {
-		if _, err := parseSSOResult(raw); !errors.Is(err, ErrSSOUnreadable) {
+		if _, err := parseSSOResult(raw, false); !errors.Is(err, ErrSSOUnreadable) {
 			t.Errorf("%s: want ErrSSOUnreadable, got %v", name, err)
 		}
 	}
 	good, _ := hex.DecodeString(pythonSSOResult)
-	if _, err := parseSSOResult(good); err != nil {
+	if _, err := parseSSOResult(good, false); err != nil {
 		t.Fatalf("the good vector must parse: %v", err)
 	}
 }
@@ -256,6 +257,101 @@ func TestVerifyUser(t *testing.T) {
 	status.Store(500)
 	if err := c.VerifyUser(context.Background(), "AB12C34", "x"); err == nil || errors.Is(err, ErrBadCredentials) {
 		t.Errorf("a server error is not a wrong password: %v", err)
+	}
+}
+
+// signOnWithKey is a sign-on service that gives out results for a key (SSO 0.1.3).
+func signOnWithKey(t *testing.T, status int, reply string) (*SSOClient, *atomic.Int32) {
+	t.Helper()
+	calls := &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodPost || r.URL.Path != "/sso/api/result" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("unexpected request %s %s %q", r.Method, r.URL.Path, r.Header.Get("Content-Type"))
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer sso_the-key-of-maillens" {
+			t.Errorf("Authorization %q", got)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || !ssoToken.MatchString(body["token"]) {
+			t.Errorf("body %v %v", body, err)
+		}
+		if status == http.StatusTemporaryRedirect {
+			w.Header().Set("Location", "/somewhere")
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewSSOWithKey(srv.URL, " sso_the-key-of-maillens ", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, calls
+}
+
+func TestSSOResultWithAKey(t *testing.T) {
+	// the answer of the service, as json.dumps writes it
+	c, calls := signOnWithKey(t, 200, `{"status":"ok","windows_user":"CO\\AB12C34","ee_code":"AB12C34","ip":"10.1.2.3","ts":1700000123.456}`)
+	res, err := c.Result(context.Background(), goodToken)
+	if err != nil || calls.Load() != 1 {
+		t.Fatal(err, calls.Load())
+	}
+	if res.Status != "ok" || res.ECode != "AB12C34" || res.WindowsUser != `CO\AB12C34` || res.IP != "10.1.2.3" || res.At.Unix() != 1700000123 {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestSSOPendingWithAKey(t *testing.T) {
+	c, calls := signOnWithKey(t, 200, `{"status":"pending"}`)
+	if _, err := c.Result(context.Background(), goodToken); !errors.Is(err, ErrSSOPending) {
+		t.Errorf("want ErrSSOPending, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("%d calls", calls.Load())
+	}
+}
+
+func TestSSOErrorsWithAKey(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		reply  string
+		calls  int32
+		want   error
+		says   string
+	}{
+		{401, `{"status":"error","message":"unknown key"}`, 1, ErrSSOUnavailable, "auth.sso_key"},
+		{404, `{"detail":"Not Found"}`, 1, ErrSSOUnavailable, "0.1.3"},
+		{405, `{"detail":"Method Not Allowed"}`, 1, ErrSSOUnavailable, "0.1.3"},
+		{307, ``, 1, ErrSSOUnavailable, "auth.sso_server"}, // not followed: the key is for the sign-on service only
+		{400, ``, 1, ErrSSOUnavailable, "400"},
+		{503, ``, 2, ErrSSOUnavailable, "503"},
+		{200, `<html>proxy error</html>`, 1, ErrSSOUnreadable, ""},
+		{200, `["ok"]`, 1, ErrSSOUnreadable, ""},
+		{200, `{"ee_code":"AB12C34"}`, 1, ErrSSOUnreadable, "status"},
+		{200, `{"status":"ok","ee_code":7}`, 1, ErrSSOUnreadable, "ee_code"},
+		{200, `{"status":"ok","ee_code":"AB\n12"}`, 1, ErrSSOUnreadable, "ee_code"},
+		{200, `{"status":"ok","ts":"now"}`, 1, ErrSSOUnreadable, "ts"},
+	} {
+		c, calls := signOnWithKey(t, tc.status, tc.reply)
+		_, err := c.Result(context.Background(), goodToken)
+		if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.says) || calls.Load() != tc.calls {
+			t.Errorf("%d %s: %v after %d calls", tc.status, tc.reply, err, calls.Load())
+		}
+		if strings.Contains(err.Error(), "the-key-of-maillens") {
+			t.Errorf("the key must not be in the error: %v", err)
+		}
+	}
+}
+
+func TestNewSSOWithKeyRefusesWhatIsNoKey(t *testing.T) {
+	for _, key := range []string{"", "   ", "short", "sso_with a space in it", "sso_with\r\nHeader: x", "sso_schl\u00fcssel-mit-umlaut"} {
+		if _, err := NewSSOWithKey("sso.example.local", key, 0); err == nil {
+			t.Errorf("%q must be refused", key)
+		}
+	}
+	if _, err := NewSSOWithKey("", "sso_the-key-of-maillens", 0); err == nil {
+		t.Error("a host is needed")
 	}
 }
 

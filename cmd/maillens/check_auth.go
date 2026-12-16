@@ -116,13 +116,14 @@ func checkDashAPI(ctx context.Context, a config.Auth, row rowFunc) bool {
 }
 
 // checkSSO asks the Windows sign-on service for the result of a token that was never issued. A service that knows the
-// signature answers "pending" or "expired" to that; one that does not know it answers 401. Nobody is signed in by it.
+// key or the signature answers "pending" or "expired" to that; one that does not know it answers 401. Nobody is signed in
+// by it.
 func checkSSO(ctx context.Context, a config.Auth, row rowFunc) bool {
 	if a.SSOServer == "" {
 		row("Windows SSO", "ok", "off: auth.sso_server is not set, the login page asks for an account and a password")
 		return true
 	}
-	client, err := dashapi.NewSSO(a.SSOServer, a.SSOSalt, 10*time.Second)
+	client, err := newSSO(a)
 	if err != nil {
 		row("Windows SSO", "FAILED", err.Error())
 		return false
@@ -138,10 +139,18 @@ func checkSSO(ctx context.Context, a config.Auth, row rowFunc) bool {
 	switch {
 	case err == nil, errors.Is(err, dashapi.ErrSSOPending):
 		// a status such as "expired" or "no_user" is an answer too: the service is there and accepts the signature
-		row("Windows SSO", "ok", "the sign-on service answers"+statusNote(res.Status))
+		how := ", asked with auth.sso_key"
+		if a.SSOKey == "" {
+			how = ", asked through the Dash application with auth.sso_salt, which every program shares: auth.sso_key is the key of MailLens alone"
+		}
+		row("Windows SSO", "ok", "the sign-on service answers"+statusNote(res.Status)+how)
 		return true
 	case errors.Is(err, dashapi.ErrSSOUnavailable):
-		row("Windows SSO", "FAILED", err.Error()+" (check auth.sso_server and auth.sso_salt)")
+		secret := "auth.sso_key"
+		if a.SSOKey == "" {
+			secret = "auth.sso_salt"
+		}
+		row("Windows SSO", "FAILED", err.Error()+" (check auth.sso_server and "+secret+")")
 	default:
 		row("Windows SSO", "FAILED", err.Error()+": auth.sso_server may not be the sign-on service")
 	}

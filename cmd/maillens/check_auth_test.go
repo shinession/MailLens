@@ -194,6 +194,30 @@ func TestTheCheckAsksTheSignOnService(t *testing.T) {
 	}
 }
 
+func TestTheCheckAsksTheSignOnServiceWithTheKey(t *testing.T) {
+	const key = "sso_the-key-of-maillens"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/sso/api/result" {
+			t.Errorf("asked %s", req.URL.Path)
+		}
+		if req.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"pending"}`))
+	}))
+	defer srv.Close()
+	var r report
+	if !checkSSO(context.Background(), config.Auth{SSOServer: srv.URL, SSOKey: key, SSOSalt: "not used"}, r.row) || !r.has("Windows SSO", "ok") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_key") {
+		t.Errorf("the right key: %s", r.text())
+	}
+	r = report{}
+	if checkSSO(context.Background(), config.Auth{SSOServer: srv.URL, SSOKey: "sso_another-key-entirely"}, r.row) || !r.has("Windows SSO", "FAILED") ||
+		!strings.Contains(r.detail("Windows SSO"), "auth.sso_key") || strings.Contains(r.text(), "another-key") {
+		t.Errorf("a wrong key is named, never shown: %s", r.text())
+	}
+}
+
 func TestTheCheckConnectsToRedisOrSaysTheSessionsAreInMemory(t *testing.T) {
 	var r report
 	if !checkSessionStore(context.Background(), config.Auth{}, r.row) || !r.has("Redis", "warn") || !strings.Contains(r.detail("Redis"), "memory") {

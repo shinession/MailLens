@@ -86,7 +86,7 @@ func TestValidateRejectsAnIncompleteSignIn(t *testing.T) {
 		"api address ftp":           func(c *Config) { c.Auth.DashAPIURL = "ftp://dash.example.com/api" },
 		"api address with a query":  func(c *Config) { c.Auth.DashAPIURL = "http://dash.example.com/api?x=1" },
 		"no api salt":               func(c *Config) { c.Auth.DashAPISalt = "  " },
-		"sso without its salt":      func(c *Config) { c.Auth.SSOSalt = "" },
+		"sso without key and salt":  func(c *Config) { c.Auth.SSOSalt = "" },
 		"no users host":             func(c *Config) { c.Auth.Users.Host = "" },
 		"users port 0":              func(c *Config) { c.Auth.Users.Port = 0 },
 		"no users database":         func(c *Config) { c.Auth.Users.Database = "" },
@@ -121,6 +121,11 @@ func TestValidateRejectsAnIncompleteSignIn(t *testing.T) {
 	c.Auth.Users.Schema, c.Auth.Users.Table = "auth", "t_user_all"
 	if err := c.Validate(); err != nil {
 		t.Errorf("a schema and a lower case table: %v", err)
+	}
+	c = enabledConfig()
+	c.Auth.SSOKey, c.Auth.SSOSalt = "sso_the-key-of-maillens", ""
+	if err := c.Validate(); err != nil {
+		t.Errorf("with a key the salt is not needed: %v", err)
 	}
 	// the sign-in settings are only judged when the sign-in is on
 	d := Default()
@@ -250,7 +255,7 @@ func TestTheExampleFileListsTheSignInKeys(t *testing.T) {
 	text := string(data)
 	for _, key := range []string{
 		`"auth"`, `"enabled"`, `"owner_email"`, `"session_hours"`, `"password_login"`, `"dash_api_url"`, `"dash_api_salt"`,
-		`"sso_server"`, `"sso_salt"`, `"sso_require_same_ip"`, `"users"`, `"table"`, `"redis"`,
+		`"sso_server"`, `"sso_key"`, `"sso_salt"`, `"sso_require_same_ip"`, `"users"`, `"table"`, `"redis"`,
 		`"base_path"`, `"trusted_proxies"`, `"allowed_hosts"`, `"photo_url_template"`,
 	} {
 		if !strings.Contains(text, key) {

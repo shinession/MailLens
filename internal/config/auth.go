@@ -33,9 +33,11 @@ type Auth struct {
 	// used to check a password and to find the person behind an employee code.
 	DashAPIURL  string `json:"dash_api_url"`
 	DashAPISalt string `json:"dash_api_salt"`
-	// SSOServer is the host of the Windows single sign-on service, SSOSalt is the api.salt_2 of its result endpoint.
-	// Without SSOServer the page offers no Windows sign-in.
+	// SSOServer is the host of the Windows single sign-on service, SSOKey the key of MailLens there. Without a key the
+	// results are read through the Dash application, and SSOSalt is the api.salt_2 of its result endpoint. Without
+	// SSOServer the page offers no Windows sign-in.
 	SSOServer string `json:"sso_server"`
+	SSOKey    string `json:"sso_key"`
 	SSOSalt   string `json:"sso_salt"`
 	// SSORequireSameIP refuses a Windows sign-in whose result was recorded for another address than the one that started
 	// it. It is what stops a sign-in being forced on somebody else.
@@ -105,6 +107,7 @@ func (c *Config) normalizeWebAndAuth() {
 	a.OwnerEmail = strings.ToLower(strings.TrimSpace(a.OwnerEmail))
 	a.DashAPIURL = strings.TrimSpace(a.DashAPIURL)
 	a.SSOServer = strings.TrimSpace(a.SSOServer)
+	a.SSOKey = strings.TrimSpace(a.SSOKey)
 	a.Users.Host = strings.TrimSpace(a.Users.Host)
 	a.Users.Schema = strings.TrimSpace(a.Users.Schema)
 	a.Users.Table = strings.TrimSpace(a.Users.Table)
@@ -218,8 +221,8 @@ func (c *Config) validateAuth() error {
 	if strings.TrimSpace(a.DashAPISalt) == "" {
 		return errors.New("auth.dash_api_salt is empty: it is the api.salt_3 of the Dash application")
 	}
-	if a.SSOServer != "" && strings.TrimSpace(a.SSOSalt) == "" {
-		return errors.New("auth.sso_salt is empty: it is the api.salt_2 of the Dash application, needed for the Windows sign-in")
+	if a.SSOServer != "" && a.SSOKey == "" && strings.TrimSpace(a.SSOSalt) == "" {
+		return errors.New("auth.sso_key is empty: it is the key of MailLens at the Windows sign-on service, needed for the Windows sign-in (or auth.sso_salt, the api.salt_2 of the Dash application)")
 	}
 	u := a.Users
 	switch {

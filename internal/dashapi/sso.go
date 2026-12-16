@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5" // #nosec G501 -- the Python API defines this request signature; it is not a password hash
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,14 +50,32 @@ var ssoToken = regexp.MustCompile(`^[a-z0-9]{16,40}$`) // the shape the Python f
 
 const maxSSOText = 254 // runes of a text the sign-on service stored
 
-// SSOClient reads sign-on results from the backend that sits next to the sign-on service (route
-// /api/sso_result/<anything>, the one the Dash application uses). Reading a result deletes it there:
-// a result can be used once.
+// SSOClient reads sign-on results: with a key from the sign-on service itself (route /sso/api/result, version 0.1.3 or
+// later), without one from the backend that sits next to it (route /api/sso_result/<anything>, signed with api.salt_2,
+// which every program shares). Reading a result deletes it there: a result can be used once.
 type SSOClient struct {
 	origin string // http://host[:port]
+	key    string // the key of this program at the sign-on service; "" reads through the backend
 	salt   string // api.salt_2
 	hc     *http.Client
 	now    func() time.Time
+}
+
+var keyText = regexp.MustCompile(`^[!-~]{16,200}$`) // printable ASCII without spaces, so it fits a header
+
+// NewSSOWithKey returns a client that reads the results from the sign-on service with a key of this program.
+func NewSSOWithKey(host, key string, timeout time.Duration) (*SSOClient, error) {
+	origin, err := SSOOrigin(host)
+	if err != nil {
+		return nil, err
+	}
+	if key = strings.TrimSpace(key); !keyText.MatchString(key) {
+		return nil, errors.New("auth.sso_key is empty or has characters that no key has")
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	return &SSOClient{origin: origin, key: key, hc: &http.Client{Timeout: timeout, CheckRedirect: noRedirect}, now: time.Now}, nil
 }
 
 // NewSSO returns a client for the sign-on service at host (a host name, host:port or http(s)://host[:port]).
@@ -119,14 +138,35 @@ func (c *SSOClient) Result(ctx context.Context, token string) (SSOResult, error)
 	return out, err
 }
 
+// request is the question for the result of a token, to the sign-on service or to the backend.
+func (c *SSOClient) request(ctx context.Context, token string) (*http.Request, error) {
+	path, kind := "/sso/api/result", "application/json"
+	body, err := json.Marshal(map[string]string{"token": token})
+	if c.key == "" {
+		path, kind = "/api/sso_result/anything", "text/plain"
+		body, err = pyobj.EncodeStrings(map[string]string{"method": "get", "func": "sso_result", "sso_token": token}), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.origin+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", kind)
+	if c.key == "" {
+		req.Header.Set("Authorization", SSOSignature(c.salt, c.now()))
+	} else {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
+	return req, nil
+}
+
 func (c *SSOClient) resultOnce(ctx context.Context, token string) (SSOResult, bool, error) {
-	body := pyobj.EncodeStrings(map[string]string{"method": "get", "func": "sso_result", "sso_token": token})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.origin+"/api/sso_result/anything", bytes.NewReader(body))
+	req, err := c.request(ctx, token)
 	if err != nil {
 		return SSOResult{}, false, err
 	}
-	req.Header.Set("Content-Type", "text/plain")
-	req.Header.Set("Authorization", SSOSignature(c.salt, c.now()))
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return SSOResult{}, true, fmt.Errorf("%w: %v", ErrSSOUnavailable, err)
@@ -138,24 +178,37 @@ func (c *SSOClient) resultOnce(ctx context.Context, token string) (SSOResult, bo
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
-	case http.StatusUnauthorized: // the signature of the last hour: asked again once
+	case http.StatusUnauthorized: // the signature of the last hour: asked again once; a key does not get right by asking again
+		if c.key != "" {
+			return SSOResult{}, false, fmt.Errorf("%w: the sign-on service does not know the key of this program (auth.sso_key)", ErrSSOUnavailable)
+		}
 		return SSOResult{}, true, fmt.Errorf("%w: the sign-on endpoint rejected the request signature", ErrSSOUnavailable)
 	case http.StatusForbidden:
 		return SSOResult{}, true, fmt.Errorf("%w: the sign-on endpoint is rate limiting this host", ErrSSOUnavailable)
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		return SSOResult{}, false, fmt.Errorf("%w: the sign-on endpoint answered with a redirect (status %d), which is not followed: set auth.sso_server to the address it points to", ErrSSOUnavailable, resp.StatusCode)
 	default:
-		return SSOResult{}, false, fmt.Errorf("%w: the sign-on endpoint answered status %d", ErrSSOUnavailable, resp.StatusCode)
+		if c.key != "" && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
+			return SSOResult{}, false, fmt.Errorf("%w: the sign-on service gives out no results (it needs version 0.1.3 or later), status %d", ErrSSOUnavailable, resp.StatusCode)
+		}
+		return SSOResult{}, c.key != "" && resp.StatusCode >= 500, fmt.Errorf("%w: the sign-on endpoint answered status %d", ErrSSOUnavailable, resp.StatusCode)
 	}
 	if len(raw) > 64<<10 {
 		return SSOResult{}, false, fmt.Errorf("%w: the answer is too large", ErrSSOUnreadable)
 	}
-	res, err := parseSSOResult(raw)
+	res, err := parseSSOResult(raw, c.key != "")
 	return res, false, err
 }
 
-func parseSSOResult(raw []byte) (SSOResult, error) {
-	v, err := pyobj.Decode(raw)
+// parseSSOResult reads an answer: JSON from the sign-on service, a compressed pickle from the backend.
+func parseSSOResult(raw []byte, isJSON bool) (SSOResult, error) {
+	var v any
+	var err error
+	if isJSON {
+		err = json.Unmarshal(raw, &v)
+	} else {
+		v, err = pyobj.Decode(raw)
+	}
 	if err != nil {
 		return SSOResult{}, fmt.Errorf("%w: %v", ErrSSOUnreadable, err)
 	}
