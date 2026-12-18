@@ -42,6 +42,9 @@ Commands:
   hook       try the notice of unread mail: hook -test sends a test mail through the mail server of smtp, hook -dry-run
              checks the unread mail once and sends nothing (the notice itself runs inside serve when
              hooks.unread_notify.enabled is true)
+  copyindex  copy the whole index from the database and schema of another settings file into the ones of this one
+             (copyindex -from <source settings> [-config <target settings>]): only a report; -apply copies, into
+             a new or empty schema, in one transaction; the attachment files stay where they are
   search     search from the command line
   status     show what the index holds and how the last sync went
   version    print the version
@@ -83,6 +86,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdFixSenders(rest, stdout, stderr)
 	case "hook":
 		return cmdHook(rest, stdout, stderr)
+	case "copyindex":
+		return cmdCopyIndex(rest, stdout, stderr)
 	case "search":
 		return cmdSearch(rest, stdout, stderr)
 	case "status":

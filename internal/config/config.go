@@ -427,7 +427,11 @@ func checkListen(listen string) error {
 
 // DSN returns the whole database target as ONE connection string. Parse this string and nothing else: patching the
 // host or port of an already parsed configuration leaves the fallback list of the driver on the defaults.
-func (p Postgres) DSN() string {
+func (p Postgres) DSN() string { return p.DSNFor("maillens") }
+
+// DSNFor is DSN with another application name, which the server shows for the connections in pg_stat_activity
+// (copyindex uses its own, so that it can tell the connections of a running maillens from its own).
+func (p Postgres) DSNFor(app string) string {
 	u := url.URL{
 		Scheme: "postgres",
 		Host:   net.JoinHostPort(p.Host, strconv.Itoa(p.Port)),
@@ -440,7 +444,7 @@ func (p Postgres) DSN() string {
 	}
 	q := url.Values{}
 	q.Set("sslmode", p.SSLMode)
-	q.Set("application_name", "maillens")
+	q.Set("application_name", app)
 	q.Set("connect_timeout", "10")
 	u.RawQuery = q.Encode()
 	return u.String()

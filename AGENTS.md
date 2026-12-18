@@ -40,6 +40,7 @@ Do not hard-code credentials, hosts, ports, paths or addresses. Settings come fr
 - Deleting from the index is guarded (section 7 of `docs/design.md`): keep the safeguards when changing the sync. The watermarks of a folder are only moved by a run that saw and applied everything (section 5).
 - Only two things remove a stored message: the mirroring of a sync (behind its safeguards) and `maillens dedupe -apply` (a report first, the same safeguard, the lock of the sync, one transaction, and only a copy of a mail that another message holds completely: "The same mail twice" in `docs/design.md`). Do not add a third without the same care, and do not make either run by itself: a sync never touches what it has stored already (leaving out an item that it does not hold yet, `Engine.dropDuplicates` and `Engine.dropTwins`, is not removing).
 - One schema holds one mailbox (section 8 of `docs/design.md`): keep the check (`BindMailbox`) in front of every sync.
+- `maillens copyindex` (`internal/store/pg/copy.go`) copies an index into another database or schema: a report first, `-apply` only into a new or empty schema, the target created and filled in one transaction, the source read in one snapshot under the locks of its sync and its notices and never changed, and a refusal when the target database already holds the same mailbox (10.35). A migration that adds a table adds it to `copyOrder` too (`TestCopyOrderNamesEveryTable` fails until it does).
 
 ## 5. Testing and Verification
 
@@ -262,6 +263,10 @@ Measured against a real mailbox (counts only: no name, address or text): of 2,22
 
 `maillens serve` with `update.enabled` (docs/auto_update.md; the code is `internal/selfupdate`, copied from two other programs of the author, and `cmd/maillens/update.go`). (1) The launcher opens no port and no database, and never replaces itself; it talks to the service over the standard input (one command a line) and output (one JSON object a line with an `event` key; every other line of the service is passed through to the console), so `serve` must not print such a JSON line. (2) A service that took the port over starts the sync and the notice only on `confirmed`, and a retired one stops them: never let both run in two processes. (3) The health route (`<base>/api/health`) is outside the sign-in and the Host check and says the status and the version only. (4) `check -update` is what a new program has to pass before it is put in place: it must not touch Outlook and must not change anything. (5) A release is accepted only with a manifest signed with `update.hmac_key` and a program next to it; the key never reaches a log, a test output or the package. (6) A retired service waits for its kept connections up to the idle timeout of the web server (2 minutes): a test of the retirement needs a short idle timeout, or it waits. (7) After a successful exchange the downloaded `maillens.new.exe` is removed; the copy that took the place of `maillens.exe` is made by `PrepareNext` because a virus scanner or a folder window may hold the downloaded file. (8) A rehearsal with real programs (two builds that differ by `-ldflags "-X maillens/internal/version.Version=..."`, a stand-in broken program, a scratch PostgreSQL, clients that send requests all the time) is how a change of the switch is verified: unit tests do not show a refused connection.
 
+### 10.35 Copying an index: what PostgreSQL does not say
+
+(1) `CREATE SCHEMA IF NOT EXISTS` checks the CREATE privilege on the database before it looks whether the schema exists: a user that an administrator gave a schema (and no CREATE on the database) is refused by it. `migrateTx` therefore creates the schema only when it does not exist (0.2.8; before, `migrate`, `sync` and `serve` failed on such a schema). (2) A name in a schema without USAGE (`to_regclass('"s"."t"')`, a cast to `regclass`) is an error, not a NULL: look another schema up through `pg_class` and `has_schema_privilege`, as the check for the same mailbox does. (3) COPY cannot write a generated column (`message.search`): the columns come from `pg_attribute` without `attgenerated`, and the target computes the column. (4) The ids are copied, so the sequences are set with `setval` to the position of the source (`last_value`, `is_called`), which can be ahead of the highest id. (5) The checks of the numbers of rows (the rows COPY wrote, the rows the target holds before the commit) cannot be reached with data: `TestCopyIndexChecksTheRowsItWrote` gives the tables of the new schema triggers through an event trigger of the scratch database.
+
 ---
 
 # 中文
@@ -298,6 +303,7 @@ Measured against a real mailbox (counts only: no name, address or text): of 2,22
 - 从索引里删除是有保护的（`docs/design.md` 第 7 节）：修改同步逻辑时要保留这些保护。文件夹的水位线只有在一次运行看全并应用完之后才会移动（第 5 节）。
 - 只有两件事会删除已存储的邮件：同步的镜像删除（受它的保护措施约束），以及 `maillens dedupe -apply`（先出报告、同一套保护措施、同步的锁、一个事务，并且只删除另一条记录完整持有的那封邮件的副本：`docs/design.md` 的"同一封邮件出现两次"）。不要在没有同样谨慎的情况下加第三种，也不要让其中任何一种自己运行：同步绝不会去动它已经存储的邮件（漏掉一个它还没有的项目，`Engine.dropDuplicates` 和 `Engine.dropTwins`，不算删除）。
 - 一个 schema 只放一个邮箱（`docs/design.md` 第 8 节）：每次同步之前都要保留这项检查（`BindMailbox`）。
+- `maillens copyindex`（`internal/store/pg/copy.go`）把一个索引复制到另一个数据库或 schema：先出报告；`-apply` 只往新的或空的 schema 里复制；目标在一个事务里创建并填好；源在持有它的同步锁和通知锁的情况下用一个快照读取，并且从不被改动；目标数据库里已经有同一个邮箱时拒绝（10.35）。新增表的迁移也要把表加进 `copyOrder`（不加的话 `TestCopyOrderNamesEveryTable` 会失败）。
 
 ## 5. 测试与验证
 
@@ -519,3 +525,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的副本�
 ### 10.34 自动更新：它必须保持什么样子
 
 开启 `update.enabled` 的 `maillens serve`（docs/auto_update.md；代码在 `internal/selfupdate`（从作者的另外两个程序复制而来）和 `cmd/maillens/update.go`）。（1）launcher 不打开端口也不连数据库，从不替换自己；它通过服务的标准输入（每行一个命令）和标准输出（每行一个带 `event` 键的 JSON 对象；服务输出的其他行会原样转到控制台）与服务对话，所以 `serve` 不能打印这样的 JSON 行。（2）接管端口的服务只在收到 `confirmed` 时才开始同步和通知，被替换的服务会停掉它们：绝不能让两个进程同时运行它们。（3）健康检查接口（`<base>/api/health`）不在登录和 Host 检查之内，只返回状态和版本。（4）`check -update` 是新程序在放到位之前必须通过的检查：它不能碰 Outlook，也不能改动任何东西。（5）只接受清单用 `update.hmac_key` 签了名、程序就在清单旁边的发布；这把 key 绝不能出现在日志、测试输出或发布包里。（6）被替换的服务会等它保持着的连接，最长到网页服务器的空闲超时（2 分钟）：测试替换时要设一个很短的空闲超时，否则会一直等。（7）交换成功后会删掉下载的 `maillens.new.exe`；取代 `maillens.exe` 的副本由 `PrepareNext` 生成，因为杀毒软件或文件夹窗口可能占着下载的文件。（8）修改切换过程后，要用真实程序演练来验证（两个只用 `-ldflags "-X maillens/internal/version.Version=..."` 区分版本的构建、一个替身坏程序、临时 PostgreSQL、一直发请求的客户端）：单元测试看不出被拒绝的连接。
+
+### 10.35 复制索引：PostgreSQL 不会告诉你的事
+
+（1）`CREATE SCHEMA IF NOT EXISTS` 先检查数据库上的 CREATE 权限，再看 schema 是否存在：管理员给了一个 schema（但没有数据库 CREATE 权限）的用户会被它拒绝。所以 `migrateTx` 只在 schema 不存在时才创建它（0.2.8；之前 `migrate`、`sync` 和 `serve` 遇到这样的 schema 会失败）。（2）没有 USAGE 权限的 schema 里的名字（`to_regclass('"s"."t"')`、转换成 `regclass`）会报错，而不是返回 NULL：查看别的 schema 要通过 `pg_class` 和 `has_schema_privilege`，检查同一个邮箱时就是这样做的。（3）COPY 不能写生成列（`message.search`）：列取自 `pg_attribute` 中不带 `attgenerated` 的那些，由目标重新计算这一列。（4）id 是原样复制的，所以要用 `setval` 把序列设到源的位置（`last_value`、`is_called`），它可能比最大的 id 还靠前。（5）行数的检查（COPY 写入的行数、提交前目标里的行数）用数据触发不到：`TestCopyIndexChecksTheRowsItWrote` 通过临时库的事件触发器给新 schema 的表加上触发器。

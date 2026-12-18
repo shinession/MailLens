@@ -185,6 +185,8 @@ A schema belongs to one mailbox, so that the mail of two people (or of two accou
 
 Without a primary mailbox in `outlook.stores` there is no mailbox to bind: nothing then stops another mailbox from using the schema, and `check` warns. When the display name of the mailbox changes in Outlook, the store key changes with it: the messages of the old key look gone (the mass deletion safeguard refuses) and the check refuses the new name; rename the store keys in the table, or use a new schema.
 
+An index is moved to another database or schema with `maillens copyindex` (`internal/store/pg/copy.go`, README "Moving an index to another database or schema"), and the binding moves with it: the table `mailbox` is copied with the rest, so the next sync from the same Outlook goes on where the old one stopped. Before it copies, it looks for the same mailbox in the other schemas of the target database that it may read (the table `mailbox`, or the store keys of the messages of a schema from before the binding) and refuses when it finds it: the source is then most likely a copy of that index (a test database that was refreshed from the production database) or was copied before. It copies only into a new or empty schema, creates and fills it in one transaction (the migrations of this version, then COPY table by table in the order of `copyOrder`, the positions of the sequences, and a count of every table before the commit), and reads the source in one snapshot (`REPEATABLE READ`, read only) while it holds the locks of the sync and of the notices of the source schema. The attachment files stay in their folder.
+
 ## 9. The background sync of `serve`
 
 `maillens serve` opens the page and, with `sync.background` (default on) and without `-no-sync`, starts a thread that syncs every `sync.interval_minutes` after the end of the previous run. `run` is the old name of `serve`. The port is opened first, so that a port in use is reported at once.
@@ -508,6 +510,8 @@ Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判
 一个 schema 只属于一个邮箱，这样两个人（或两个账户）的邮件绝不会在搜索页上混在一起，一方的同步也绝不会删掉另一方的邮件。第一次同步把 schema 绑定到它所读取的 Outlook 的主邮箱（store key `mailbox:<名字>`，保存在 `mailbox` 表里）。绑定功能出现之前的 schema，属于它里面邮件所属的那个邮箱。之后每次运行在读取任何东西之前先检查：如果这个 Outlook 的主邮箱是另一个，运行会带着一条同时说出两者的错误停止，并建议一个 schema 名（`mb_<名字>`，例如 `mb_jane_doe_example_com`）；`maillens check` 说的是同样的话，`maillens status` 显示邮箱。这项检查不受 `-store` 影响：配置文件里的数据文件属于该配置文件所在的邮箱。要索引另一个邮箱，在另一份配置里使用另一个 schema（`postgres.schema`）；各 schema 可以放在同一个数据库里。
 
 `outlook.stores` 里没有主邮箱时，就没有可绑定的邮箱：这时没有任何东西阻止另一个邮箱使用这个 schema，`check` 会给出警告。Outlook 里邮箱的显示名变了，store key 也会跟着变：旧 key 的邮件看起来像是消失了（大批量删除保护会拒绝），检查也会拒绝新名字；请改表里的 store key，或者使用新的 schema。
+
+用 `maillens copyindex`（`internal/store/pg/copy.go`，README 的"把索引搬到另一个数据库或 schema"）可以把索引搬到另一个数据库或 schema，绑定也跟着一起搬：`mailbox` 表和其他表一起复制，所以同一个 Outlook 的下一次同步会从旧的停下的地方接着做。复制之前，它会在目标数据库里它能读的其他 schema 中找同一个邮箱（`mailbox` 表，或者绑定出现之前的 schema 里邮件的 store key），找到就拒绝：这时源多半是那个索引的副本（从生产库刷新过来的测试库），或者以前已经复制过。它只往新的或空的 schema 里复制，在一个事务里创建并填好（先跑本版本的迁移，再按 `copyOrder` 的顺序逐表 COPY，设置序列的位置，提交前清点每张表的行数），并在持有源 schema 的同步锁和通知锁的情况下用一个快照（`REPEATABLE READ`，只读）读取源。附件文件留在原来的文件夹里。
 
 ## 9. `serve` 的后台同步
 

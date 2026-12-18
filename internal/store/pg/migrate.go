@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // searchExpr is the text search column. The subject weighs most, then the sender, then the recipients and attachment
@@ -177,6 +179,22 @@ var migrations = [][]string{
 // Migrate creates the schema and the tables, or brings them up to date. It is safe to run again and to run from
 // two programs at once.
 func (d *DB) Migrate(ctx context.Context) error {
+	if err := d.checkServerVersion(ctx); err != nil {
+		return err
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := d.migrateTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// checkServerVersion refuses a server that cannot hold the tables (the search column is a generated column).
+func (d *DB) checkServerVersion(ctx context.Context) error {
 	var vnum string
 	if err := d.pool.QueryRow(ctx, `SHOW server_version_num`).Scan(&vnum); err != nil {
 		return fmt.Errorf("read the server version: %w", err)
@@ -184,16 +202,25 @@ func (d *DB) Migrate(ctx context.Context) error {
 	if n, _ := strconv.Atoi(vnum); n < 120000 {
 		return fmt.Errorf("PostgreSQL 12 or newer is required (generated columns), the server reports %s", vnum)
 	}
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return nil
+}
+
+// migrateTx is Migrate inside a transaction of the caller, which commits it (copyindex creates the tables and fills them
+// in one transaction). It takes the lock of the migration of the schema, which the transaction holds until its end.
+func (d *DB) migrateTx(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, d.schema+"/migrate"); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, d.q(`CREATE SCHEMA IF NOT EXISTS {s}`)); err != nil {
-		return fmt.Errorf("create schema %s (the database user needs the CREATE privilege on the database, or the schema must exist): %w", d.schema, err)
+	// CREATE SCHEMA IF NOT EXISTS checks the CREATE privilege on the database before it looks whether the schema exists,
+	// so a schema that an administrator made for a user without that privilege must not be created again.
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)`, d.schema).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		if _, err := tx.Exec(ctx, d.q(`CREATE SCHEMA IF NOT EXISTS {s}`)); err != nil {
+			return fmt.Errorf("create schema %s (the database user needs the CREATE privilege on the database, or the schema must exist): %w", d.schema, err)
+		}
 	}
 	if _, err := tx.Exec(ctx, d.q(`CREATE TABLE IF NOT EXISTS {s}.schema_version (version integer NOT NULL)`)); err != nil {
 		return err
@@ -217,7 +244,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 		}
 		d.log.Info("database migrated", "schema", d.schema, "version", v)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // SchemaVersion returns the applied schema version, 0 when the schema has not been created yet.

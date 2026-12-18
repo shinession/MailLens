@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.2.7** (see `VERSION`).
+Current version: **0.2.8** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -107,6 +107,11 @@ Current version: **0.2.7** (see `VERSION`).
 - **Verified for 0.2.7 (2026-12-16):** the Windows sign-in reads its result from the sign-on service with a key of MailLens (`auth.sso_key`): the tests of the client, the settings and `maillens check`; the client against a running sign-on service 0.1.3 with a Redis 5.0 (the result once, then "pending"; the log of the service names `maillens`). Not verified for 0.2.7: a Windows sign-in from a browser with the key.
 - **Verified for 0.2.6 (2026-12-14):** the automatic update of `maillens serve` ([docs/auto_update.md](docs/auto_update.md), section 11): the code that comes from the other programs with its tests, the tests of the service under a launcher (its work starts only when a new program is accepted; a retired service lets the port go at once and still answers), the health route, the settings and `check -update`; a rehearsal with real programs against a scratch PostgreSQL and four clients that sent requests all the time: 0.2.6 to 0.2.7 with 2 ms between the old service giving up the port and the new one listening and no failed request (33,672 requests), a broken 0.2.8 taken back with 0.2.7 listening again 94 ms after it ended (the 4 requests that had reached the broken program failed) and not tried again, 16 of 16 checks; 22 changes of the new code each made a test fail (docs/auto_update.md, section 11); `scripts\release.ps1` with a test key (the manifest is the one the program checks); `gofmt`, `go vet` and `go test ./...`, also with a scratch PostgreSQL 18 (`MAILLENS_TEST_PG`).
 - **Not verified for 0.2.6:** a real computer with Outlook and the sync on, the sign-in and Redis across a switch, a share as the release folder, a virus scanner of a server, a reverse proxy in front during a switch. What is listed under "Not verified for 0.2.5" and older, and is not named above, still holds.
+- **Verified for 0.2.8 (2026-12-18):** `maillens copyindex` and a schema that an administrator made beforehand:
+  - `gofmt`, `go vet` and `go test ./...`, also with a scratch PostgreSQL 18.7 (`MAILLENS_TEST_PG`): every table and sequence of a filled source (text with tabs, line breaks, backslashes and `\.`, a gap in the ids) is equal in the copy, row by row and with the search column; the copy is searched and a new message gets the next id of the source's sequence; each refusal (a target that holds a table, the same schema, no index, an older and a newer source, an unknown table, the same mailbox in another schema — also one from before the binding —, a running sync, a running notice, no right to create the schema or the tables, also in a schema made beforehand) and the warnings (a running maillens, a schema that cannot be looked into, also with the right to read its tables but not to use it); after an error in the middle nothing is left, not even the schema; the two checks of the numbers of rows reached through triggers that an event trigger puts on the new tables;
+  - 32 changes of the new code taken in turn: 30 made a test fail; two did not, as expected: a read-write instead of a read-only snapshot (nothing writes) and the second look at the target inside the transaction (it only matters when two copies race);
+  - the built `maillens.exe` against two scratch servers with an invented index of 19,998 messages (2.3 GB) and another mailbox in the target database: the report changes nothing and warns of a running maillens; a copy killed after 6 seconds leaves no schema and no session; the copy took 4 minutes 24 seconds (progress every 15 seconds) and every table and sequence is equal; `status`, `search` and `migrate` work on the copy; a second copy, and the copy of a "test database refreshed from production" (the same mailbox as the target database's other index), are refused; the other index is unchanged; the log has the counts and no text of a mail.
+- **Not verified for 0.2.8:** a copy between the real servers, and the time it takes there (the invented index spent most of its time on the search column and its index on the target); a source behind a slow network. What is listed under "Not verified for 0.2.6" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -138,6 +143,12 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.2.7
+
+1. Replace `maillens.exe` (with `update.enabled` the release does it). There is no migration and no new setting.
+2. **New: `maillens copyindex`** copies a whole index into another database or schema, for example from a test database into a production database under a schema name of its own; see "Moving an index to another database or schema".
+3. A schema that an administrator made beforehand for a database user without the CREATE privilege on the database is now used as it is: before, `migrate`, `sync` and `serve` tried to create it again and PostgreSQL refused.
 
 ## Upgrading from 0.2.5
 
@@ -214,6 +225,7 @@ On the other machine: copy the folder (or unpack the zip), copy `config\maillens
 | `dedupe` | shows the messages of the index that are copies of a mail that another message holds (a mail backed up into a `.pst`, a mail that was delivered to its own sender) and changes nothing; `dedupe -apply` removes them and keeps one message of each mail (see "The same mail twice"); flag: `-allow-mass-delete`; a running sync stops it |
 | `fixsenders` | shows the messages whose sender has a name and no address (the mail that you sent yourself, which Outlook records without one) and changes nothing; `fixsenders -apply` gives them the address of the owner of the mailbox (see "The mail you sent yourself"); flags: `-as <address>` (default: `auth.owner_email`), `-all` (also the messages with another name); a running sync stops it |
 | `hook` | tries the notice of unread mail (see "The notice of unread mail"): `hook -test` sends a test mail through the mail server of `smtp` (nothing of your mail is in it); `hook -dry-run` does one check of the unread mail the way the notice does and says how many mails a notice would be about, counts only, without sending or recording anything (Outlook must be running; the database gets migration 5 first when it does not have it, as `serve` would do); one of the two is needed. The notice itself runs inside `serve` |
+| `copyindex -from <file>` | copies the whole index from the database and schema of the settings file `-from` into the database and schema of `-config` (see "Moving an index to another database or schema"): without `-apply` it only reports (the version and mailbox of the source, the rows of every table, the target, what refuses the copy) and changes nothing; `-apply` copies, only into a new or empty schema, in one transaction; the attachment files stay where they are |
 | `search <query>` | searches all mail from the command line (it runs on the computer of the mailbox owner, without a sign-in); flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` (its last line says the page, the number of pages and how many messages were found) |
 | `status` | what the index holds (messages, mailbox, attachments) and how the last sync went |
 | `version` | prints the version |
@@ -264,6 +276,24 @@ A run does not read the whole mailbox again. Every folder has a **watermark**, t
 ## One schema, one mailbox
 
 A schema holds the mail of one mailbox. The first sync binds the schema to the primary mailbox of the Outlook it reads, and a later run with another mailbox stops with an error that proposes a schema name (`mb_<name>`), so that the mail of two people is never mixed on a search page and one sync never deletes the mail of the other. Use another `postgres.schema` for another mailbox; the schemas can share a database. `maillens check` and `maillens status` show the mailbox.
+
+## Moving an index to another database or schema
+
+`maillens copyindex` copies everything the index of one mailbox holds from the database and schema of one settings file into those of another: the messages with their text and HTML, who they went to, the rows of the attachments and pictures, the watermarks of the folders, the mailbox the schema belongs to, the record of the notices, the log of the sync runs, and the positions of the sequences. The next sync then goes on where the old one stopped, and no mail is read from Outlook again. Use it to move an index out of a test database that is refreshed from the production database (the refresh would overwrite it), or to give it another schema name.
+
+1. Stop the `maillens serve` that writes the index.
+2. Copy `config\maillens.json` to another file, for example `config\maillens.old.json`: that is the source. In `config\maillens.json` change the `postgres` section to the new database and schema (`host`, `database`, `user`, `password`, `schema`).
+3. `maillens copyindex -from config\maillens.old.json` shows what it found and changes nothing: the schema version and the mailbox of the source, its newest mail and last sync, the rows of every table, and the target. It refuses (`REFUSED:`) when
+   - the source is not at the schema version of this program (run `maillens migrate -config config\maillens.old.json` first; a source of a newer version is copied with that version), or holds a table that maillens does not know;
+   - the target schema holds anything (it only fills a new or an empty schema, it never overwrites), or the target user may not create the schema or its tables;
+   - the target database already holds the index of the same mailbox in another schema: the source is then most likely a copy of it (a test database that was refreshed from the production database), or it was copied before;
+   - the source and the target are the same schema.
+
+   It warns (`WARNING:`) when a running maillens is connected to the source database, when `attachments.dir` differs, and when a schema of the target database could not be looked into.
+4. `maillens copyindex -from config\maillens.old.json -apply` copies. The target schema is created and filled in one transaction: after an error, or Ctrl+C, the target is as it was. The source is read in one snapshot while the locks of its sync and of its notice of unread mail are held (a running sync makes the copy stop), and it is not changed. It prints the rows of every table and, every 15 seconds while a large table is copied, how much has been copied.
+5. Start `maillens serve` with the new settings, and never again with the old ones (two programs would read the same Outlook and send the same notices). `maillens status` shows the copy.
+
+The attachment files are not copied: the rows name files of `attachments.dir`, so keep the same folder (or copy it first). The target server computes the search column again. What is created belongs to the user of the target settings. `MAILLENS_PG_PASSWORD`, when it is set, is the password of both files.
 
 ## Keeping the index equal to the mailbox
 
@@ -461,7 +491,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.2.7**（见 `VERSION`）。
+当前版本：**0.2.8**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -564,6 +594,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 - **0.2.7 已验证（2026-12-16）：** Windows 登录用 MailLens 自己的 key（`auth.sso_key`）从登录服务读取结果：客户端、设置和 `maillens check` 的测试；客户端对正在运行的登录服务 0.1.3 和 Redis 5.0（结果只给一次，之后是 "pending"；该服务的日志写明是 `maillens`）。0.2.7 未验证：用 key 从浏览器完成一次 Windows 登录。
 - **0.2.6 已验证（2026-12-14）：** `maillens serve` 的自动更新（[docs/auto_update.md](docs/auto_update.md) 第 11 节）：从其他程序搬来的代码及其测试，服务在 launcher 下的测试（新程序被接受后才开始后台工作；被替换的服务立刻让出端口并仍然应答），健康检查接口、设置和 `check -update`；用真实程序连接临时 PostgreSQL、四个客户端一直发请求的演练：0.2.6 换到 0.2.7，旧服务让出端口与新程序开始监听相差 2 毫秒，没有一个请求失败（33,672 个请求）；一个坏的 0.2.8 被退回，它结束后 94 毫秒 0.2.7 重新监听（已到达坏程序的 4 个请求失败），且没有再被尝试，16 项检查全部通过；对新代码做的 22 处改动每一处都让测试失败（docs/auto_update.md 第 11 节）；用测试 key 运行 `scripts\release.ps1`（清单与程序检查的一致）；`gofmt`、`go vet` 和 `go test ./...`，也连接临时的 PostgreSQL 18（`MAILLENS_TEST_PG`）跑过。
 - **0.2.6 未验证：** 装着 Outlook、开着同步的真实电脑，切换时的登录和 Redis，用共享文件夹做发布文件夹，服务器上的杀毒软件，切换时前面有反向代理的情况。"0.2.5 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.2.8 已验证（2026-12-18）：** `maillens copyindex`，以及管理员事先建好的 schema：
+  - `gofmt`、`go vet` 和 `go test ./...`，也连接临时的 PostgreSQL 18.7（`MAILLENS_TEST_PG`）跑过：一个填好的源（文本里有制表符、换行、反斜杠和 `\.`，id 中间有空缺）的每张表和每个序列在副本里都相同，逐行比较，包括搜索列；副本能搜索，新邮件拿到的是源序列的下一个 id；每一种拒绝（目标里有表、同一个 schema、没有索引、源版本更旧和更新、不认识的表、另一个 schema 里有同一个邮箱（包括绑定出现之前的）、正在同步、正在发通知、没有权限创建 schema 或表（包括事先建好的 schema））和每一种警告（有 maillens 在运行、某个 schema 看不了，包括有表的读权限却没有 schema 使用权限的情况）；中途出错后什么都不留下，连 schema 都没有；两项行数检查通过事件触发器给新表加上的触发器触发到；
+  - 对新代码逐一做了 32 处改动：30 处让测试失败；两处没有，与预期一致：只读快照改成读写快照（本来就没有写），以及事务内对目标的第二次查看（只有两次复制同时进行时才有意义）；
+  - 构建出的 `maillens.exe` 连接两台临时服务器，用一个编造的 19,998 封邮件（2.3 GB）的索引，目标数据库里还有另一个邮箱：报告什么也不改，并对正在运行的 maillens 给出警告；复制 6 秒后被杀掉，不留下 schema，也不留下会话；完整复制用了 4 分 24 秒（每 15 秒报告进度），每张表和每个序列都相同；`status`、`search` 和 `migrate` 在副本上正常；第二次复制，以及复制一个"从生产库刷新过来的测试库"（与目标数据库另一个索引是同一个邮箱），都被拒绝；另一个索引没有变化；日志里只有计数，没有邮件文本。
+- **0.2.8 未验证：** 在真实服务器之间复制，以及在那里需要的时间（编造的索引大部分时间花在目标端的搜索列和它的索引上）；网络慢时的源。"0.2.6 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
 ## 要求
 
@@ -595,6 +630,12 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.2.7 升级
+
+1. 替换 `maillens.exe`（开启了 `update.enabled` 时由发布自动完成）。没有迁移，也没有新设置。
+2. **新增 `maillens copyindex`**：把整个索引复制到另一个数据库或 schema，例如从测试库复制到生产库，用一个自己的 schema 名；见"把索引搬到另一个数据库或 schema"。
+3. 管理员事先为一个没有数据库 CREATE 权限的数据库用户建好的 schema，现在会直接使用：之前 `migrate`、`sync` 和 `serve` 会再去创建它，被 PostgreSQL 拒绝。
 
 ## 从 0.2.5 升级
 
@@ -671,6 +712,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `dedupe` | 显示索引里是另一条记录所持有邮件的副本的那些记录（备份到 `.pst` 的邮件、被投递给发件人自己的邮件），不改动任何东西；`dedupe -apply` 删除它们，每封邮件只留一条记录（见"同一封邮件出现两次"）；参数：`-allow-mass-delete`；正在运行的同步会拦住它 |
 | `fixsenders` | 显示发件人有姓名而没有地址的邮件（你自己发出的邮件，Outlook 记录它们时没有地址），不改动任何东西；`fixsenders -apply` 把邮箱主人的地址给它们（见"你自己发出的邮件"）；参数：`-as <地址>`（默认 `auth.owner_email`）、`-all`（也包括姓名不同的邮件）；正在运行的同步会拦住它 |
 | `hook` | 试用未读邮件通知（见"未读邮件通知"）：`hook -test` 通过 `smtp` 的邮件服务器发一封测试邮件（里面没有你的任何邮件）；`hook -dry-run` 像通知那样检查一次未读邮件，说明一封通知会涉及多少封邮件，只有数量，不发送也不记录任何东西（Outlook 必须在运行；数据库还没有迁移 5 时，会先应用它，`serve` 也会这样做）；两者必须选一个。通知本身在 `serve` 里运行 |
+| `copyindex -from <文件>` | 把设置文件 `-from` 的数据库和 schema 里的整个索引复制到 `-config` 的数据库和 schema（见"把索引搬到另一个数据库或 schema"）：不带 `-apply` 只出报告（源的版本和邮箱、每张表的行数、目标、拒绝复制的原因），什么也不改；`-apply` 才复制，只往新的或空的 schema 里复制，在一个事务里完成；附件文件留在原处 |
 | `search <查询>` | 在命令行搜索全部邮件（它在邮箱主人的电脑上运行，不需要登录）；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page`（最后一行会说明当前页、总页数和找到的邮件数） |
 | `status` | 索引里有什么（邮件、邮箱、附件），以及上次同步的情况 |
 | `version` | 打印版本 |
@@ -721,6 +763,24 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 ## 一个 schema，一个邮箱
 
 一个 schema 放一个邮箱的邮件。第一次同步把 schema 绑定到它所读取的 Outlook 的主邮箱，之后用另一个邮箱运行会带着一条建议 schema 名（`mb_<名字>`）的错误停止，这样两个人的邮件绝不会在搜索页上混在一起，一方的同步也绝不会删掉另一方的邮件。另一个邮箱请使用另一个 `postgres.schema`；各 schema 可以放在同一个数据库里。`maillens check` 和 `maillens status` 会显示邮箱。
+
+## 把索引搬到另一个数据库或 schema
+
+`maillens copyindex` 把一个邮箱的索引里的全部内容，从一个设置文件的数据库和 schema 复制到另一个设置文件的数据库和 schema：邮件及其正文和 HTML、收件人、附件和图片的记录、各文件夹的水位线、schema 所属的邮箱、通知的记录、同步运行的日志，以及序列的位置。之后的同步会从旧的停下的地方接着做，不会再从 Outlook 重读邮件。用它把索引搬出一个会从生产库刷新的测试库（刷新会覆盖它），或者给它换一个 schema 名。
+
+1. 停掉写这个索引的 `maillens serve`。
+2. 把 `config\maillens.json` 复制成另一个文件，例如 `config\maillens.old.json`：它就是源。在 `config\maillens.json` 里把 `postgres` 部分改成新的数据库和 schema（`host`、`database`、`user`、`password`、`schema`）。
+3. `maillens copyindex -from config\maillens.old.json` 显示它找到的情况，什么也不改：源的 schema 版本和邮箱、最新的邮件和最后一次同步、每张表的行数，以及目标。以下情况它会拒绝（`REFUSED:`）：
+   - 源不是本程序的 schema 版本（先运行 `maillens migrate -config config\maillens.old.json`；更新版本的源用那个版本来复制），或者源里有 maillens 不认识的表；
+   - 目标 schema 里已经有东西（它只往新的或空的 schema 里复制，从不覆盖），或者目标用户没有权限创建 schema 或其中的表；
+   - 目标数据库的另一个 schema 里已经有同一个邮箱的索引：这时源多半是它的副本（从生产库刷新过来的测试库），或者以前已经复制过；
+   - 源和目标是同一个 schema。
+
+   以下情况它会警告（`WARNING:`）：有正在运行的 maillens 连着源数据库，`attachments.dir` 不一样，目标数据库里有某个 schema 看不了。
+4. `maillens copyindex -from config\maillens.old.json -apply` 执行复制。目标 schema 在一个事务里创建并填好：出错或按了 Ctrl+C 之后，目标保持原样。源在持有它的同步锁和未读邮件通知锁的情况下用一个快照读取（正在运行的同步会让复制停下），并且不会被改动。它会输出每张表的行数；复制大表时，每 15 秒报告一次已经复制了多少。
+5. 用新的设置启动 `maillens serve`，以后不要再用旧的设置启动（否则两个程序会读同一个 Outlook，发出同样的通知）。`maillens status` 会显示复制后的索引。
+
+附件文件不复制：记录里指向的是 `attachments.dir` 里的文件，所以要保持同一个文件夹（或者先把它复制过去）。搜索列由目标服务器重新计算。创建出来的东西属于目标设置里的用户。设置了 `MAILLENS_PG_PASSWORD` 时，它是两个文件共用的密码。
 
 ## 让索引与邮箱保持一致
 
