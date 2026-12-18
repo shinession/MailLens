@@ -93,9 +93,10 @@ func (s *Server) messageHTML(w http.ResponseWriter, r *http.Request, who access.
 		return
 	}
 
+	number, _ := model.SplitID(id)
 	res := mailhtml.Render(doc.HTML, mailhtml.Options{
 		Dark:  wantsDark(r),
-		Image: s.pictureLoader(doc.Inline),
+		Image: s.pictureLoader(s.files(number), doc.Inline),
 		Notice: func(r2 mailhtml.Result) string {
 			switch {
 			case r2.Remote > 0 && r2.Missing > 0:
@@ -115,7 +116,7 @@ func (s *Server) messageHTML(w http.ResponseWriter, r *http.Request, who access.
 // pictureLoader gives the renderer the pictures of a message from the attachment folder, by the references of its HTML. A
 // picture that is not there, is too large, or is not a picture of a kind that may be shown is not given: the renderer then
 // counts it as missing.
-func (s *Server) pictureLoader(refs []model.InlineRef) func(string) (mailhtml.Image, bool) {
+func (s *Server) pictureLoader(files AttachmentOpener, refs []model.InlineRef) func(string) (mailhtml.Image, bool) {
 	byKey := make(map[string]model.InlineRef, len(refs))
 	for _, ref := range refs {
 		byKey[ref.ContentID] = ref
@@ -123,13 +124,13 @@ func (s *Server) pictureLoader(refs []model.InlineRef) func(string) (mailhtml.Im
 	budget := int64(maxPicturesBytes)
 	return func(key string) (mailhtml.Image, bool) {
 		ref, ok := byKey[key]
-		if !ok || s.opt.Files == nil {
+		if !ok || files == nil {
 			return mailhtml.Image{}, false
 		}
-		if size, there := s.opt.Files.Size(ref.UID); !there || size > maxPictureBytes || size > budget {
+		if size, there := files.Size(ref.UID); !there || size > maxPictureBytes || size > budget {
 			return mailhtml.Image{}, false
 		}
-		f, err := s.opt.Files.File(ref.UID)
+		f, err := files.File(ref.UID)
 		if err != nil {
 			return mailhtml.Image{}, false
 		}

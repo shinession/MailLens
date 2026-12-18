@@ -366,3 +366,29 @@ func TestUnknownKeysInsideAListOfObjects(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestMailboxSection(t *testing.T) {
+	c := Default()
+	if c.Mailbox.Mode != "shared" {
+		t.Errorf("the default mode is %q: every earlier version showed people the mail they are part of", c.Mailbox.Mode)
+	}
+	for _, mode := range []string{"shared", " Private "} {
+		c := Default()
+		c.Mailbox.Mode = mode
+		if err := c.Validate(); err != nil {
+			t.Errorf("%q: %v", mode, err)
+		}
+	}
+	for name, change := range map[string]func(*Config){
+		"another mode":        func(c *Config) { c.Mailbox.Mode = "public" },
+		"no mode":             func(c *Config) { c.Mailbox.Mode = "" },
+		"a long name":         func(c *Config) { c.Mailbox.Name = strings.Repeat("x", 101) },
+		"a name of two lines": func(c *Config) { c.Mailbox.Name = "a\nb" },
+	} {
+		c := Default()
+		change(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s is accepted", name)
+		}
+	}
+}

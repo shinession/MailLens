@@ -58,6 +58,14 @@ func searchWhere(p model.SearchParams, arg func(any) string) (where, tsq string)
 	if c := scopeCond(p.Scope, "m", arg); c != "" {
 		conds = append(conds, c)
 	}
+	more, tsq := searchFilters(p, arg)
+	return whereOf(append(conds, more...)...), tsq
+}
+
+// searchFilters are the conditions of what the person asked for (words, sender, time, folder, attachments, unread), without
+// the scope, and the text search query of the words. A search of the mailboxes of a register (multi.go) puts the scope of
+// each mailbox into its part of the statement and these on top.
+func searchFilters(p model.SearchParams, arg func(any) string) (conds []string, tsq string) {
 	if hasQuery(p) {
 		tsq = "websearch_to_tsquery('english', " + arg(p.Query) + ")"
 		conds = append(conds, "m.search @@ "+tsq)
@@ -83,7 +91,7 @@ func searchWhere(p model.SearchParams, arg func(any) string) (where, tsq string)
 	if p.Unread {
 		conds = append(conds, "m.unread")
 	}
-	return whereOf(conds...), tsq
+	return conds, tsq
 }
 
 // buildCountSQL builds the statement that counts the messages that a search matches, and its arguments: the conditions of
@@ -170,6 +178,24 @@ ORDER BY ` + byDate, args
 	}
 }
 
+// pageTotal is the part of totalOf that needs no statement: the total when the page says it (count false), else the most a
+// statement has to count (0: no limit).
+func pageTotal(p model.SearchParams, hits int, more bool, candidates int64, maxCand int) (n int64, limit int, count bool) {
+	rel := byRelevance(p)
+	switch {
+	case hits == 0 && p.Offset == 0:
+		return 0, 0, false
+	case rel && hits > 0:
+		return candidates, 0, false
+	case !rel && hits > 0 && !more:
+		return int64(p.Offset + hits), 0, false
+	}
+	if rel { // a search by relevance has the candidates it ranks, and no more
+		limit = maxCand
+	}
+	return 0, limit, true
+}
+
 // Search runs one search.
 func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResult, error) {
 	start := time.Now()
@@ -203,6 +229,7 @@ func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResu
 			h.ReceivedAt = received.UTC()
 		}
 		h.Rank = float64(rank)
+		h.Own = p.Scope.Mailboxes == nil && p.Scope.All
 		res.Hits = append(res.Hits, h)
 	}
 	if err := rows.Err(); err != nil {
@@ -227,21 +254,11 @@ func (d *DB) Search(ctx context.Context, p model.SearchParams) (model.SearchResu
 // stale link, or a mailbox that shrank since): that is the one case where the answer has to be more than the page.
 // hits and more describe the page that was read.
 func (d *DB) totalOf(ctx context.Context, p model.SearchParams, hits int, more bool, candidates int64) (int64, error) {
-	rel := byRelevance(p)
-	switch {
-	case hits == 0 && p.Offset == 0:
-		return 0, nil
-	case rel && hits > 0:
-		return candidates, nil
-	case !rel && hits > 0 && !more:
-		return int64(p.Offset + hits), nil
-	}
-	limit := 0 // a search by relevance has the candidates it ranks, and no more
-	if rel {
-		limit = d.maxCandidates
+	n, limit, count := pageTotal(p, hits, more, candidates, d.maxCandidates)
+	if !count {
+		return n, nil
 	}
 	sql, args := buildCountSQL(d.schema, p, limit)
-	var n int64
 	if err := d.pool.QueryRow(ctx, sql, args...).Scan(&n); err != nil {
 		return 0, err
 	}

@@ -61,6 +61,8 @@ input[type="search"]:focus, input[type="text"]:focus, input[type="date"]:focus, 
 /* the empty place of a result without a mark only exists where the other results have marks: without it the cell would push the
    sender and the text out of their columns */
 .ml-result .ml-role-gap { display: none; }
+.ml-result .head .ml-from-box { flex: none; font-size: .72rem; padding: .05rem .45rem; border-radius: 999px; border: 1px solid var(--line, #8884); opacity: .85; white-space: nowrap; }
+select.ml-mode { max-width: 100%; font: inherit; }
 .ml-results.has-roles .ml-result .ml-role-gap { display: block; }
 .ml-result.is-unread { border-left: 4px solid var(--accent); padding-left: calc(.9rem - 3px); }
 .ml-result .subject { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }

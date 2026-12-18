@@ -37,7 +37,9 @@ func (a *authStack) Close() {
 // (Redis, or the memory of this program). It connects to the account database and to Redis, so a wrong address or
 // password is reported at the start and not at the first sign-in; the Dash application is only asked when somebody signs
 // in (maillens check asks it ahead of time).
-func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *authStack, err error) {
+// boxes, when not nil, is the register of the database that the page shows: the owner of each mailbox and what the others
+// see of it come from there (access.Resolver).
+func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, boxes access.Mailboxes) (_ *authStack, err error) {
 	a := cfg.Auth
 	proxies, err := cfg.Web.ProxyPrefixes()
 	if err != nil {
@@ -67,7 +69,7 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *aut
 		BasePath:         cfg.Web.BasePath,
 		SessionTTL:       time.Duration(a.SessionHours) * time.Hour,
 		Log:              log,
-		Authorizer:       &access.Resolver{Users: users, OwnerEmail: a.OwnerEmail},
+		Authorizer:       &access.Resolver{Users: users, OwnerEmail: a.OwnerEmail, Mailboxes: boxes},
 		Directory:        auth.NewDashDirectory(dashapi.New(a.DashAPIURL, a.DashAPISalt, 5*time.Second)),
 		PasswordLogin:    a.PasswordLogin,
 		SSORequireSameIP: a.SSORequireSameIP,

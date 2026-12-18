@@ -187,6 +187,10 @@ Without a primary mailbox in `outlook.stores` there is no mailbox to bind: nothi
 
 An index is moved to another database or schema with `maillens copyindex` (`internal/store/pg/copy.go`, README "Moving an index to another database or schema"), and the binding moves with it: the table `mailbox` is copied with the rest, so the next sync from the same Outlook goes on where the old one stopped. Before it copies, it looks for the same mailbox in the other schemas of the target database that it may read (the table `mailbox`, or the store keys of the messages of a schema from before the binding) and refuses when it finds it: the source is then most likely a copy of that index (a test database that was refreshed from the production database) or was copied before. It copies only into a new or empty schema, creates and fills it in one transaction (the migrations of this version, then COPY table by table in the order of `copyOrder`, the positions of the sequences, and a count of every table before the commit), and reads the source in one snapshot (`REPEATABLE READ`, read only) while it holds the locks of the sync and of the notices of the source schema. The attachment files stay in their folder.
 
+### Several mailboxes on one page (the register, 0.2.9)
+
+The schemas of several mailboxes in one database are listed in the register (`maillens_registry.mailbox`, `internal/store/pg/registry.go`), which every `serve` and `sync` writes for its own mailbox at its start: number, schema, name, owner, mode, attachment folder. A page with a sign-in reads all of them through `pg.Multi` (`multi.go`): `access.Resolver` gives the person a scope in every mailbox (`model.Scope.Mailboxes`: all for its owner, the mail they are part of in a shared one, nothing in a private one); a search is one statement over the union of the parts of the mailboxes, each under its own scope, without the copies of a mail that a mailbox before it holds and the person may see (`NOT EXISTS` on the Message-ID, `OFFSET 0` so that it stays one look into the index per message); the page is chosen by merging the indexes of the time and described by one lookup by id per message and mailbox (`LATERAL`); the id of a message carries the number of its mailbox (`model.GlobalID`). Rules and limits: [mailboxes.md](mailboxes.md).
+
 ## 9. The background sync of `serve`
 
 `maillens serve` opens the page and, with `sync.background` (default on) and without `-no-sync`, starts a thread that syncs every `sync.interval_minutes` after the end of the previous run. `run` is the old name of `serve`. The port is opened first, so that a port in use is reported at once.
@@ -512,6 +516,10 @@ Outlook 打不开的存储根本不会被扫描，所以它的邮件不会被判
 `outlook.stores` 里没有主邮箱时，就没有可绑定的邮箱：这时没有任何东西阻止另一个邮箱使用这个 schema，`check` 会给出警告。Outlook 里邮箱的显示名变了，store key 也会跟着变：旧 key 的邮件看起来像是消失了（大批量删除保护会拒绝），检查也会拒绝新名字；请改表里的 store key，或者使用新的 schema。
 
 用 `maillens copyindex`（`internal/store/pg/copy.go`，README 的"把索引搬到另一个数据库或 schema"）可以把索引搬到另一个数据库或 schema，绑定也跟着一起搬：`mailbox` 表和其他表一起复制，所以同一个 Outlook 的下一次同步会从旧的停下的地方接着做。复制之前，它会在目标数据库里它能读的其他 schema 中找同一个邮箱（`mailbox` 表，或者绑定出现之前的 schema 里邮件的 store key），找到就拒绝：这时源多半是那个索引的副本（从生产库刷新过来的测试库），或者以前已经复制过。它只往新的或空的 schema 里复制，在一个事务里创建并填好（先跑本版本的迁移，再按 `copyOrder` 的顺序逐表 COPY，设置序列的位置，提交前清点每张表的行数），并在持有源 schema 的同步锁和通知锁的情况下用一个快照（`REPEATABLE READ`，只读）读取源。附件文件留在原来的文件夹里。
+
+### 一个页面上的多个邮箱（登记表，0.2.9）
+
+同一个数据库里多个邮箱的 schema 登记在登记表里（`maillens_registry.mailbox`，`internal/store/pg/registry.go`），每个 `serve` 和 `sync` 启动时为自己的邮箱写入：编号、schema、名字、所有者、模式、附件文件夹。开启登录的页面通过 `pg.Multi`（`multi.go`）读取所有邮箱：`access.Resolver` 给这个人在每个邮箱里一个范围（`model.Scope.Mailboxes`：所有者是全部，共享邮箱里是与自己相关的邮件，私有邮箱里什么也没有）；一次搜索是一条语句，读取各邮箱部分的并集，每部分用它自己的范围，并去掉排在前面的邮箱里也有、这个人也能看到的同一封邮件的副本（按 Message-ID 的 `NOT EXISTS`，加 `OFFSET 0` 让它保持每封邮件查一次索引）；一页的邮件通过合并各邮箱的时间索引选出，再按邮件和邮箱各用 id 查一次来描述（`LATERAL`）；邮件的 id 带着它所在邮箱的编号（`model.GlobalID`）。规则和局限：[mailboxes.md](mailboxes.md)。
 
 ## 9. `serve` 的后台同步
 

@@ -206,7 +206,10 @@
       var when = [fmtDate(h.received_at)];
       if (h.has_attachments) { when.push(t('search.has_attachment')); }
       if (h.unread) { when.unshift(t('search.unread_mark')); }
-      head.append(a, el('span', 'when', when.filter(Boolean).join('  ·  ')));
+      head.append(a);
+      // a page that shows several mailboxes says which one a message of somebody else's mailbox comes from
+      if (h.mailbox) { head.append(el('span', 'ml-from-box', t('search.from_mailbox', { name: h.mailbox }))); }
+      head.append(el('span', 'when', when.filter(Boolean).join('  ·  ')));
       what.append(head);
 
       var snip = el('p', 'snippet');
@@ -321,6 +324,7 @@
       addPeople(t('msg.cc'), m.cc_list);
       addPeople(t('msg.bcc'), m.bcc_list);
       add(t('msg.date'), fmtDate(m.received_at));
+      add(t('msg.mailbox'), m.mailbox);
       renderAttachments(meta, m);
       add(t('msg.size'), fmtSize(m.size_bytes));
       var note = $('v-note');
@@ -512,6 +516,31 @@
     return text;
   }
 
+  // modeChoice is the choice of the owner of a mailbox of the register: who besides them sees its mail.
+  function modeChoice(b) {
+    var sel = el('select', 'ml-mode');
+    sel.setAttribute('aria-label', t('status.k_visibility_of', { name: b.name }));
+    [['shared', 'status.mode_shared'], ['private', 'status.mode_private']].forEach(function (o) {
+      var opt = el('option', '', t(o[1]));
+      opt.value = o[0];
+      opt.selected = b.mode === o[0];
+      sel.append(opt);
+    });
+    sel.addEventListener('change', function () {
+      var wanted = sel.value;
+      sel.disabled = true;
+      d.call('POST', d.base + '/api/mailbox/' + b.number + '/mode', { mode: wanted }).then(function () {
+        b.mode = wanted;
+        d.toast(t('status.mode_saved'), 'ok');
+      }, function (e) {
+        if (e.status === 401) { window.location.assign(d.loginURL(null, e.code === 'no_access' ? 'error=no_access' : 'expired=1')); return; }
+        sel.value = b.mode;
+        d.toast(e.message, 'err');
+      }).then(function () { sel.disabled = false; });
+    });
+    return sel;
+  }
+
   function loadStatus() {
     var line = $('status-line');
     return api('/api/status').then(function (s) {
@@ -539,9 +568,17 @@
         rows.push([t('status.k_content'), t('status.content_pending', { n: fmtNum(s.content_pending) })]);
       }
       if (s.sync) { rows.push([t('status.k_process'), describeSync(s.sync)]); }
+      (s.mailboxes || []).forEach(function (b) {
+        var label = s.mailboxes.length > 1 ? t('status.k_visibility_of', { name: b.name }) : t('status.k_visibility');
+        rows.push([label, modeChoice(b)]);
+      });
       var dl = $('status-list');
       dl.replaceChildren();
-      rows.forEach(function (r) { dl.append(el('dt', '', r[0]), el('dd', '', r[1])); });
+      rows.forEach(function (r) {
+        var dd = el('dd');
+        if (typeof r[1] === 'string') { dd.textContent = r[1]; } else { dd.append(r[1]); }
+        dl.append(el('dt', '', r[0]), dd);
+      });
     }, function (e) {
       line.textContent = t('status.unavailable', { message: e.message });
     });

@@ -45,6 +45,22 @@ func Open(root string) (*Dir, error) {
 	return &Dir{root: root}, nil
 }
 
+// OpenExisting uses a folder that must exist already as an attachment folder to read from: the attachment folder of
+// another mailbox, which a page of a register hands files out of. Nothing is created.
+func OpenExisting(root string) (*Dir, error) {
+	if strings.TrimSpace(root) == "" {
+		return nil, errors.New("no attachment folder")
+	}
+	fi, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("attachment folder: %w", err)
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("attachment folder %s is not a folder", root)
+	}
+	return &Dir{root: root}, nil
+}
+
 // Root is the folder itself.
 func (d *Dir) Root() string { return d.root }
 

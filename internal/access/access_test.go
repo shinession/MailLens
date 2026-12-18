@@ -127,3 +127,78 @@ func TestAnEmptyOwnerAddressMakesNobodyAdministrator(t *testing.T) {
 		t.Errorf("blank equals blank must not make an administrator: %+v %v", p, err)
 	}
 }
+
+type fakeBoxes struct {
+	boxes []model.Mailbox
+	err   error
+}
+
+func (f fakeBoxes) Mailboxes(context.Context) ([]model.Mailbox, error) { return f.boxes, f.err }
+
+// register is a page of three mailboxes: 1 is Olive's and private, 2 is Una's and shared, 3 belongs to a placeholder and
+// is shared, 4 has a mode this version does not know.
+func register() *Resolver {
+	r := resolver()
+	r.Mailboxes = fakeBoxes{boxes: []model.Mailbox{
+		{Number: 1, Schema: "ml_ow01", OwnerEmail: "owner@example.com", Mode: model.MailboxPrivate},
+		{Number: 2, Schema: "ml_us01", OwnerEmail: " UNA@example.com", Mode: model.MailboxShared},
+		{Number: 3, Schema: "ml_placeholder", OwnerEmail: "-", Mode: model.MailboxShared},
+		{Number: 4, Schema: "ml_future", OwnerEmail: "admin@example.com", Mode: "public"},
+	}}
+	return r
+}
+
+func TestOnAPageOfTheRegisterEachMailboxHasItsOwnOwnerAndMode(t *testing.T) {
+	ctx := context.Background()
+	una := model.MailOf("una@example.com")
+	for _, c := range []struct {
+		ee    string
+		admin bool
+		want  map[int]model.Scope
+	}{
+		// Olive owns 1; 2 and 3 are shared; 4 is a mode that is not known, so nothing of it (she does not own it)
+		{"OW01", true, map[int]model.Scope{1: model.AllMail(), 2: model.MailOf("owner@example.com"), 3: model.MailOf("owner@example.com"), 4: {}}},
+		// Una owns 2; nothing of Olive's private 1
+		{"US01", true, map[int]model.Scope{1: {}, 2: model.AllMail(), 3: una, 4: {}}},
+		// somebody who owns nothing is no administrator; the owner of 4 owns it whatever its mode
+		{"US02", false, map[int]model.Scope{1: {}, 2: model.MailOf("noname@example.com"), 3: model.MailOf("noname@example.com"), 4: {}}},
+		{"AD01", true, map[int]model.Scope{1: {}, 2: model.MailOf("admin@example.com"), 3: model.MailOf("admin@example.com"), 4: model.AllMail()}},
+		// an account whose address is the same placeholder as an owner's owns nothing, and sees nothing
+		{"US04", false, map[int]model.Scope{1: {}, 2: model.MailOf("-"), 3: model.MailOf("-"), 4: {}}},
+		{"US03", false, map[int]model.Scope{1: {}, 2: model.MailOf("  "), 3: model.MailOf("  "), 4: {}}},
+	} {
+		p, err := register().Resolve(ctx, c.ee)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Admin != c.admin || !reflect.DeepEqual(p.Mailboxes, c.want) {
+			t.Errorf("%s: admin %v %+v, want %v %+v", c.ee, p.Admin, p.Mailboxes, c.admin, c.want)
+		}
+		sc := p.Scope()
+		if sc.All || sc.Addrs != nil || !reflect.DeepEqual(sc.Mailboxes, c.want) {
+			t.Errorf("%s: the scope of a page of the register is per mailbox: %+v", c.ee, sc)
+		}
+		for n, want := range c.want {
+			if p.Owns(n) != want.All {
+				t.Errorf("%s owns %d: %v", c.ee, n, p.Owns(n))
+			}
+		}
+		if p.Owns(0) {
+			t.Errorf("%s owns mailbox 0, which a register does not have", c.ee)
+		}
+	}
+	if p, _ := register().Resolve(ctx, "US04"); !p.Scope().Nothing() {
+		t.Error("an account with a placeholder sees mail")
+	}
+}
+
+func TestARegisterThatCannotBeReadRefuses(t *testing.T) {
+	r := register()
+	r.Mailboxes = fakeBoxes{err: errors.New("down")}
+	if _, err := r.Resolve(context.Background(), "OW01"); err == nil {
+		t.Error("a person is let in although what they may see is not known")
+	}
+	if _, err := r.Resolve(context.Background(), "OW02"); !errors.Is(err, ErrNoAccount) {
+		t.Errorf("an inactive account: %v", err)
+	}
+}

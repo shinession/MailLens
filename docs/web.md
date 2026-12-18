@@ -158,6 +158,8 @@ At every request, `access.Resolver` looks the person up in the table of accounts
 
 Only the administrator is decided by the address; for everybody else the address says which mail it is. The address in the table can only be changed by an administrator of the Dash application. A text in that column that is not an address (a placeholder such as `-` or `n/a`, two addresses in one field) counts as no address.
 
+From 0.2.9 a page with a sign-in shows every mailbox of the register of its database ([mailboxes.md](mailboxes.md)), and the table above is applied to each mailbox: its owner is the account whose address is the `owner_email` of that mailbox, everybody else gets the second row in a **shared** mailbox and nothing in a **private** one, and a register that cannot be read refuses like the table of accounts. An administrator is a person who owns at least one mailbox; what only the administrator gets of a message (4.2) follows the mailbox of that message.
+
 ### 4.2 What somebody who is not the administrator does not get
 
 - **Not the Bcc list.** They see their own address in it when they were in it, and nobody else's. The `bcc` of a message they were not in is empty.
@@ -427,6 +429,8 @@ server {
 | 账号表读不出来 | 什么也没有：`503`，代码 `unavailable`，管理员也一样 |
 
 只有管理员是由地址决定的；对其他所有人，地址决定的是哪些邮件属于他们。表里的地址只有 Dash 应用的管理员能改。该列里不是地址的内容（占位符如 `-` 或 `n/a`，或一个字段里有两个地址）视为没有地址。
+
+从 0.2.9 起，开启登录的页面显示自己数据库登记表里的每个邮箱（[mailboxes.md](mailboxes.md)），上表对每个邮箱分别适用：它的所有者是地址等于该邮箱 `owner_email` 的账号；其他人在**共享**邮箱里按第二行，在**私有**邮箱里什么也看不到；读不了登记表时和读不了账号表一样拒绝。拥有至少一个邮箱的人是管理员；一封邮件中只有管理员才能得到的内容（4.2）跟着这封邮件所在的邮箱走。
 
 ### 4.2 不是管理员的人得不到什么
 

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Config is the content of config\maillens.json. A key that the file leaves out keeps the value of Default.
@@ -31,6 +32,7 @@ type Config struct {
 	Hooks       Hooks       `json:"hooks"`
 	Log         Log         `json:"log"`
 	Update      Update      `json:"update"`
+	Mailbox     Mailbox     `json:"mailbox"`
 
 	Path    string `json:"-"` // the file the settings came from
 	BaseDir string `json:"-"` // relative paths in the settings are relative to this folder
@@ -176,6 +178,21 @@ var DefaultOfficeTypes = struct{ Excel, Word, PowerPoint []string }{
 	PowerPoint: []string{"ppt", "pptx", "ppsx", "pptm", "potx", "potm", "ppsm", "pps", "ppam", "ppa"},
 }
 
+// Mailbox describes the mailbox of this index in the register of its database, through which every page with a sign-in
+// on that database shows it (docs/mailboxes.md): how the pages call it, who may see it when it is registered the first
+// time, and where the pages find its attachment folder.
+type Mailbox struct {
+	// Name is how the pages call the mailbox; empty: the name of the mailbox in Outlook (its store key without "mailbox:").
+	Name string `json:"name"`
+	// Mode is who besides the owner may see the mail when the mailbox is registered the first time: "shared" (every
+	// signed-in person sees the mail they are part of, as with every earlier version) or "private" (only the owner). After
+	// that the owner changes it on the page; this setting does not change it again.
+	Mode string `json:"mode"`
+	// AttachmentsPath is the attachment folder as the other computers reach it (a share), for the pages of the other
+	// computers; empty: attachments.dir as it is written here.
+	AttachmentsPath string `json:"attachments_path"`
+}
+
 // Search tunes the queries.
 type Search struct {
 	// MaxCandidates is how many of the newest matches are ranked by relevance. Sorting by date is not limited.
@@ -214,11 +231,12 @@ func Default() Config {
 			Users: Users{Port: 5432, Database: "Auth", SSLMode: "disable", Table: "T_USER_ALL"},
 			Redis: Redis{Port: 6379},
 		},
-		Search: Search{MaxCandidates: 5000},
-		SMTP:   SMTP{Port: 587, Security: SecurityStartTLS},
-		Hooks:  Hooks{UnreadNotify: UnreadNotify{AfterMinutes: 10, MaxAgeMinutes: 60, BodyChars: 300}},
-		Log:    Log{Dir: "logs", Level: "info"},
-		Update: Update{IntervalMinutes: 5},
+		Search:  Search{MaxCandidates: 5000},
+		SMTP:    SMTP{Port: 587, Security: SecurityStartTLS},
+		Hooks:   Hooks{UnreadNotify: UnreadNotify{AfterMinutes: 10, MaxAgeMinutes: 60, BodyChars: 300}},
+		Log:     Log{Dir: "logs", Level: "info"},
+		Update:  Update{IntervalMinutes: 5},
+		Mailbox: Mailbox{Mode: "shared"},
 	}
 }
 
@@ -391,7 +409,25 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("log.level %q is not valid", c.Log.Level)
 	}
+	if err := c.validateMailbox(); err != nil {
+		return err
+	}
 	return c.validateUpdate()
+}
+
+// validateMailbox checks the mailbox section.
+func (c *Config) validateMailbox() error {
+	m := &c.Mailbox
+	m.Name = strings.TrimSpace(m.Name)
+	m.Mode = strings.ToLower(strings.TrimSpace(m.Mode))
+	m.AttachmentsPath = strings.TrimSpace(m.AttachmentsPath)
+	if m.Mode != "shared" && m.Mode != "private" {
+		return fmt.Errorf(`mailbox.mode %q is not valid, use "shared" or "private"`, c.Mailbox.Mode)
+	}
+	if n := utf8.RuneCountInString(m.Name); n > 100 || strings.ContainsAny(m.Name, "\r\n\t") {
+		return errors.New("mailbox.name must be one line of at most 100 characters")
+	}
+	return nil
 }
 
 // checkLoopback refuses an address that other computers could reach: the page shows the text of all mail and, without the

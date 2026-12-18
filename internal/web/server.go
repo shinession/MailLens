@@ -89,8 +89,25 @@ type Options struct {
 	Office OfficeOptions
 	// Activity says what the background sync of this process is doing; nil: the page says nothing about a sync.
 	Activity func() model.SyncActivity
+	// Register, when set, makes the page one of the register of its database (docs/mailboxes.md): the Reader reads every
+	// mailbox of it (pg.Multi), and the ids of the messages carry the number of their mailbox (model.GlobalID). nil: the
+	// page of the one mailbox of this process.
+	Register Register
+	// FilesOf gives the attachment folder of a mailbox of the register, or nil when the page cannot use it; with a register
+	// it is used instead of Files.
+	FilesOf func(number int) AttachmentOpener
 	// Now is the clock; tests only.
 	Now func() time.Time
+}
+
+// Register is the register of the database for a page that shows all its mailboxes.
+type Register interface {
+	// Mailboxes lists the mailboxes the page shows.
+	Mailboxes(ctx context.Context) ([]model.Mailbox, error)
+	// SetMode changes who besides the owner may see a mailbox; by is the employee code of the person who changed it.
+	SetMode(ctx context.Context, number int, mode, by string) error
+	// Home is the number of the mailbox of this process.
+	Home() int
 }
 
 // Server answers the pages and the JSON interface.
@@ -178,6 +195,7 @@ func (s *Server) routes() {
 	mux.Handle("POST "+b+"/api/message/{id}/attachment/{pos}/office", s.guarded(s.officeLink, false))
 	mux.Handle("GET "+b+"/api/status", s.guarded(s.apiStatus, false))
 	mux.Handle("GET "+b+"/api/folders", s.guarded(s.apiFolders, false))
+	mux.Handle("POST "+b+"/api/mailbox/{number}/mode", s.guarded(s.setMailboxMode, false))
 	// a download is a link that the browser follows: somebody without a session is sent to the login page and comes back
 	mux.Handle("GET "+b+"/attachment/{id}/{pos}", s.guarded(s.attachment, true))
 	// Office fetches its file without a session: the token in the address is the permission (office.go)

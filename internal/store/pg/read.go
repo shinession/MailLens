@@ -47,6 +47,7 @@ func (d *DB) Message(ctx context.Context, id int64, scope model.Scope) (model.Me
 	}
 	m.Importance = int(importance)
 	m.RecipientList = model.DecodeRecipients(recipients)
+	m.Own = scope.Mailboxes == nil && scope.All
 	return m, nil
 }
 

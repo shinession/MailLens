@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"maillens/internal/access"
+	"maillens/internal/model"
 )
 
 // Attachments that Office opens. The Dash application opens a file of an Excel, Word or PowerPoint type by handing Office an
@@ -189,14 +190,20 @@ func (s *Server) officeLink(w http.ResponseWriter, r *http.Request, who access.P
 	if !s.scriptRequest(w, r) {
 		return
 	}
-	if !s.office.enabled || s.opt.Files == nil {
-		apiError(w, r, http.StatusNotFound, "not_found", "err.office_off")
-		return
-	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	pos, err2 := strconv.Atoi(r.PathValue("pos"))
 	if err != nil || err2 != nil || id < 1 || pos < 1 {
+		if !s.office.enabled {
+			apiError(w, r, http.StatusNotFound, "not_found", "err.office_off")
+			return
+		}
 		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_attachment")
+		return
+	}
+	number, _ := model.SplitID(id)
+	files := s.files(number)
+	if !s.office.enabled || files == nil {
+		apiError(w, r, http.StatusNotFound, "not_found", "err.office_off")
 		return
 	}
 	scope := who.Scope()
@@ -219,7 +226,7 @@ func (s *Server) officeLink(w http.ResponseWriter, r *http.Request, who access.P
 		case a.UID == "":
 			apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_not_saved")
 			return
-		case !s.hasFile(a.UID):
+		case !hasFile(files, a.UID):
 			apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_file_missing")
 			return
 		}
@@ -245,8 +252,8 @@ func (s *Server) officeLink(w http.ResponseWriter, r *http.Request, who access.P
 	apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_not_found")
 }
 
-func (s *Server) hasFile(uid string) bool {
-	_, there := s.opt.Files.Size(uid)
+func hasFile(files AttachmentOpener, uid string) bool {
+	_, there := files.Size(uid)
 	return there
 }
 
@@ -263,7 +270,13 @@ func plainNotFound(w http.ResponseWriter) {
 // since, or a message that is no longer theirs, ends the link.
 func (s *Server) officeFile(w http.ResponseWriter, r *http.Request) {
 	link, ok := s.office.links.lookup(r.PathValue("token"))
-	if !ok || !s.office.enabled || s.opt.Files == nil {
+	if !ok || !s.office.enabled {
+		plainNotFound(w)
+		return
+	}
+	number, _ := model.SplitID(link.messageID)
+	files := s.files(number)
+	if files == nil {
 		plainNotFound(w)
 		return
 	}
@@ -297,7 +310,7 @@ func (s *Server) officeFile(w http.ResponseWriter, r *http.Request) {
 		if a.UID == "" || s.office.programFor(a.FileName) == "" {
 			break
 		}
-		f, err := s.opt.Files.File(a.UID)
+		f, err := files.File(a.UID)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				s.logFailure(r, who, "office file", err)

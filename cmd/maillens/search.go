@@ -163,6 +163,14 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	if st.Mailbox != "" {
 		fmt.Fprintf(stdout, "mailbox   : %s\n", st.Mailbox)
 	}
+	if boxes, err := db.RegisteredMailboxes(ctx); err == nil {
+		for _, b := range boxes {
+			if b.Schema == cfg.Postgres.Schema {
+				fmt.Fprintf(stdout, "register  : number %d, %q, %s; %d mailbox(es) in the register of this database\n",
+					b.Number, b.Name, b.Mode, len(boxes))
+			}
+		}
+	}
 	if st.Attachments > 0 || st.AttachmentsPending > 0 {
 		fmt.Fprintf(stdout, "attachments: %s file(s), %s", commas(st.Attachments), humanBytes(st.AttachmentBytes))
 		if st.AttachmentsPending > 0 {

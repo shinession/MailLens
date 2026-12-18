@@ -137,10 +137,12 @@ func AddressesOf(senderEmail string, rs []Recipient) Addresses {
 }
 
 // Scope says which mail somebody may see: all of it (the owner of the mailbox), or only the mail whose people include
-// one of the addresses.
+// one of the addresses. On a page that shows the mailboxes of a register (several mailboxes, one schema each), Mailboxes
+// holds the scope in each mailbox by its number, and All and Addrs are not used: a mailbox that is not in it shows nothing.
 type Scope struct {
-	All   bool
-	Addrs []string // lower case addresses, used when All is false
+	All       bool
+	Addrs     []string      // lower case addresses, used when All is false
+	Mailboxes map[int]Scope // the scope in each mailbox of a register, by number; nil on a page of one mailbox
 }
 
 // AllMail is the scope of the owner of the mailbox.
@@ -161,8 +163,68 @@ func MailOf(addrs ...string) Scope {
 	return s
 }
 
-// Nothing reports whether the scope lets no mail through: it is not all mail and holds no address that can match.
-func (s Scope) Nothing() bool { return !s.All && len(s.Matchable()) == 0 }
+// Nothing reports whether the scope lets no mail through: it is not all mail and holds no address that can match, or, for
+// the mailboxes of a register, it lets nothing through in any of them.
+func (s Scope) Nothing() bool {
+	if s.Mailboxes != nil {
+		for _, m := range s.Mailboxes {
+			if m.Mailboxes == nil && !m.Nothing() {
+				return false
+			}
+		}
+		return true
+	}
+	return !s.All && len(s.Matchable()) == 0
+}
+
+// Owns says whether the scope is all mail of the mailbox with the number: on a page of one mailbox (number 0) that is
+// All, in a register it is the scope of the owner of that mailbox.
+func (s Scope) Owns(number int) bool {
+	if s.Mailboxes == nil {
+		return number == 0 && s.All
+	}
+	m, ok := s.Mailboxes[number]
+	return ok && m.Mailboxes == nil && m.All
+}
+
+// The modes of a mailbox of a register: who, besides its owner, may see its mail.
+const (
+	MailboxShared  = "shared"  // every signed-in person sees the mail they are part of (as on a page of one mailbox)
+	MailboxPrivate = "private" // nobody but the owner
+)
+
+// Mailbox is a mailbox of the register of a database: several mailboxes, each in a schema of its own, shown on one page.
+type Mailbox struct {
+	Number         int    // 1 to MaxMailbox; it is part of the id of every message of the mailbox on such a page
+	Schema         string // the schema of its index
+	Name           string // how the pages call it
+	OwnerEmail     string // auth.owner_email of the maillens that syncs it: the account that sees all of it
+	Mode           string // MailboxShared or MailboxPrivate
+	AttachmentsDir string // where the pages find its attachment folder; empty: they cannot hand its attachments out
+	Host           string // the computer that syncs it
+	Version        string // the version of maillens there
+	SeenAt         time.Time
+	ModeBy         string // the employee code that set the mode last; empty while it is the mode it was registered with
+	ModeAt         time.Time
+}
+
+// MaxMailbox is the highest number of a mailbox of a register.
+const MaxMailbox = 4095
+
+// idBits is how many bits of the id of a message on a page of a register are its id in its index; the bits above them are
+// the number of its mailbox. With MaxMailbox (12 bits) every id stays below 2^52, which a browser holds exactly.
+const idBits = 40
+
+// MaxLocalID is the highest id in an index that a page of a register can carry.
+const MaxLocalID = 1<<idBits - 1
+
+// GlobalID is the id of a message of a mailbox of a register on its page. On a page of one mailbox the id is the id in the
+// index, which is GlobalID(0, id).
+func GlobalID(number int, id int64) int64 { return int64(number)<<idBits | id }
+
+// SplitID turns an id of a page back into the number of the mailbox and the id in its index (number 0 on a page of one
+// mailbox).
+func SplitID(g int64) (number int, id int64) { return int(g >> idBits), g & MaxLocalID }
 
 // Matchable returns the addresses of the scope that can match, in the stored form, each once. The condition of a query
 // is made from these and from nothing else.
@@ -219,8 +281,13 @@ type Content struct {
 
 // Message is one row of the index.
 type Message struct {
-	ID       int64 // database id, 0 until the message is stored
+	ID       int64 // database id, 0 until the message is stored; on a page of a register it carries the number of the mailbox
 	StoreKey string
+	// Mailbox is the number of the mailbox of a register the message is in (0 on a page of one mailbox), and Own says that
+	// the person who asked owns it (all mail of it is theirs): the read state, the Bcc list and the reason a message could
+	// not be read are for them only. Only a message that is read for a page has them.
+	Mailbox int
+	Own     bool
 	Meta
 	Content
 	BodyTruncated bool
@@ -486,7 +553,9 @@ const (
 
 // Hit is one search result.
 type Hit struct {
-	ID             int64
+	ID             int64 // on a page of a register it carries the number of the mailbox (see Message.ID)
+	Mailbox        int   // the number of the mailbox of a register (0 on a page of one mailbox)
+	Own            bool  // the person who asked owns the mailbox of the message
 	Subject        string
 	SenderName     string
 	SenderEmail    string
@@ -534,6 +603,7 @@ type Status struct {
 	RecipientsPending  int64  // messages whose recipients are not read yet: until they are, people see less mail
 	ContentPending     int64  // messages whose layout and pictures are not read yet: until they are, they show as plain text
 	Mailbox            string // the mailbox the schema is bound to, empty until the first sync
+	Number             int    // the number of the mailbox of a register it describes; 0 on a page of one mailbox
 }
 
 // FolderCount is one folder of the index with the number of messages in it.

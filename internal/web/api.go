@@ -40,6 +40,9 @@ type hitDTO struct {
 	// them, and the lists of recipients do not say how). It is absent when they are none of these, and for a person whose
 	// account has no address to compare with.
 	Role string `json:"role,omitempty"`
+	// Mailbox is the name of the mailbox the message comes from, on a page of a register, when it is not the person's own
+	// and they can see more than one mailbox.
+	Mailbox string `json:"mailbox,omitempty"`
 }
 
 type searchResponse struct {
@@ -91,6 +94,8 @@ type messageDTO struct {
 
 	// AttachmentFiles are the attachments with what became of them; URL is there when the file can be downloaded here.
 	AttachmentFiles []attachmentDTO `json:"attachment_files"`
+	// Mailbox is the name of the mailbox of the message, as in hitDTO.
+	Mailbox string `json:"mailbox,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -124,6 +129,17 @@ type statusDTO struct {
 
 	Attachments *attachmentStatsDTO `json:"attachments"`
 	Sync        *syncDTO            `json:"sync"` // the background sync of this process; absent when the page does not know
+	// Mailboxes are the mailboxes of the register that the person owns, with their mode, which they may change here; absent
+	// on a page of one mailbox. Number is the one the figures above describe.
+	Mailboxes []mailboxDTO `json:"mailboxes,omitempty"`
+	Number    int          `json:"number,omitempty"`
+}
+
+// mailboxDTO is a mailbox of the register that the person owns.
+type mailboxDTO struct {
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+	Mode   string `json:"mode"` // shared or private
 }
 
 // personStatusDTO is all that anybody else learns about the index: how much of it they can see.
@@ -193,6 +209,30 @@ func SnippetHTML(raw string) string {
 // goes in with its length and the list is sorted, so two different scopes never share a key whatever characters an
 // address holds, and the same scope always gets the same one.
 func scopeKey(sc model.Scope) string {
+	if sc.Mailboxes != nil { // a page of a register: the scope in every mailbox, by number
+		numbers := make([]int, 0, len(sc.Mailboxes))
+		for n := range sc.Mailboxes {
+			numbers = append(numbers, n)
+		}
+		slices.Sort(numbers)
+		var b strings.Builder
+		b.WriteString("r:")
+		if sc.All { // never made by the resolver; a reader that looks at All must not share an answer with one that does not
+			b.WriteString("*:")
+		}
+		for _, n := range numbers {
+			inner := sc.Mailboxes[n]
+			inner.Mailboxes = nil // a scope in a mailbox has no mailboxes of its own
+			k := scopeKey(inner)
+			b.WriteString(strconv.Itoa(n))
+			b.WriteByte('=')
+			b.WriteString(strconv.Itoa(len(k)))
+			b.WriteByte(':')
+			b.WriteString(k)
+			b.WriteByte(';')
+		}
+		return b.String()
+	}
 	if sc.All {
 		return "*"
 	}
@@ -283,12 +323,16 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 		senders = append(senders, h.SenderEmail)
 	}
 	codes := s.photoCodes(ctx, who, senders)
+	labels := s.mailboxLabels(ctx, who)
 	for _, h := range res.Hits {
 		d := hitDTO{
 			ID: h.ID, Subject: h.Subject, SenderName: h.SenderName, SenderEmail: h.SenderEmail,
 			ReceivedAt: rfc3339(h.ReceivedAt), Folder: h.FolderPath, HasAttachments: h.HasAttachments,
 			SizeBytes: h.SizeBytes, SnippetHTML: SnippetHTML(h.Snippet),
-			SenderEE: person(codes, "", h.SenderEmail).EE, Unread: who.Admin && h.Unread, Role: h.Role,
+			SenderEE: person(codes, "", h.SenderEmail).EE, Unread: h.Own && h.Unread, Role: h.Role,
+		}
+		if !h.Own {
+			d.Mailbox = labels[h.Mailbox]
 		}
 		out.Hits = append(out.Hits, d)
 	}
@@ -372,12 +416,15 @@ func (s *Server) apiMessage(w http.ResponseWriter, r *http.Request, who access.P
 		s.fail(w, r, who, "message", err)
 		return
 	}
+	// what only the owner of the mailbox of the message sees (the Bcc list, the read state, why it could not be read, the
+	// button for Outlook) follows the mailbox: the person decides for it as its owner or not
+	owner := asOwnerOf(who, m)
 	body, cut := m.Body, m.BodyTruncated
 	if len(body) > viewMaxBytes {
 		body = strings.ToValidUTF8(body[:viewMaxBytes], "")
 		cut = true
 	}
-	to, cc, bcc, addrs := recipientLists(who, m)
+	to, cc, bcc, addrs := recipientLists(owner, m)
 	codes := s.photoCodes(ctx, who, append([]string{m.SenderEmail}, addrs...))
 	for _, list := range [][]personDTO{to, cc, bcc} {
 		for i := range list {
@@ -386,19 +433,22 @@ func (s *Server) apiMessage(w http.ResponseWriter, r *http.Request, who access.P
 	}
 	out := messageDTO{
 		ID: m.ID, Subject: m.Subject, SenderName: m.SenderName, SenderEmail: m.SenderEmail,
-		To: m.ToNames, Cc: m.CcNames, Bcc: visibleBcc(who, m), ReceivedAt: rfc3339(m.ReceivedAt), Folder: m.FolderPath,
+		To: m.ToNames, Cc: m.CcNames, Bcc: visibleBcc(owner, m), ReceivedAt: rfc3339(m.ReceivedAt), Folder: m.FolderPath,
 		HasAttachments: m.HasAttachments, Attachments: m.AttachmentNames, SizeBytes: m.SizeBytes,
 		Body: body, BodyCut: cut, FetchFailed: m.FetchError != "",
 		AttachmentFiles: s.attachmentFiles(ctx, who, m),
 		Sender:          person(codes, m.SenderName, m.SenderEmail), ToList: to, CcList: cc, BccList: bcc,
-		Unread: who.Admin && m.Unread,
+		Unread: owner.Admin && m.Unread,
 	}
 	if m.HasHTML {
 		out.HTMLURL = s.base + "/api/message/" + strconv.FormatInt(m.ID, 10) + "/html"
 	}
-	if who.Admin {
+	if !m.Own {
+		out.Mailbox = s.mailboxLabels(ctx, who)[m.Mailbox]
+	}
+	if owner.Admin {
 		out.FetchError = m.FetchError
-		if s.opt.OpenMessage != nil && m.EntryID != "" {
+		if s.opt.OpenMessage != nil && m.EntryID != "" && m.Mailbox == s.home() {
 			if out.OpenOutlook = s.fromThisComputer(r); !out.OpenOutlook {
 				s.noteNotHere(r)
 			}
@@ -419,10 +469,11 @@ func (s *Server) attachmentFiles(ctx context.Context, who access.Principal, m mo
 		s.log.Error("web request failed", "what", "attachments of a message", "ee", who.EE, "message_id", m.ID, "error", err)
 		return out
 	}
+	files := s.files(m.Mailbox)
 	for _, a := range refs {
 		d := attachmentDTO{Position: a.Position, Name: a.FileName, SizeBytes: a.Size, State: a.State}
-		if a.UID != "" && s.opt.Files != nil {
-			if _, there := s.opt.Files.Size(a.UID); there {
+		if a.UID != "" && files != nil {
+			if _, there := files.Size(a.UID); there {
 				d.URL = s.base + "/attachment/" + strconv.FormatInt(m.ID, 10) + "/" + strconv.Itoa(a.Position)
 				d.Open, d.OpenURL = s.openWith(m.ID, a.Position, a.FileName, d.URL)
 			}
@@ -461,7 +512,9 @@ func (s *Server) attachment(w http.ResponseWriter, r *http.Request, who access.P
 		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_attachment")
 		return
 	}
-	if s.opt.Files == nil {
+	number, _ := model.SplitID(id)
+	files := s.files(number)
+	if files == nil {
 		apiError(w, r, http.StatusNotFound, "not_found", "err.attachments_off")
 		return
 	}
@@ -485,7 +538,7 @@ func (s *Server) attachment(w http.ResponseWriter, r *http.Request, who access.P
 			apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_not_saved")
 			return
 		}
-		f, err := s.opt.Files.File(a.UID)
+		f, err := files.File(a.UID)
 		if errors.Is(err, fs.ErrNotExist) {
 			apiError(w, r, http.StatusNotFound, "not_found", "err.attachment_file_missing")
 			return
@@ -542,7 +595,12 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request, who access.Pr
 		writeJSON(w, http.StatusOK, personStatusDTO{Visible: n})
 		return
 	}
-	st, err := s.status.get("*", now, func() (model.Status, error) {
+	// the owner of one mailbox of a register is not the owner of another: the cache is per scope there
+	key := "*"
+	if s.opt.Register != nil {
+		key = scopeKey(who.Scope())
+	}
+	st, err := s.status.get(key, now, func() (model.Status, error) {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		return s.reader.Status(ctx, who.Scope())
@@ -559,8 +617,12 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request, who access.Pr
 	if lr := st.LastRun; lr != nil {
 		out.LastRun = &runDTO{FinishedAt: rfc3339(lr.FinishedAt), Added: lr.Added, Updated: lr.Updated, Moved: lr.Moved, Deleted: lr.Deleted, Failed: lr.Failed, Note: lr.Note}
 	}
-	out.Attachments = &attachmentStatsDTO{Files: st.Attachments, Bytes: st.AttachmentBytes, Pending: st.AttachmentsPending, Download: s.opt.Files != nil}
-	if s.opt.Activity != nil { // live, not from the cache: it says what happens now
+	out.Attachments = &attachmentStatsDTO{Files: st.Attachments, Bytes: st.AttachmentBytes, Pending: st.AttachmentsPending, Download: s.files(st.Number) != nil}
+	if s.opt.Register != nil {
+		out.Number = st.Number
+		out.Mailboxes = s.ownedMailboxes(r.Context(), who)
+	}
+	if s.opt.Activity != nil && st.Number == s.home() { // live, not from the cache: it says what happens now
 		a := s.opt.Activity()
 		out.Sync = &syncDTO{Enabled: a.Enabled, State: a.State, Detail: a.Detail, Since: rfc3339(a.Since), LastFinished: rfc3339(a.LastFinished), Next: rfc3339(a.Next)}
 	}

@@ -68,7 +68,14 @@ func (f *fakeReader) Search(_ context.Context, p model.SearchParams) (model.Sear
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.searchCalls = append(f.searchCalls, p)
-	return f.searchRes, f.searchErr
+	res := f.searchRes
+	res.Hits = append([]model.Hit(nil), f.searchRes.Hits...)
+	for i := range res.Hits { // like the database: a hit is the person's own when they own the mailbox
+		if res.Hits[i].Mailbox == 0 && !res.Hits[i].Own {
+			res.Hits[i].Own = p.Scope.Owns(0)
+		}
+	}
+	return res, f.searchErr
 }
 
 func (f *fakeReader) Message(_ context.Context, id int64, sc model.Scope) (model.Message, error) {
@@ -86,6 +93,7 @@ func (f *fakeReader) Message(_ context.Context, id int64, sc model.Scope) (model
 		m.RecipientList = m.Recipients
 	}
 	m.HasHTML = m.HasHTML || f.htmls[id].HTML != ""
+	m.Own = sc.Owns(m.Mailbox) // like the database
 	return m, nil
 }
 

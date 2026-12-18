@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maillens/internal/access"
 	"net"
 	"net/http"
 	"os"
@@ -259,6 +260,7 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "maillens: migrate:", err)
 		return 1
 	}
+	register(ctx, cfg, db, log) // the owner, the name and the folder of the mailbox stay current in the register
 
 	opt := engineOptions(cfg)
 	opt.StoreFilter, opt.FolderFilter, opt.Limit = *storeFilter, *folderFilter, *limit
@@ -338,6 +340,13 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "maillens: migrate:", err)
 		return 1
 	}
+	// The mailbox goes into the register of the database, so that the pages with a sign-in on this database show it. With a
+	// sign-in this page shows every mailbox of the register (docs/mailboxes.md); without one, only its own.
+	box, registered := register(ctx, cfg, db, log)
+	var multi *pg.Multi
+	if cfg.Auth.Enabled && registered {
+		multi = pg.NewMulti(db, box.Number)
+	}
 
 	// The port is opened before anything else, so that a port in use is reported at once; a service that takes the port
 	// over from a running one gets it last, when it is ready to serve.
@@ -364,7 +373,11 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		},
 	}
 	if cfg.Auth.Enabled {
-		stack, err := openAuth(ctx, cfg, log)
+		var boxes access.Mailboxes // a nil *pg.Multi must not become an interface that is not nil
+		if multi != nil {
+			boxes = multi
+		}
+		stack, err := openAuth(ctx, cfg, log, boxes)
 		if err != nil {
 			closeEarly()
 			fmt.Fprintln(stderr, "maillens: sign-in:", err)
@@ -374,12 +387,19 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		opt.Auth = stack.Service
 		opt.People = stack.People
 	}
+	var homeDir *attach.Dir
 	if cfg.Attachments.Dir != "" {
 		if dir, err := attach.Open(cfg.Attachments.Dir); err != nil {
 			log.Warn("the attachment folder cannot be used: attachments cannot be downloaded", "error", err)
 		} else {
-			opt.Files = dir
+			opt.Files, homeDir = dir, dir
 		}
+	}
+	if multi != nil {
+		opt.Reader, opt.Register = multi, multi
+		files := &mailboxFiles{home: box.Number, homeDir: homeDir, boxes: multi, log: log, opened: map[string]*attach.Dir{}, at: map[string]time.Time{}}
+		opt.FilesOf = files.of
+		log.Info("the page shows the mailboxes of the register of the database", "home", box.Number, "mode", box.Mode)
 	}
 	var bg *background
 	if cfg.Sync.Background && !*noSync {

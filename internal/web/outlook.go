@@ -68,7 +68,7 @@ func (s *Server) openMessage(w http.ResponseWriter, r *http.Request, who access.
 	case s.opt.OpenMessage == nil:
 		apiError(w, r, http.StatusNotFound, "not_found", "err.outlook_off")
 		return
-	case !who.Admin:
+	case !who.Owns(s.home()): // the Outlook of this computer holds the mailbox of this process, and it is its owner's
 		apiError(w, r, http.StatusForbidden, "forbidden", "err.owner_only")
 		return
 	case !s.fromThisComputer(r):
@@ -89,6 +89,10 @@ func (s *Server) openMessage(w http.ResponseWriter, r *http.Request, who access.
 	}
 	if err != nil {
 		s.fail(w, r, who, "open in outlook", err)
+		return
+	}
+	if m.Mailbox != s.home() || !m.Own { // a message of another mailbox is not in this Outlook
+		apiError(w, r, http.StatusForbidden, "forbidden", "err.owner_only")
 		return
 	}
 	if m.EntryID == "" {

@@ -109,5 +109,10 @@
     "release_dir": "",
     "hmac_key": "",
     "interval_minutes": 5
+  },
+  "mailbox": {
+    "name": "",
+    "mode": "shared",
+    "attachments_path": ""
   }
 }
