@@ -11,6 +11,7 @@ package ingest
 
 import (
 	"net/http"
+	"time"
 
 	"maillens/internal/model"
 )
@@ -39,6 +40,7 @@ type Hello struct {
 	Password bool   `json:"password"` // sign-in with an account and a password
 	SSO      bool   `json:"sso"`      // the Windows sign-in
 	Server   bool   `json:"server"`   // the page keeps the attachments of clients (clients.attachments_dir)
+	Notices  bool   `json:"notices"`  // the page sends the notice of unread mail of a client that asks it to (clients.notices, smtp)
 }
 
 // TokenRequest is the body of POST token: a client that signed in with a session of the page trades it for a token.
@@ -124,6 +126,10 @@ type Error struct {
 	Code  string `json:"code"`
 	Bound string `json:"bound,omitempty"`
 	Got   string `json:"got,omitempty"`
+	// CodeMail: the mail server of the page, or its settings, are to blame and not the mails (Trouble), and the server
+	// refused the login for good (Login); see hook.Relay
+	Trouble bool `json:"trouble,omitempty"`
+	Login   bool `json:"login,omitempty"`
 }
 
 // The codes of an Error, with the status they come with.
@@ -140,6 +146,9 @@ const (
 	CodeTooLarge     = "too_large"        // 413
 	CodeNoSpace      = "no_space"         // 507: the disk of the attachment folder of the page is nearly full
 	CodeNoServer     = "no_attachments"   // 409: the page keeps no attachments of clients
+	CodeNoNotices    = "no_notices"       // 409: the page sends no notices of clients (clients.notices, smtp)
+	CodeTooMany      = "too_many"         // 429: the notices of the last hour reached the limit, or the test mails did
+	CodeMail         = "mail_failed"      // 502: the mail server of the page did not take the notice (Trouble, Login)
 	CodeFailed       = "failed"           // 500
 )
 
@@ -154,8 +163,12 @@ func StatusOf(code string) int {
 		return http.StatusNotFound
 	case CodeBadRequest:
 		return http.StatusBadRequest
-	case CodeLocked, CodeLease, CodeMismatch, CodeNoMailbox, CodeNoServer:
+	case CodeLocked, CodeLease, CodeMismatch, CodeNoMailbox, CodeNoServer, CodeNoNotices:
 		return http.StatusConflict
+	case CodeTooMany:
+		return http.StatusTooManyRequests
+	case CodeMail:
+		return http.StatusBadGateway
 	case CodeTooLarge:
 		return http.StatusRequestEntityTooLarge
 	case CodeNoSpace:
@@ -227,5 +240,52 @@ type (
 	SaveContentArgs struct {
 		MessageID int64               `json:"message_id"`
 		Update    model.ContentUpdate `json:"update"`
+	}
+)
+
+// The operations of the notice of unread mail (POST notice/{op}, 0.3.3). The client runs the hook of the notice
+// (internal/hook) against the index on the page: it asks its Outlook whether a mail is still unread, and the page keeps
+// what was decided. They come under a lease of their own, the lock of the notice of the index, which is not the lock of the
+// sync (a notice does not wait for a sync). test and send are for a client that has the page send its notices: the page
+// writes them itself, from the index, and sends them through its own mail server (smtp).
+const (
+	NoticeLock   = "lock"
+	NoticeRenew  = "renew"
+	NoticeUnlock = "unlock"
+	NoticeDue    = "due"   // model.NoticeQuery -> []model.NoticeMail (store.Notices.UnreadDue)
+	NoticeSave   = "save"  // NoticeSaveArgs (store.Notices.SaveNotices)
+	NoticeCount  = "count" // NoticeCountArgs -> NoticeTally (store.Notices.NoticesSent)
+	NoticeSend   = "send"  // NoticeSendArgs -> NoticeSent: the page writes and sends the notice
+	NoticeTest   = "test"  // NoticeTestArgs: the page sends a test mail (no lease)
+)
+
+// MaxTestsPerHour is how many test mails the page sends for one client in an hour.
+const MaxTestsPerHour = 5
+
+type (
+	NoticeSaveArgs struct {
+		Outcome string  `json:"outcome"`
+		IDs     []int64 `json:"ids"`
+	}
+	NoticeCountArgs struct {
+		Since time.Time `json:"since"`
+	}
+	NoticeTally struct {
+		Sent int `json:"sent"`
+	}
+	NoticeSendArgs struct {
+		To           string  `json:"to"`
+		IDs          []int64 `json:"ids"`
+		AfterMinutes int     `json:"after_minutes"`
+		BodyChars    int     `json:"body_chars"`
+	}
+	// NoticeSent says how many of the mails the notice listed, and how many were left out because they come from an
+	// address of the notice itself (they are recorded as skipped).
+	NoticeSent struct {
+		Sent    int `json:"sent"`
+		Skipped int `json:"skipped"`
+	}
+	NoticeTestArgs struct {
+		To string `json:"to"`
 	}
 )

@@ -60,7 +60,7 @@ func Run(ro RunOptions) int {
 	win := &winUI{log: log, ready: make(chan struct{})}
 	plat := WindowsPlatform{Owner: win.owner}
 	app, err := NewApp(ctx, Options{
-		Version: ro.Version, Exe: exe, Dirs: dirs, Preset: Preset(filepath.Dir(exe)), Open: DefaultOpen, Down: OutlookDown,
+		Version: ro.Version, Exe: exe, Dirs: dirs, Preset: Preset(filepath.Dir(exe)), Open: DefaultOpen, Watch: DefaultWatch, Down: OutlookDown,
 		Platform: plat, Log: log,
 	})
 	if err != nil {

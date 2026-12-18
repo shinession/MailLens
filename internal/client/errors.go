@@ -21,12 +21,15 @@ func coded(code, text string) error { return &CodedError{Code: code, Err: errors
 // answer of the page is already in the language of the window).
 func errorCode(err error) string {
 	var ce *CodedError
+	var me *MailError
 	var ne net.Error
 	switch {
 	case err == nil:
 		return ""
 	case errors.As(err, &ce):
 		return ce.Code
+	case errors.As(err, &me):
+		return me.Code
 	case errors.Is(err, ErrNotAllowed):
 		return "not_allowed"
 	case errors.Is(err, ErrSignedOut):

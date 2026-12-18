@@ -57,6 +57,18 @@ type Sender interface {
 	Send(ctx context.Context, to, subject, body string) error
 }
 
+// Relay has another program send the notice: the page of MailLens, for a client that has no mail server of its own (0.3.3).
+// It is given the mails by their numbers in the index, not the text of a notice: the page writes the notice itself from its
+// index, so it sends nothing that is not mail of the mailbox. An error that has the methods ServerTrouble and LoginRefused
+// (as *mailer.Error has) says what the failure means for the mails, like an error of a Sender.
+type Relay interface {
+	SendNotice(ctx context.Context, to string, ids []int64, after time.Duration, excerptChars int) error
+}
+
+// ReadChars is how many characters of the start of the text of a mail are read for a notice that shows excerptChars of
+// them: line breaks and quotes are squeezed out of the text before it is cut.
+func ReadChars(excerptChars int) int { return max(excerptChars, 0) * excerptReadFactor }
+
 // Settings are the numbers and the address of the hook, from the configuration.
 type Settings struct {
 	To           string
@@ -75,8 +87,12 @@ type Notifier struct {
 	// Open connects to a running Outlook for one check; it never starts one. It is not called when the check has nothing
 	// to ask. The check closes what it returns.
 	Open func(ctx context.Context) (source.Watcher, error)
-	Mail Sender
-	Log  *slog.Logger
+	// Mail sends the notice; when Relay is set, Relay has it sent instead and Mail is not used.
+	Mail  Sender
+	Relay Relay
+	Log   *slog.Logger
+	// Checked, when set, is told the outcome of every check of Run (the window of the client shows it).
+	Checked func(Result, error)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// DryRun makes a check look and count but send and record nothing.
@@ -126,6 +142,9 @@ func (n *Notifier) Run(ctx context.Context) {
 			return
 		}
 		n.report(res, err)
+		if n.Checked != nil {
+			n.Checked(res, err)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -372,10 +391,14 @@ func (n *Notifier) due(ctx context.Context, now time.Time) ([]model.NoticeMail, 
 	if n.inbox.Path == "" {
 		return nil, nil
 	}
+	chars := ReadChars(n.Set.ExcerptChars)
+	if n.Relay != nil {
+		chars = 0 // the relay writes the notice from its own index: the text of the mail is not needed here
+	}
 	mails, err := n.Store.UnreadDue(ctx, model.AllMail(), model.NoticeQuery{
 		Hook: UnreadNotifyName, StoreKey: n.inbox.StoreKey, FolderPath: n.inbox.Path,
 		ReceivedBefore: now.Add(-n.Set.After), ReceivedAfter: now.Add(-n.Set.MaxAge),
-		BodyChars: n.Set.ExcerptChars * excerptReadFactor, Limit: MaxMailsPerNotice,
+		BodyChars: chars, Limit: MaxMailsPerNotice,
 	})
 	return mails, err
 }
@@ -403,13 +426,23 @@ func (n *Notifier) settle(ctx context.Context) error {
 // failureOf says what a failed send means for the mails it was about: whether the server or the settings are to blame and not
 // the mails (no try is used, the mails wait), and whether the server refused the login for good (the server is left alone for a
 // while). An error that is not known to be about the server counts as the mail's own: a failure that repeats for ever must end.
+// The errors of the mailer say it, and so do those of a Relay that has the same two methods.
 func failureOf(err error) (serverTrouble, loginRefused bool) {
-	var e *mailer.Error
+	var e mailFailure
 	if !errors.As(err, &e) {
 		return false, false
 	}
 	return e.ServerTrouble(), e.LoginRefused()
 }
+
+// mailFailure is an error that says what it means for the mails (*mailer.Error, and the errors of a Relay).
+type mailFailure interface {
+	error
+	ServerTrouble() bool
+	LoginRefused() bool
+}
+
+var _ mailFailure = (*mailer.Error)(nil)
 
 // send sends one notice about the mails and records that they were told about.
 func (n *Notifier) send(ctx context.Context, keep []model.NoticeMail, res Result) (Result, error) {
@@ -417,12 +450,18 @@ func (n *Notifier) send(ctx context.Context, keep []model.NoticeMail, res Result
 		res.Retry += len(keep) // the server refused the login a while ago: it is left alone until the time is up
 		return res, nil
 	}
-	subject, body := Compose(keep, n.Set.After, n.Set.ExcerptChars)
 	ids := make([]int64, len(keep))
 	for i, m := range keep {
 		ids[i] = m.ID
 	}
-	if err := n.Mail.Send(ctx, n.Set.To, subject, body); err != nil {
+	var err error
+	if n.Relay != nil {
+		err = n.Relay.SendNotice(ctx, n.Set.To, ids, n.Set.After, n.Set.ExcerptChars)
+	} else {
+		subject, body := Compose(keep, n.Set.After, n.Set.ExcerptChars)
+		err = n.Mail.Send(ctx, n.Set.To, subject, body)
+	}
+	if err != nil {
 		trouble, refused := failureOf(err)
 		what := fmt.Sprintf("the notice about %d unread mail(s) was not sent", len(ids))
 		if refused {

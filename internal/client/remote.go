@@ -55,6 +55,19 @@ func (e *PageError) Error() string {
 	return fmt.Sprintf("the page answered %d", e.Status)
 }
 
+// MailError is a mail the page did not send for the notice of unread mail (ingest.CodeMail, CodeTooMany, CodeNoNotices).
+// It says what that means for the mails, as the errors of the mailer do (hook.Relay).
+type MailError struct {
+	Code    string
+	Text    string
+	Trouble bool // the mail server of the page, its settings or its limits are to blame, not the mails
+	Login   bool // the mail server refused the login for good
+}
+
+func (e *MailError) Error() string       { return e.Text }
+func (e *MailError) ServerTrouble() bool { return e.Trouble }
+func (e *MailError) LoginRefused() bool  { return e.Login }
+
 // Remote talks to a page: the sign-in, the mailbox, and the store operations of a sync (it is the store.Writer of the
 // engine).
 type Remote struct {
@@ -206,9 +219,13 @@ func answer(resp *http.Response, out any) error {
 		return store.ErrNotFound
 	case ingest.CodeMismatch:
 		return &store.MailboxMismatch{Bound: e.Bound, Got: e.Got}
+	case ingest.CodeMail:
+		return &MailError{Code: e.Code, Text: e.Error, Trouble: e.Trouble, Login: e.Login}
+	case ingest.CodeTooMany, ingest.CodeNoNotices:
+		return &MailError{Code: e.Code, Text: e.Error, Trouble: true} // the mails wait: the page will take them later, or never
 	}
 	if e.Code == "" && e.Error == "" && resp.StatusCode == http.StatusNotFound {
-		return &PageError{Status: resp.StatusCode, Code: "", Text: "the page does not know this request: is it a MailLens page of version 0.3.2 or later?"}
+		return &PageError{Status: resp.StatusCode, Code: "", Text: "the page does not know this request: is it a MailLens page of version 0.3.2 or later (0.3.3 for the notice of unread mail)?"}
 	}
 	if e.Code == "" && resp.StatusCode == http.StatusRequestEntityTooLarge {
 		return &PageError{Status: resp.StatusCode, Code: ingest.CodeTooLarge, Text: "the request is larger than the page (or its reverse proxy) takes"}
@@ -308,13 +325,26 @@ func (c *Remote) Lock(ctx context.Context) (func(), error) {
 	c.mu.Lock()
 	c.lease = a.Lease
 	c.mu.Unlock()
-	every := time.Duration(a.Seconds) * time.Second / 3
+	return keepLease(a.Seconds, func(ctx context.Context) error {
+		return c.op(ctx, ingest.OpRenew, map[string]string{}, nil)
+	}, func(ctx context.Context) {
+		_ = c.op(ctx, ingest.OpUnlock, map[string]string{}, nil)
+		c.mu.Lock()
+		c.lease = ""
+		c.mu.Unlock()
+	}), nil
+}
+
+// keepLease renews a lease of the page (it lasts seconds after its last use) while it is held: a long read from Outlook
+// must not end it. The function it returns stops the renewal and gives the lease back with unlock, once.
+func keepLease(seconds int, renew func(context.Context) error, unlock func(context.Context)) func() {
+	every := time.Duration(seconds) * time.Second / 3
 	if every < 5*time.Second {
 		every = 5 * time.Second
 	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	go func() { // the lease lasts while it is used: a long read from Outlook must not end it
+	go func() {
 		defer close(done)
 		t := time.NewTicker(every)
 		defer t.Stop()
@@ -324,7 +354,7 @@ func (c *Remote) Lock(ctx context.Context) (func(), error) {
 				return
 			case <-t.C:
 				rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				_ = c.op(rctx, ingest.OpRenew, map[string]string{}, nil)
+				_ = renew(rctx)
 				cancel()
 			}
 		}
@@ -335,13 +365,16 @@ func (c *Remote) Lock(ctx context.Context) (func(), error) {
 			close(stop)
 			<-done
 			rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_ = c.op(rctx, ingest.OpUnlock, map[string]string{}, nil)
+			unlock(rctx)
 			cancel()
-			c.mu.Lock()
-			c.lease = ""
-			c.mu.Unlock()
 		})
-	}, nil
+	}
+}
+
+// noticeOp is an operation of the notice of unread mail, under the lease of the lock of the notice (not the one of the
+// sync, which the same request would carry otherwise).
+func (c *Remote) noticeOp(ctx context.Context, name string, args, out any, lease string) error {
+	return c.do(ctx, http.MethodPost, strings.TrimSuffix(ingest.Path, "/")+"/notice/"+name, args, out, map[string]string{ingest.LeaseHeader: lease})
 }
 
 func (c *Remote) BindMailbox(ctx context.Context, mailboxKey string, bind bool) error {

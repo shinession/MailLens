@@ -94,7 +94,7 @@ func TestTheChoicesOfTheSetUp(t *testing.T) {
 		{Mode: model.MailboxPrivate, Attachments: ingest.AttachFolder, Folder: `D:\MailLens`, FolderShared: `\\pc\mail`},
 	}
 	for _, c := range ok {
-		if err := c.Check(true); err != nil {
+		if err := c.Check(true, true); err != nil {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestTheChoicesOfTheSetUp(t *testing.T) {
 		"a share that is none":       {Choices{Mode: model.MailboxPrivate, Attachments: ingest.AttachFolder, Folder: `D:\M`, FolderShared: `E:\M`}, true, "folder_share"},
 	}
 	for name, b := range bad {
-		if err := b.c.Check(b.keeps); errorCode(err) != b.code {
+		if err := b.c.Check(b.keeps, true); errorCode(err) != b.code {
 			t.Errorf("%s: %v (code %q)", name, err, errorCode(err))
 		}
 	}

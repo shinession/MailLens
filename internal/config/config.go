@@ -238,7 +238,7 @@ func Default() Config {
 		Log:     Log{Dir: "logs", Level: "info"},
 		Update:  Update{IntervalMinutes: 5},
 		Mailbox: Mailbox{Mode: "shared"},
-		Clients: Clients{MaxUploadMB: 100, TokenDays: 90, SchemaPrefix: "ml_"},
+		Clients: Clients{MaxUploadMB: 100, TokenDays: 90, SchemaPrefix: "ml_", Notices: true},
 	}
 }
 

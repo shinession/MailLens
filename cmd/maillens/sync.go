@@ -19,6 +19,7 @@ import (
 	"maillens/internal/hook"
 	"maillens/internal/ingest"
 	"maillens/internal/logx"
+	"maillens/internal/mailer"
 	"maillens/internal/model"
 	"maillens/internal/selfupdate"
 	"maillens/internal/source/outlook"
@@ -393,15 +394,25 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 			if multi == nil {
 				log.Error("clients.enabled is on, but this page shows no register: the clients cannot sync through it (see the log above for why the mailbox was not registered)")
 			} else {
-				ing := ingest.New(ingest.Config{
+				icfg := ingest.Config{
 					BasePath: cfg.Web.BasePath, Home: db, Register: multi, Clients: cfg.Clients, Sync: cfg.Sync, Attach: cfg.Attachments,
 					Resolve: stack.Resolver.Resolve, Session: stack.Service.Principal,
 					Password: stack.Service.PasswordEnabled(), SSO: stack.Service.SSOEnabled(), Version: version.Version,
 					Program: func() (string, error) { return exe, exeErr }, Log: log,
-				})
+				}
+				// the notices of unread mail of the clients that ask the page to send them, through the mail server of smtp
+				if cfg.Clients.Notices {
+					if err := cfg.SMTP.Check(); err != nil {
+						log.Warn("clients.notices is on, but the smtp section is not complete: the clients can only send their notices themselves", "error", err)
+					} else {
+						icfg.Mail, icfg.MailFrom = mailer.New(smtpSettings(cfg)), cfg.SMTP.From
+					}
+				}
+				ing := ingest.New(icfg)
 				defer ing.Close()
 				opt.Client = ing.Handler()
-				log.Info("the clients of maillens may sync through this page", "allowed", len(cfg.Clients.Allowed), "attachments_dir", cfg.Clients.AttachmentsDir != "")
+				log.Info("the clients of maillens may sync through this page", "allowed", len(cfg.Clients.Allowed), "attachments_dir", cfg.Clients.AttachmentsDir != "",
+					"notices", icfg.Mail != nil)
 			}
 		}
 	}

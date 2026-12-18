@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"maillens/internal/hook"
 	"maillens/internal/ingest"
 )
 
@@ -40,6 +41,7 @@ type Options struct {
 	Dirs     Dirs
 	Preset   string // the address of the page next to the program (config\client.json)
 	Open     OpenSource
+	Watch    OpenWatcher      // Outlook for the notice of unread mail; nil: no notice
 	Down     func(error) bool // the error says that Outlook is not there
 	Platform Platform
 	Log      *slog.Logger
@@ -65,6 +67,7 @@ type App struct {
 	lastCode  string
 	ui        UIControl
 	applyNow  chan struct{}
+	notice    NoticeStatus
 }
 
 // NewApp reads the settings and makes the client; Start starts its work.
@@ -164,10 +167,37 @@ func (a *App) startRunner() {
 			}
 		}
 	}
+	var nt *hook.Notifier
+	a.notice = NoticeStatus{}
+	if a.set.Notice.Enabled && a.opt.Watch != nil {
+		nt = a.newNotifier(a.remote)
+	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
 	a.run, a.stopRun, a.runDone = r, cancel, done
-	go func() { defer close(done); r.loop(ctx) }()
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		if nt != nil { // the notice lives with the sync, and starts after its first run
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case <-r.firstRun:
+					nt.Run(ctx)
+				case <-ctx.Done():
+				}
+			}()
+		}
+		r.loop(ctx)
+		cancel() // the sync ended by itself (signed out): the notice ends with it
+		wg.Wait()
+		a.mu.Lock()
+		if a.run == r { // the window no longer says that a notice runs
+			a.notice = NoticeStatus{}
+		}
+		a.mu.Unlock()
+	}()
 }
 
 func (a *App) stopRunner(wait time.Duration) {
@@ -283,6 +313,9 @@ type State struct {
 	Error    string          `json:"error,omitempty"`
 	Code     string          `json:"code,omitempty"`
 	SSOWait  bool            `json:"sso_wait,omitempty"`
+	Notice   *NoticeStatus   `json:"notice,omitempty"`
+	Theme    string          `json:"theme,omitempty"`
+	TextSize int             `json:"text_size"`
 }
 
 // State says what the window shows.
@@ -293,7 +326,8 @@ func (a *App) State() State {
 		Version: a.opt.Version, Lang: a.set.Lang, Server: a.set.Server, Preset: a.opt.Preset != "" && a.set.Server == a.opt.Preset,
 		HelloErr: a.helloErr, Error: a.lastError, Code: a.lastCode, SSOWait: a.flow != "",
 		Settings: Choices{MailboxName: a.set.MailboxName, Mode: a.set.Mode, Attachments: a.set.Attachments, Folder: a.set.Folder,
-			FolderShared: a.set.FolderShared, PST: a.set.PST, Autostart: a.set.Autostart},
+			FolderShared: a.set.FolderShared, PST: a.set.PST, Autostart: a.set.Autostart, Notice: a.set.noticeChoice()},
+		Theme: a.set.Theme, TextSize: a.set.textSize(),
 	}
 	if a.hello.API != 0 {
 		h := a.hello
@@ -321,6 +355,10 @@ func (a *App) State() State {
 		s.Status = &st
 		if box.Exists {
 			s.Mailbox = &box
+		}
+		if a.notice.On {
+			n := a.notice
+			s.Notice = &n
 		}
 	}
 	return s
@@ -351,6 +389,27 @@ func (a *App) SetLang(lang string) {
 	}
 	a.save()
 	a.mu.Unlock()
+}
+
+// SetLook keeps the look of the window: the theme ("light", "dark", or "" as Windows) and the size of the text (1 to
+// MaxTextSize). A value that is not one of them leaves that part as it is.
+func (a *App) SetLook(theme string, size int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if theme == "light" || theme == "dark" || theme == "system" {
+		a.set.Theme = strings.TrimPrefix(theme, "system")
+	}
+	if size >= 1 && size <= MaxTextSize {
+		a.set.TextSize = size
+	}
+	a.save()
+}
+
+// Look is the look of the window as the settings keep it, for the page before its script runs.
+func (a *App) Look() (theme string, size int, lang string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.set.Theme, a.set.textSize(), a.set.Lang
 }
 
 // SetServer takes the address of a page: it must answer as a page of MailLens that accepts clients.
@@ -511,9 +570,10 @@ func (a *App) StartSync(c Choices) error {
 		return a.fail(err)
 	}
 	a.mu.Lock()
-	keeps := a.hello.Server
+	keeps, notices := a.hello.Server, a.hello.Notices
+	c.Notice.PasswordSet = a.set.keepsPassword(c.Notice) // what the window says about it does not count
 	a.mu.Unlock()
-	if err := c.Check(keeps); err != nil {
+	if err := c.Check(keeps, notices); err != nil {
 		return a.fail(err)
 	}
 	if c.Attachments == ingest.AttachFolder {
@@ -537,12 +597,16 @@ func (a *App) StartSync(c Choices) error {
 		a.log.Warn("the start with Windows cannot be set", "error", err)
 	}
 	a.mu.Lock()
-	a.set.Apply(c)
+	if err := a.set.Apply(c); err != nil {
+		a.mu.Unlock()
+		return a.fail(err)
+	}
 	a.set.Started, a.lastError, a.lastCode = true, "", ""
 	a.save()
 	a.mu.Unlock()
 	a.startRunner()
-	a.log.Info("the sync was started", "mode", c.Mode, "attachments", c.Attachments, "pst", c.PST, "autostart", c.Autostart)
+	a.log.Info("the sync was started", "mode", c.Mode, "attachments", c.Attachments, "pst", c.PST, "autostart", c.Autostart,
+		"notice", c.Notice.Enabled, "notice_via", c.Notice.Via)
 	return nil
 }
 

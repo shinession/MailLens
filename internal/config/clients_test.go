@@ -70,3 +70,37 @@ func TestTheClientsSectionFromAFile(t *testing.T) {
 		t.Errorf("unknown keys: %v", cfg.Unknown)
 	}
 }
+
+func TestTheNoticesOfTheClientsAreOnByDefaultAndNeedACompleteMailServer(t *testing.T) {
+	if !Default().Clients.Notices {
+		t.Error("clients.notices is off by default")
+	}
+	cfg, err := parse([]byte(`{"auth": {"enabled": true, "owner_email": "o@example.com", "dash_api_url": "http://dash/api", "dash_api_salt": "s",
+		"users": {"host": "db", "user": "reader"}}, "clients": {"enabled": true, "allowed": ["JANE01"], "notices": false}}`), `C:\maillens\config\maillens.json`)
+	if err != nil || cfg.Clients.Notices || len(cfg.Unknown) != 0 {
+		t.Fatalf("off in the file: %+v %v %v", cfg.Clients, err, cfg.Unknown)
+	}
+	// the page sends the notices of its clients only through a complete smtp section (SMTP.Check)
+	s := SMTP{Host: "mail.example.com", Port: 25, Security: SecurityNone, From: "maillens@example.com"}
+	if err := s.Check(); err != nil {
+		t.Errorf("a complete section: %v", err)
+	}
+	for name, spoil := range map[string]func(*SMTP){
+		"no host":       func(s *SMTP) { s.Host = "" },
+		"a port twice":  func(s *SMTP) { s.Host = "mail.example.com:25" },
+		"no from":       func(s *SMTP) { s.From = "" },
+		"a user alone":  func(s *SMTP) { s.User = "u" },
+		"bad security":  func(s *SMTP) { s.Security = "ssl" },
+		"port too high": func(s *SMTP) { s.Port = 70000 },
+	} {
+		c := s
+		spoil(&c)
+		if c.Check() == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	// the default section (no host) is not complete: a page without one offers no notices
+	if Default().SMTP.Check() == nil {
+		t.Error("the default smtp section passed")
+	}
+}

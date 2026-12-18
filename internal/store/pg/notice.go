@@ -50,6 +50,42 @@ func (d *DB) UnreadDue(ctx context.Context, scope model.Scope, q model.NoticeQue
 	return out, rows.Err()
 }
 
+// DueByID returns the messages of ids that are still unread in the index and have no outcome of the hook yet, oldest
+// first, with the first bodyChars characters of their text. The page uses it to write the notice of a client itself (the
+// client names the mails, the page reads them from the index of the client's mailbox); like UnreadDue only the scope of all
+// mail may ask.
+func (d *DB) DueByID(ctx context.Context, scope model.Scope, hook string, ids []int64, bodyChars int) ([]model.NoticeMail, error) {
+	if !scope.All {
+		return nil, store.ErrOwnerOnly
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, d.q(`
+		SELECT m.id, m.store_key, m.entry_id, m.received_at, m.sender_name, m.sender_email, m.subject, left(m.body, $3)
+		FROM {s}.message m
+		WHERE m.id = ANY($1) AND m.unread
+			AND NOT EXISTS (SELECT 1 FROM {s}.hook_notice h WHERE h.hook = $2 AND h.message_id = m.id)
+		ORDER BY m.received_at, m.id`), ids, hook, max(bodyChars, 0))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.NoticeMail
+	for rows.Next() {
+		var m model.NoticeMail
+		var received *time.Time
+		if err := rows.Scan(&m.ID, &m.StoreKey, &m.EntryID, &received, &m.SenderName, &m.SenderEmail, &m.Subject, &m.Excerpt); err != nil {
+			return nil, err
+		}
+		if received != nil {
+			m.ReceivedAt = received.UTC()
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // SaveNotices records what a hook decided about messages. For a sent notice every message gets the same batch number, so
 // that the notices can be counted; a message that no longer exists, or that has an outcome already, is left alone.
 func (d *DB) SaveNotices(ctx context.Context, hook, outcome string, ids []int64) error {

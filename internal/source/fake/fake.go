@@ -17,11 +17,14 @@ import (
 	"maillens/internal/source"
 )
 
-// Data is the content of the file: the stores, their folders and the items.
+// Data is the content of the file: the stores, their folders and the items, and for the notice of unread mail the path of
+// the Inbox of the primary mailbox and the address of the account.
 type Data struct {
 	Stores  []source.Store  `json:"stores"`
 	Folders []source.Folder `json:"folders"`
 	Items   []Item          `json:"items"`
+	Inbox   string          `json:"inbox,omitempty"`
+	Own     string          `json:"own,omitempty"`
 }
 
 // Item is a mail: what the scan of its folder sees, its text, recipients, attachments and HTML.
@@ -49,7 +52,10 @@ type Source struct {
 	d  Data
 }
 
-var _ source.Source = (*Source)(nil)
+var (
+	_ source.Source  = (*Source)(nil)
+	_ source.Watcher = (*Source)(nil)
+)
 
 // New is an Outlook that holds d.
 func New(d Data) *Source { return &Source{d: d} }
@@ -206,3 +212,41 @@ func (s *Source) Display(_ context.Context, _, entryID string, _ func(source.Inl
 }
 
 func (s *Source) Close() error { return nil }
+
+// Inbox is the folder Data.Inbox of the primary mailbox (source.ErrNoStore without one).
+func (s *Source) Inbox(context.Context) (source.Folder, error) {
+	if err := s.reload(); err != nil {
+		return source.Folder{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.d.Folders {
+		if f.Path == s.d.Inbox {
+			for _, st := range s.d.Stores {
+				if st.Key == f.StoreKey && st.Kind == "mailbox" {
+					return f, nil
+				}
+			}
+		}
+	}
+	return source.Folder{}, source.ErrNoStore
+}
+
+// Unread says whether the item is unread now (Meta.Unread of the file as it is now).
+func (s *Source) Unread(_ context.Context, _, entryID string) (bool, error) {
+	if err := s.reload(); err != nil {
+		return false, err
+	}
+	it, ok := s.item(entryID)
+	if !ok {
+		return false, source.ErrGone
+	}
+	return it.Meta.Unread, nil
+}
+
+// OwnAddress is Data.Own in lower case.
+func (s *Source) OwnAddress(context.Context) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.ToLower(s.d.Own)
+}

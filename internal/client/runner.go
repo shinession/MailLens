@@ -74,6 +74,10 @@ type runner struct {
 	idle func()
 
 	kick chan struct{}
+	// firstRun is closed when the first run after the set up ended, whatever its outcome: the notice of unread mail starts
+	// then, with an index that is as fresh as it gets
+	firstRun     chan struct{}
+	firstRunOnce sync.Once
 
 	mu     sync.Mutex
 	status Status
@@ -82,7 +86,7 @@ type runner struct {
 
 func newRunner(remote *Remote, set Settings, staging string, open OpenSource, down func(error) bool, log *slog.Logger) *runner {
 	return &runner{remote: remote, set: set, staging: staging, open: open, down: down, log: log, kick: make(chan struct{}, 1),
-		status: Status{State: StateStarting, Since: time.Now()}}
+		firstRun: make(chan struct{}), status: Status{State: StateStarting, Since: time.Now()}}
 }
 
 // Status says what the runner is doing.
@@ -162,6 +166,7 @@ func (r *runner) loop(ctx context.Context) {
 		if ready {
 			r.setState(StateSyncing, "", time.Time{})
 			res, err := r.once(ctx, policy, recipientRetry, contentRetry)
+			r.firstRunOnce.Do(func() { close(r.firstRun) })
 			interval := time.Duration(max(policy.IntervalMinutes, 1)) * time.Minute
 			switch {
 			case ctx.Err() != nil:

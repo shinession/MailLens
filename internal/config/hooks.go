@@ -96,10 +96,13 @@ func (c *Config) CheckUnreadNotify() error {
 	case n.BodyChars < 0 || n.BodyChars > 2000:
 		return errors.New("hooks.unread_notify.body_chars must be between 0 and 2000 (0 shows none of the text of a mail)")
 	}
-	return c.SMTP.check()
+	return c.SMTP.Check()
 }
 
-func (s SMTP) check() error {
+// Check checks the settings of the mail server: a host without a port, a port, the address the mail comes from, one of the
+// three kinds of security, and a user and a password together or neither. The page also uses it to say whether it can send
+// the notices of its clients (clients.notices).
+func (s SMTP) Check() error {
 	switch {
 	case s.Host == "":
 		return errors.New("smtp.host is empty: it is the mail server that the notice is sent through")

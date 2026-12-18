@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -69,6 +71,7 @@ func (u *UI) handler() http.Handler {
 	static, _ := fs.Sub(uiFiles, "ui")
 	files := http.FileServerFS(static)
 	mux.HandleFunc("GET /start", u.start)
+	mux.HandleFunc("GET /{$}", u.index)
 	mux.Handle("GET /", files)
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) { writeOK(w, u.app.State()) })
 	mux.HandleFunc("POST /api/lang", u.post(func(r *http.Request) (any, error) {
@@ -78,6 +81,24 @@ func (u *UI) handler() http.Handler {
 		}
 		u.app.SetLang(b.Lang)
 		return nil, nil
+	}))
+	mux.HandleFunc("POST /api/look", u.post(func(r *http.Request) (any, error) {
+		var b struct {
+			Theme    string `json:"theme"`
+			TextSize int    `json:"text_size"`
+		}
+		if err := readJSON(r, &b); err != nil {
+			return nil, err
+		}
+		u.app.SetLook(b.Theme, b.TextSize)
+		return nil, nil
+	}))
+	mux.HandleFunc("POST /api/notice/test", u.post(func(r *http.Request) (any, error) {
+		var n NoticeChoice
+		if err := readJSON(r, &n); err != nil {
+			return nil, err
+		}
+		return nil, u.app.TestNotice(n)
 	}))
 	mux.HandleFunc("POST /api/server", u.post(func(r *http.Request) (any, error) {
 		var b struct{ Server string }
@@ -156,6 +177,27 @@ func (u *UI) guard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// index is the page with the look of the settings on its <html> (theme, size of the text, language), so that it shows
+// in them from the first paint: the policy of the page lets no script or style run before app.js.
+func (u *UI) index(w http.ResponseWriter, r *http.Request) {
+	b, err := uiFiles.ReadFile("ui/index.html")
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	theme, size, lang := u.app.Look()
+	attrs := fmt.Sprintf(` data-size="%d"`, size)
+	if theme == "light" || theme == "dark" {
+		attrs += ` data-theme="` + theme + `"`
+	}
+	if lang != "en" {
+		lang = "zh"
+	}
+	page := strings.Replace(string(b), `<html lang="zh">`, `<html lang="`+lang+`"`+attrs+`>`, 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(page))
 }
 
 // start takes the secret from the address and keeps it as a cookie, then shows the page without it.

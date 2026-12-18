@@ -22,6 +22,16 @@ var DefaultOpen OpenSource = func(stores []string, log *slog.Logger) (source.Sou
 	return outlook.Open(outlook.Options{Stores: stores}, log)
 }
 
+// DefaultWatch connects to the Outlook of this computer for a check of the notice of unread mail: only the primary mailbox,
+// and never by starting Outlook; a build with the tag e2efake replaces it (source_e2efake.go).
+var DefaultWatch OpenWatcher = func(log *slog.Logger) (source.Watcher, error) {
+	src, err := outlook.Open(outlook.Options{Stores: []string{"mailbox"}}, log)
+	if err != nil {
+		return nil, err
+	}
+	return src, nil
+}
+
 // OutlookDown says that an error means that Outlook is not there (not running, or at another privilege level).
 func OutlookDown(err error) bool { return errors.Is(err, outlook.ErrUnavailable) }
 

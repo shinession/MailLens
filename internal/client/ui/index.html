@@ -13,7 +13,12 @@
 <header class="bar">
   <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><span><i>Mail</i><b>Lens</b></span></div>
   <div class="tools">
-    <div class="lang" role="group"><button type="button" data-lang="en">EN</button><button type="button" data-lang="zh">中文</button></div>
+    <div class="pill size" role="group" data-t-label="text_size"><button type="button" id="smaller" data-t-title="smaller" class="a-small">A−</button><button type="button" id="larger" data-t-title="larger" class="a-large">A+</button></div>
+    <button type="button" id="theme" class="iconbtn" data-t-title="theme">
+      <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M6.76 4.84l-1.8-1.79-1.41 1.41 1.79 1.79 1.42-1.41zM4 10.5H1v2h3v-2zm9-9.95h-2V3.5h2V.55zm7.45 3.91l-1.41-1.41-1.79 1.79 1.41 1.41 1.79-1.79zm-3.21 13.7l1.79 1.8 1.41-1.41-1.8-1.79-1.4 1.4zM20 10.5v2h3v-2h-3zm-8-5c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6-2.69-6-6-6zm-1 16.95h2V19.5h-2v2.95zm-7.45-3.91l1.41 1.41 1.79-1.8-1.41-1.41-1.79 1.8z"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+    </button>
+    <div class="pill lang" role="group"><button type="button" data-lang="en">EN</button><button type="button" data-lang="zh">中文</button></div>
     <button type="button" id="hide" class="link" data-t="hide"></button>
   </div>
 </header>
@@ -74,6 +79,35 @@
       <label class="check"><input id="pst" type="checkbox"> <span data-t="pst"></span></label>
       <p id="pst-list" class="hint"></p>
       <label class="check"><input id="autostart" type="checkbox"> <span data-t="autostart"></span></label>
+      <fieldset id="notice">
+        <legend data-t="notice"></legend>
+        <label class="check"><input id="n-on" type="checkbox"> <span data-t="notice_on"></span></label>
+        <div id="n-box" class="sub">
+          <label><span data-t="notice_to"></span><input id="n-to" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="name@example.com"></label>
+          <div class="cols">
+            <label><span data-t="notice_after"></span><input id="n-after" type="number" min="1" max="720"></label>
+            <label><span data-t="notice_max_age"></span><input id="n-max" type="number" min="2" max="4320"></label>
+            <label><span data-t="notice_body"></span><input id="n-body" type="number" min="0" max="2000"></label>
+          </div>
+          <span class="label" data-t="notice_via"></span>
+          <label class="check"><input type="radio" name="via" value="server"> <span id="via-server-text" data-t="via_server"></span></label>
+          <label class="check"><input type="radio" name="via" value="client"> <span data-t="via_client"></span></label>
+          <div id="smtp-box" class="sub">
+            <div class="cols">
+              <label class="grow"><span data-t="smtp_host"></span><input id="s-host" type="text" autocomplete="off" spellcheck="false" placeholder="mail.example.com"></label>
+              <label class="narrow"><span data-t="smtp_port"></span><input id="s-port" type="number" min="1" max="65535"></label>
+              <label><span data-t="smtp_security"></span><select id="s-sec"><option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="none" data-t="sec_none"></option></select></label>
+            </div>
+            <div class="cols">
+              <label class="grow"><span data-t="smtp_user"></span><input id="s-user" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="grow"><span data-t="smtp_password"></span><input id="s-pass" type="password" autocomplete="new-password"></label>
+            </div>
+            <label><span data-t="smtp_from"></span><input id="s-from" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="maillens@example.com"></label>
+          </div>
+          <div class="row test"><button type="button" id="n-test" data-t="notice_test"></button><span id="n-test-result" class="hint" role="status"></span></div>
+          <p class="hint" data-t="notice_hint"></p>
+        </div>
+      </fieldset>
       <div class="actions">
         <button type="button" id="setup-cancel" data-t="cancel" hidden></button>
         <button type="submit" class="primary" id="start" data-t="start"></button>

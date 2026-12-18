@@ -29,6 +29,11 @@ type Clients struct {
 	TokenDays int `json:"token_days"`
 	// SchemaPrefix and the employee code in lower case make the schema of a person's mailbox.
 	SchemaPrefix string `json:"schema_prefix"`
+	// Notices lets a client have its notice of unread mail sent by this page, through the mail server of smtp, so that the
+	// person does not need settings of a mail server of their own (0.3.3). The page sends only notices that it writes
+	// itself from the index of the client's mailbox, to the address the client names, at most hook.MaxNoticesPerHour an
+	// hour. It needs a complete smtp section; without one a client can only send its notices itself.
+	Notices bool `json:"notices"`
 }
 
 var eeRe = regexp.MustCompile(`^[A-Za-z0-9]{1,40}$`)

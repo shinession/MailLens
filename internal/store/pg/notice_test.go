@@ -428,3 +428,48 @@ func TestMigrationFiveAddsTheNoticeTablesAndChangesNothingThatIsThere(t *testing
 		t.Fatal(err)
 	}
 }
+
+func TestDueByIDReturnsTheNamedMailThatIsStillUnreadAndUndecided(t *testing.T) {
+	d := openIT(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	if err := d.Upsert(ctx, []model.Message{
+		noticeMsg("A", noticeInbox, testStore, now.Add(-15*time.Minute), true),
+		noticeMsg("B", noticeInbox, testStore, now.Add(-40*time.Minute), true),
+		noticeMsg("C", noticeInbox, testStore, now.Add(-20*time.Minute), false),  // read in the index meanwhile
+		noticeMsg("D", `box\Inbox\Sub`, "pst:x", now.Add(-3*24*time.Hour), true), // any folder, store and age: the client named it
+		noticeMsg("E", noticeInbox, testStore, now.Add(-25*time.Minute), true),   // decided already
+		noticeMsg("F", noticeInbox, testStore, now.Add(-26*time.Minute), true),   // not named
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids := noticeIDs(t, d, "A", "B", "C", "D", "E", "F")
+	if err := d.SaveNotices(ctx, noticeHook, model.NoticeSkipped, []int64{ids["E"]}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.DueByID(ctx, model.AllMail(), noticeHook, []int64{ids["A"], ids["B"], ids["C"], ids["D"], ids["E"], 987654}, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noticeSubjects(got) != "D B A" {
+		t.Fatalf("got %q", noticeSubjects(got))
+	}
+	if got[2].Excerpt != "Body of" || got[2].SenderEmail != "jane@example.com" || got[2].StoreKey != testStore || got[2].ReceivedAt.IsZero() {
+		t.Errorf("A: %+v", got[2])
+	}
+	// the decision of another hook does not count
+	if got, _ := d.DueByID(ctx, model.AllMail(), "another", []int64{ids["E"]}, 0); noticeSubjects(got) != "E" || got[0].Excerpt != "" {
+		t.Errorf("another hook: %+v", got)
+	}
+	if got, err := d.DueByID(ctx, model.AllMail(), noticeHook, nil, 10); err != nil || got != nil {
+		t.Errorf("no numbers: %v %v", got, err)
+	}
+	if got, err := d.DueByID(ctx, model.AllMail(), noticeHook, []int64{ids["A"]}, -5); err != nil || len(got) != 1 || got[0].Excerpt != "" {
+		t.Errorf("no text: %+v %v", got, err)
+	}
+	for _, scope := range []model.Scope{{Addrs: []string{"jane@example.com"}}, {Whole: true}} {
+		if _, err := d.DueByID(ctx, scope, noticeHook, []int64{ids["A"]}, 10); !errors.Is(err, store.ErrOwnerOnly) {
+			t.Errorf("%+v: %v", scope, err)
+		}
+	}
+}

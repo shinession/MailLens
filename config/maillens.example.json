@@ -121,6 +121,7 @@
     "attachments_dir": "",
     "max_upload_mb": 100,
     "token_days": 90,
-    "schema_prefix": "ml_"
+    "schema_prefix": "ml_",
+    "notices": true
   }
 }

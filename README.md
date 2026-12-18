@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.3.2** (see `VERSION`).
+Current version: **0.3.3** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -135,6 +135,11 @@ Current version: **0.3.2** (see `VERSION`).
   - 36 changes of the new code taken in turn: 33 made a test fail (nine had first been written so that they did not compile, two first survived and got a test or a corrected test: an account without an address, the Host of the page of the window); 3 did not, as expected: a second check of the size of an upload, a second check of a download that was cut off, and an upload of a file the page holds already (it only costs time);
   - the built programs (a test build that reads Outlook from a JSON file) against a scratch PostgreSQL, a table of invented accounts and a stand-in of the Dash API: a page with clients, and the client started with `client -ui-only` and driven in Edge (23 of 23 checks, three runs): the window at the sign-in with the page of `config\client.json`, a wrong password, somebody not allowed, the set up with the name of the Outlook mailbox and its data files, the sync (the schema made and registered as the person's, private, the attachment uploaded and downloaded from the page, nobody else sees it), sync now, the settings, English and Chinese, the page restarted at 0.3.3 and the client following it (downloaded, checked, swapped, started again, the register says 0.3.3), sign-out (the token taken back, the start with Windows off; a test entry of the registry was used), no subject or token in a log; the real WebView2 window opened by a double click without a config file, the icon of the notification area, a second start that ends at once.
 - **Not verified for 0.3.2:** the real servers, nginx in front of the interface, a real Outlook through the client (the engine is the one of `sync`, which was), the Windows sign-in from the client, the client on another computer and on Windows 10, an update when the folder of the program cannot be written, a person using the icon of the notification area (its menu was not driven by a test). What is listed under "Not verified for 0.3.1" and older, and is not named above, still holds.
+- **Verified for 0.3.3 (2026-12-19):** the notice of unread mail of the client and the look of its window ([docs/client.md](docs/client.md)):
+  - `gofmt`, `go vet` and `go test -p 1 ./...` with a scratch PostgreSQL 18.7: the hook with a relay (the mails go by number and no text is read; a failure of the server uses no try, one that is not the server's is the mail's, a refused login holds the server back), every check told to the window; `DueByID` (unread, undecided, any folder, the owner only); through the page: the lease of the notice and the one of the sync open nothing of each other, a second lock waits, the hook and the limit of 20 are the page's, a notice written by the page from its index (a mail read meanwhile, decided already or of another schema is left out; the mail of `smtp.from` and of the address of the notice is recorded as skipped), a refused login and a refused text reach the client as such, at most 30 notices an hour, the test mails (at most 5 an hour), a page without a mail server; the client: the checks of the settings, the password of the mail server kept with DPAPI and only for the same server and user (the window cannot claim one), defaults for settings of 0.3.2, the notice sent by the page and by its own mail server (a fake one with a login), the notice ending with the sync when the page takes the sign-in back and at the sign-out, the look kept and put on the page before its script runs;
+  - 57 changes of the new code taken in turn: 56 made a test fail (two had first been written so that they did not compile; one first survived and changed the code: the window kept saying that the notice ran after the sync had ended by itself, now the notice is cleared then, and a test checks it); 1 did not, as expected: a second limit of the characters of the text, which the database applies again;
+  - the built programs (a test build that reads Outlook from a JSON file) against a scratch PostgreSQL, a table of invented accounts, a stand-in of the Dash API and a stand-in of a mail server, the client driven in Edge (22 of 22 checks, three runs): the notice off at first, the test mail through the page, a wrong address said next to its button, the notice sent by the page about the one mail that stayed unread (not the old, read or young ones) and recorded once, the line of the notice in the window; then sent by the computer itself through a mail server with a login (a wrong password said with the answer of the server, the test mail, the next notice about the new mail only), the password kept encrypted and never shown again; the dark theme and larger text, kept across a reload, A− stopping at the smallest size, English; no error in the page; no subject, text, token, password or address of the notice in a log.
+- **Not verified for 0.3.3:** the real servers and their mail server (the stand-ins of the tests take every mail), a real Outlook asked by the notice of the client, the new buttons in the real WebView2 window (the page is the one checked in Edge), a 0.3.3 client against a page that still runs 0.3.2 (the window then names the version the notice needs). What is listed under "Not verified for 0.3.2" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -166,6 +171,13 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.3.2
+
+1. Replace `maillens.exe` on the page first; the clients follow it by themselves (they take the program of their page). No index or register is migrated: the notice of a client uses the table `hook_notice` that every index has since 0.2.1.
+2. **The notice of unread mail of the client** ([docs/client.md](docs/client.md)): in the settings of the window, as in `hooks.unread_notify`, sent by the client through a mail server it is given, or by the page. The page sends the notices of its clients through its own `smtp` section when `clients.notices` is on (the default) and that section is complete; a page whose `smtp` serves only its own notice and that shall not send for clients sets `clients.notices` to `false`. The log at the start says whether the page sends them.
+3. A person who had the notice in a maillens with a config file and moved to the client switches it on again in the window: the client does not read the old config file.
+4. **The look of the window:** the size of the text (A− / A+) and the light or dark theme, next to the language.
 
 ## Upgrading from 0.3.1
 
@@ -402,6 +414,8 @@ For the time when you are away from the computer. With `hooks.unread_notify` swi
 - **When it comes.** A mail is found when the sync has put it into the index, and the sync looks for new mail about every `sync.interval_minutes` (10 by default; a long run, such as the first complete scan or the passes for attachments and layout, makes it later). With the defaults a notice therefore usually comes 10 to 12 minutes after the mail was received. When `after_minutes` is small, lower the interval (2 or 3) to keep the notice close to it. While Outlook is not running nothing is sent (the log says so once), and a mail waits until it is older than `max_age_minutes`. The notice connects to the Outlook that a person started, the way `maillens check` does, and never starts one: an Outlook that `outlook.start_if_needed` started without a window cannot be reached that way (AGENTS.md, 10.1), so the notice waits for a person to start Outlook then, too.
 - **What it asks of you.** It is the one way that mail text leaves your computer: the other mailbox, and the SMTP server on the way to it, see it. Choose a server and an address that you trust, keep `body_chars` as small as you need (`0` for no text at all), and protect `smtp.password` like the other secrets of the file. With `smtp.security` `none` and a login the password also crosses your own network in clear text: use that only for a server on a network that you trust.
 
+**With the client (0.3.3).** A person who syncs with the client ([docs/client.md](docs/client.md)) has the same notice in the settings of its window, without a config file: the client asks its Outlook, the page keeps what was decided, and the notice goes out through a mail server the person fills in, or through the `smtp` of the page (`clients.notices`), which then writes the notice itself from the index of that mailbox.
+
 ## The automatic update
 
 With `update.enabled`, `maillens serve` replaces itself with the releases that are published in `update.release_dir`, without stopping the page: the process that was started stays as a launcher, the page runs as its child, and a new program takes the port over from the running one (at the switch nobody listens for about a millisecond). The new program is checked first (its version, and `check -update` with the configuration of the running one), has to answer its health route as its version and keep running for a minute, and is taken back otherwise. Only when it is accepted does it start the sync and the notice of unread mail, so they never run twice. A release is signed with `update.hmac_key`; `scripts\release.ps1` makes it. Everything else: [docs/auto_update.md](docs/auto_update.md).
@@ -488,6 +502,7 @@ A key that is left out keeps its default. A key that this version does not know 
 | `clients.allowed` | `[]` | the employee codes that may sync a mailbox with the client |
 | `clients.attachments_dir` | empty | the folder of the attachments that clients upload (one folder per schema below it); relative to the folder above `config`; empty: clients keep none on the page |
 | `clients.max_upload_mb` / `clients.token_days` / `clients.schema_prefix` | `100` / `90` / `ml_` | the largest upload and request; the days a sign-in of a client lasts unused; the start of the schema of a person (then the employee code) |
+| `clients.notices` | `true` | (0.3.3) the page sends the notice of unread mail of a client that asks it to, through `smtp` (which must be complete); `false`: the clients send their notices themselves |
 
 ## Troubleshooting
 
@@ -551,7 +566,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.3.2**（见 `VERSION`）。
+当前版本：**0.3.3**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -682,6 +697,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 依次对新代码做了 36 处修改：33 处让测试失败（其中 9 处一开始写得编译不过，2 处起初没被发现，补了测试或改正了测试：没有地址的账号、窗口页面的 Host）；3 处没有，符合预期：上传大小的第二道检查、下载被截断的第二道检查，以及重复上传网页已有的文件（只多花时间）；
   - 构建出的程序（一个从 JSON 文件读 Outlook 的测试构建）连接临时 PostgreSQL、一张编造账号的表和 Dash API 的替身：一个接受客户端的网页，客户端用 `client -ui-only` 启动并在 Edge 中操作（23 项检查全部通过，跑了三遍）：窗口打开时是登录页，带着 `config\client.json` 的网页地址；错误的密码；不被允许的人；带着 Outlook 邮箱名称和数据文件的设置；同步（schema 被创建并登记为本人、私有，附件上传后能从网页下载，别人看不到）；立即同步；设置；中英文；网页以 0.3.3 重启后客户端跟随更新（下载、检查、替换、重新启动，登记表显示 0.3.3）；退出登录（令牌被收回，开机启动关闭；用的是注册表里的测试项）；日志里没有主题和令牌；没有配置文件时双击打开真实的 WebView2 窗口、通知区域图标、第二次启动立即结束。
 - **0.3.2 未验证：** 真实服务器、接口前面的 nginx、通过客户端读真实的 Outlook（引擎就是 `sync` 用的那个，已经验证过）、从客户端做 Windows 登录、在另一台电脑和 Windows 10 上运行客户端、程序所在文件夹不能写入时的更新、有人使用通知区域图标（它的菜单没有用测试操作过）。"0.3.1 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.3.3 已验证（2026-12-19）：** 客户端的未读邮件提醒和窗口外观（[docs/client.md](docs/client.md)）：
+  - `gofmt`、`go vet` 和 `go test -p 1 ./...`，用临时 PostgreSQL 18.7：带中继的钩子（按编号交出邮件、不读正文；服务器的问题不算尝试次数，不是服务器的问题算邮件自己的，登录被拒后暂停发送），每次检查都告诉窗口；`DueByID`（未读、尚无决定、任何文件夹、只限所有者）；通过网页：提醒的租约和同步的租约互相打不开对方的请求，第二个锁要等，钩子名和 20 封的上限由网页决定，由网页从索引写出的提醒（期间已读、已有决定或属于别的 schema 的邮件不算；来自 `smtp.from` 和提醒收件地址的邮件记为跳过），登录被拒和正文被拒按原样传给客户端，每小时最多 30 封提醒，测试邮件（每小时最多 5 封），没有邮件服务器的网页；客户端：设置的检查，邮件服务器密码用 DPAPI 保存、只对同一个服务器和账号保留（窗口不能谎称已保存），0.3.2 设置的默认值，由网页发送和由自己的邮件服务器（带登录的假服务器）发送提醒，网页收回登录时和退出登录时提醒随同步结束，外观的保存以及在脚本运行之前就放到页面上；
+  - 对新代码逐个做了 57 处改动：56 处让测试失败（两处最初写得不能编译；一处最初没被发现并因此改了代码：同步自己结束后窗口还说提醒在运行，现在那时会清掉提醒，并有测试检查）；1 处没有，符合预期：正文字数的第二道上限，数据库还会再限一次；
+  - 用构建出的程序（从 JSON 文件读 Outlook 的测试版）对临时 PostgreSQL、一张虚构账号表、Dash API 的替身和一个邮件服务器的替身，在 Edge 里操作客户端（22 项检查全部通过，跑了三遍）：提醒一开始是关的，通过网页发测试邮件，错误的地址显示在按钮旁边，由网页发送关于唯一一封仍未读邮件的提醒（不含太旧、已读和太新的）并只记录一次，窗口里的提醒那一行；然后改为由电脑自己通过带登录的邮件服务器发送（错误的密码连同服务器的回答显示出来，测试邮件，下一封提醒只含新邮件），密码加密保存且不再显示；深色主题和放大文字，重新加载后保持，A− 到最小一档就停，英文；页面没有错误；日志里没有主题、正文、令牌、密码或提醒收件地址。
+- **0.3.3 未验证：** 真实服务器和它们的邮件服务器（测试的替身什么邮件都收），客户端的提醒去问真实的 Outlook，真实 WebView2 窗口里的新按钮（页面就是在 Edge 里检查过的那个），0.3.3 的客户端连仍在运行 0.3.2 的网页（这时窗口会说明提醒需要的版本）。"0.3.2 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
 ## 要求
 
@@ -713,6 +733,13 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.3.2 升级
+
+1. 先替换网页的 `maillens.exe`；客户端会自己跟上（它们取用自己网页的程序）。没有索引或登记表迁移：客户端的提醒用的是每个索引自 0.2.1 起就有的 `hook_notice` 表。
+2. **客户端的未读邮件提醒**（[docs/client.md](docs/client.md)）：在窗口的设置里，和 `hooks.unread_notify` 一样，由客户端通过给它的邮件服务器发送，或者由网页发送。`clients.notices` 开着（默认）且网页的 `smtp` 一节完整时，网页用它替客户端发送提醒；`smtp` 只用于网页自己的提醒、不想替客户端发送的网页，把 `clients.notices` 设为 `false`。启动日志会说明网页是否替客户端发送。
+3. 以前在有配置文件的 maillens 里开着提醒、后来改用客户端的人，要在窗口里重新打开它：客户端不读旧的配置文件。
+4. **窗口外观：** 语言切换旁边可以调文字大小（A− / A+）和切换浅色 / 深色。
 
 ## 从 0.3.1 升级
 
@@ -949,6 +976,8 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 - **什么时候到。** 一封邮件要等同步把它放进索引之后才会被发现，而同步大约每隔 `sync.interval_minutes`（默认 10）找一次新邮件（很长的一次运行，例如第一次完整扫描，或者附件和排版阶段，会让它更晚），所以用默认值时，通知通常在邮件收到之后 10 到 12 分钟到来。`after_minutes` 很小时，把这个间隔调小（2 或 3），通知就能更贴近它。Outlook 没在运行时什么也不发（日志只说一次），邮件会一直等到超过 `max_age_minutes`。通知连接的是人启动的那个 Outlook，方式和 `maillens check` 一样，而且绝不会去启动 Outlook：由 `outlook.start_if_needed` 启动的、没有窗口的 Outlook 用这种方式连不上（AGENTS.md，10.1），所以这时通知也要等人来启动 Outlook。
 - **它对你的要求。** 这是邮件文本离开你的电脑的唯一途径：另一个邮箱，以及去往它的路上的 SMTP 服务器，都看得到。请选你信任的服务器和地址，把 `body_chars` 设得尽量小（`0` 表示完全不带正文），并像保护文件里的其他机密一样保护 `smtp.password`。`smtp.security` 为 `none` 并且有登录时，口令还会在你自己的网络里以明文传送：只对你信任的网络上的服务器这样用。
 
+**用客户端时（0.3.3）。** 用客户端同步的人（[docs/client.md](docs/client.md)）在窗口的设置里有同样的提醒，不需要配置文件：客户端问自己的 Outlook，网页记录决定，提醒通过本人填写的邮件服务器发出，或者通过网页的 `smtp`（`clients.notices`）发出，这时由网页自己从这个邮箱的索引写出提醒。
+
 ## 自动更新
 
 开启 `update.enabled` 时，`maillens serve` 会把自己换成发布在 `update.release_dir` 里的版本，页面不停：被启动的进程留下来做 launcher，页面作为它的子进程运行，新程序从正在运行的程序那里接管端口（切换时大约有一毫秒没有程序监听）。新程序先接受检查（它的版本，以及用正在运行的程序的配置运行 `check -update`），然后必须以自己的版本号应答健康检查并持续运行一分钟，否则就被退回。它被接受之后才开始同步和未读邮件通知，所以这两件事绝不会同时运行两份。发布用 `update.hmac_key` 签名，由 `scripts\release.ps1` 生成。其余内容见 [docs/auto_update.md](docs/auto_update.md)。
@@ -1035,6 +1064,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 | `clients.allowed` | `[]` | 可以用客户端同步邮箱的工号 |
 | `clients.attachments_dir` | 空 | 客户端上传的附件放在哪个文件夹（下面每个 schema 一个文件夹）；相对于 `config` 的上一级；空：客户端不能把附件存到网页 |
 | `clients.max_upload_mb` / `clients.token_days` / `clients.schema_prefix` | `100` / `90` / `ml_` | 上传和请求的上限；客户端的登录不用时能保持的天数；个人 schema 的开头（后接工号） |
+| `clients.notices` | `true` | （0.3.3）客户端要求时，网页通过 `smtp`（必须完整）替它发送未读邮件提醒；`false`：客户端自己发送 |
 
 ## 故障排除
 

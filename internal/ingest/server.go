@@ -23,6 +23,7 @@ import (
 	"maillens/internal/attach"
 	"maillens/internal/auth"
 	"maillens/internal/config"
+	"maillens/internal/hook"
 	"maillens/internal/model"
 	"maillens/internal/store"
 	"maillens/internal/store/pg"
@@ -52,8 +53,12 @@ type Config struct {
 	Version  string
 	// Program is the file of the program the page offers its clients (the program of the page itself); nil: none.
 	Program func() (string, error)
-	Log     *slog.Logger
-	Now     func() time.Time // tests only
+	// Mail is the mail server of the page that sends the notices of unread mail of the clients that ask it to
+	// (clients.notices with a complete smtp section); nil: the page sends none. MailFrom is the address they come from.
+	Mail     hook.Sender
+	MailFrom string
+	Log      *slog.Logger
+	Now      func() time.Time // tests only
 }
 
 // LeaseTime is how long a lease of the sync lock lasts after the last request that used it.
@@ -72,17 +77,25 @@ type Server struct {
 	migrated map[string]bool       // schemas this process brought up to date
 	dirs     map[string]*attach.Dir
 	program  programSum
+	tests    map[int64][]time.Time // the test mails of a client in the last hour
 	stop     chan struct{}
 	stopped  sync.Once
 }
 
 type lease struct {
 	id      string
+	kind    string // leaseSync or leaseNotice: a lease opens only the requests of its own lock
 	schema  string
 	client  int64
 	release func()
 	expires time.Time
 }
+
+// The kinds of lease: the sync lock of an index (store operations and uploads), and the lock of its notice of unread mail.
+const (
+	leaseSync   = "sync"
+	leaseNotice = "notice"
+)
 
 type tokenEntry struct {
 	rec   pg.ClientRecord
@@ -108,7 +121,8 @@ func New(cfg Config) *Server {
 		cfg.Now = time.Now
 	}
 	s := &Server{cfg: cfg, leases: map[string]*lease{}, tokens: map[string]tokenEntry{}, touched: map[int64]time.Time{},
-		dbs: map[string]*pg.DB{}, migrated: map[string]bool{}, dirs: map[string]*attach.Dir{}, stop: make(chan struct{})}
+		dbs: map[string]*pg.DB{}, migrated: map[string]bool{}, dirs: map[string]*attach.Dir{}, tests: map[int64][]time.Time{},
+		stop: make(chan struct{})}
 	p := strings.TrimRight(cfg.BasePath, "/") + strings.TrimSuffix(Path, "/")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+p+"/hello", s.hello)
@@ -117,6 +131,7 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("GET "+p+"/mailbox", s.withClient(s.getMailbox))
 	mux.HandleFunc("POST "+p+"/mailbox", s.withClient(s.postMailbox))
 	mux.HandleFunc("POST "+p+"/store/{op}", s.withClient(s.storeOp))
+	mux.HandleFunc("POST "+p+"/notice/{op}", s.withClient(s.noticeOp))
 	mux.HandleFunc("GET "+p+"/space", s.withClient(s.space))
 	mux.HandleFunc("HEAD "+p+"/files/{uid}", s.withClient(s.hasFile))
 	mux.HandleFunc("PUT "+p+"/files/{uid}", s.withClient(s.putFile))
@@ -161,7 +176,7 @@ func (s *Server) endLeases(drop func(*lease) bool) {
 		if drop(l) {
 			l.release()
 			delete(s.leases, id)
-			s.cfg.Log.Info("the lease of a client ended", "schema", l.schema, "client", l.client)
+			s.cfg.Log.Info("the lease of a client ended", "kind", l.kind, "schema", l.schema, "client", l.client)
 		}
 	}
 }
@@ -357,7 +372,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	c := s.cfg.Clients
 	writeJSON(w, r, http.StatusOK, Hello{
 		API: APIVersion, Version: s.cfg.Version, Clients: c.Enabled, Password: s.cfg.Password, SSO: s.cfg.SSO,
-		Server: c.Enabled && c.AttachmentsDir != "",
+		Server: c.Enabled && c.AttachmentsDir != "", Notices: c.Enabled && s.cfg.Mail != nil,
 	})
 }
 
@@ -597,34 +612,15 @@ func (s *Server) storeOp(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, r, CodeTooLarge, "the request is too large or cannot be read")
 		return
 	}
-	db, err := s.index(c.schema)
-	if err != nil {
-		s.failed(w, r, c, op, err)
+	db, ok := s.readyIndex(w, r, c, op)
+	if !ok {
 		return
-	}
-	// once per schema and process: the mailbox is in the register (the client set it up) and its index is up to date (also
-	// after the page was restarted or updated)
-	if !s.isMigrated(c.schema) {
-		box, err := s.mailboxOf(r.Context(), c.schema)
-		if err != nil {
-			s.failed(w, r, c, op, err)
-			return
-		}
-		if !box.Exists {
-			fail(w, r, CodeNoMailbox, "set the mailbox up first")
-			return
-		}
-		if err := db.Migrate(r.Context()); err != nil {
-			s.failed(w, r, c, "bring the index of a client up to date", err)
-			return
-		}
-		s.setMigrated(c.schema)
 	}
 	if op == OpLock {
 		s.lock(w, r, c, db)
 		return
 	}
-	l, ok := s.leaseOf(r, c)
+	l, ok := s.leaseOf(r, c, leaseSync)
 	if !ok {
 		fail(w, r, CodeLease, "the lease of the sync lock ended: take the lock again")
 		return
@@ -646,35 +642,70 @@ func (s *Server) storeOp(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, r, http.StatusOK, res)
 }
 
+// readyIndex is the index of the client's schema for a request that reads or writes it. Once per schema and process it
+// checks that the mailbox is in the register (the client set it up) and brings its index up to date (also after the page
+// was restarted or updated).
+func (s *Server) readyIndex(w http.ResponseWriter, r *http.Request, c caller, what string) (*pg.DB, bool) {
+	db, err := s.index(c.schema)
+	if err != nil {
+		s.failed(w, r, c, what, err)
+		return nil, false
+	}
+	if s.isMigrated(c.schema) {
+		return db, true
+	}
+	box, err := s.mailboxOf(r.Context(), c.schema)
+	if err != nil {
+		s.failed(w, r, c, what, err)
+		return nil, false
+	}
+	if !box.Exists {
+		fail(w, r, CodeNoMailbox, "set the mailbox up first")
+		return nil, false
+	}
+	if err := db.Migrate(r.Context()); err != nil {
+		s.failed(w, r, c, "bring the index of a client up to date", err)
+		return nil, false
+	}
+	s.setMigrated(c.schema)
+	return db, true
+}
+
 // lock takes the sync lock of the index for the client: a lease that it keeps by using it.
 func (s *Server) lock(w http.ResponseWriter, r *http.Request, c caller, db *pg.DB) {
+	s.grant(w, r, c, leaseSync, OpLock, func(ctx context.Context) (func(), error) { return db.Lock(ctx) })
+}
+
+// grant takes a lock of the index for the client with take, and hands it out as a lease of the kind, which the client keeps
+// by using it.
+func (s *Server) grant(w http.ResponseWriter, r *http.Request, c caller, kind, what string, take func(context.Context) (func(), error)) {
 	// a lease of the schema that ran out gives the lock back now, not at the next round of the janitor
 	now := s.cfg.Now()
-	s.endLeases(func(l *lease) bool { return l.schema == c.schema && now.After(l.expires) })
-	release, err := db.Lock(r.Context())
+	s.endLeases(func(l *lease) bool { return l.schema == c.schema && l.kind == kind && now.After(l.expires) })
+	release, err := take(r.Context())
 	if err != nil {
-		s.failed(w, r, c, OpLock, err)
+		s.failed(w, r, c, what, err)
 		return
 	}
 	id, err := randomHex(16)
 	if err != nil {
 		release()
-		s.failed(w, r, c, OpLock, err)
+		s.failed(w, r, c, what, err)
 		return
 	}
 	s.mu.Lock()
-	s.leases[id] = &lease{id: id, schema: c.schema, client: c.rec.ID, release: release, expires: s.cfg.Now().Add(LeaseTime)}
+	s.leases[id] = &lease{id: id, kind: kind, schema: c.schema, client: c.rec.ID, release: release, expires: s.cfg.Now().Add(LeaseTime)}
 	s.mu.Unlock()
 	writeJSON(w, r, http.StatusOK, LeaseAnswer{Lease: id, Seconds: int(LeaseTime / time.Second)})
 }
 
-// leaseOf is the lease of the request, when it is one of the client's schema that holds; it is renewed.
-func (s *Server) leaseOf(r *http.Request, c caller) (*lease, bool) {
+// leaseOf is the lease of the request, when it is one of the kind and of the client's schema that holds; it is renewed.
+func (s *Server) leaseOf(r *http.Request, c caller, kind string) (*lease, bool) {
 	id := r.Header.Get(LeaseHeader)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l, ok := s.leases[id]
-	if !ok || l.schema != c.schema || s.cfg.Now().After(l.expires) {
+	if !ok || l.kind != kind || l.schema != c.schema || s.cfg.Now().After(l.expires) {
 		return nil, false
 	}
 	l.expires = s.cfg.Now().Add(LeaseTime)
@@ -863,7 +894,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, r, CodeBadRequest, "not an attachment uid")
 		return
 	}
-	if _, ok := s.leaseOf(r, c); !ok {
+	if _, ok := s.leaseOf(r, c, leaseSync); !ok {
 		fail(w, r, CodeLease, "the lease of the sync lock ended: take the lock again")
 		return
 	}

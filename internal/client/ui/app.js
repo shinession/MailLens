@@ -40,7 +40,27 @@
       err_folder_make: 'The folder of the attachments cannot be made.', err_choose_mode: 'Choose who sees the mailbox.',
       err_choose_attachments: 'Choose where the attachments are kept.', err_choose_folder: 'Choose the folder of the attachments (a whole path, such as D:\\MailLens).',
       err_no_server_attachments: 'This page keeps no attachments: choose a folder, or none.',
-      err_folder_share: 'The path for the page must be a share, such as \\\\server\\share\\MailLens.'
+      err_folder_share: 'The path for the page must be a share, such as \\\\server\\share\\MailLens.',
+      text_size: 'Size of the text', smaller: 'Smaller text', larger: 'Larger text', theme: 'Dark or light',
+      notice: 'Notice of unread mail', notice_on: 'When mail of the Inbox stays unread for a while, send a notice to another mailbox',
+      notice_to: 'Send the notice to (an e-mail address)', notice_after: 'Minutes unread before the notice',
+      notice_max_age: 'Only mail received within (minutes)', notice_body: 'Characters of the text (0: none)',
+      notice_via: 'Who sends the notice', via_server: 'The MailLens server, with its own mail settings (nothing to fill in)',
+      via_server_off: 'The MailLens server (this server sends no notices)', via_client: 'This computer, through a mail server (fill it in)',
+      smtp_host: 'Mail server', smtp_port: 'Port', smtp_security: 'Security', sec_none: 'None (own network)',
+      smtp_user: 'User (empty: no login)', smtp_password: 'Password', smtp_from: 'From address', pass_kept: 'kept: leave empty to keep it',
+      notice_test: 'Send a test mail', test_sending: 'Sending…', test_sent: 'The test mail was sent: look in {to} (and in its spam folder).',
+      notice_hint: 'A notice lists only the sender, the time, the subject and the start of the text, never an attachment. Each mail is told about once, and at most 30 notices go out an hour.',
+      notice_by_server: 'On, sent by the server', notice_by_client: 'On, sent by this computer', notice_last: 'last notice {time} ({n} mail(s) since MailLens started)',
+      notice_waiting: 'waiting for Outlook', notice_braked: 'the limit of notices of this hour is reached',
+      err_no_server_notices: 'This server sends no notices: have this computer send them.', err_choose_via: 'Choose who sends the notice.',
+      err_notice_to: 'Give the e-mail address the notice goes to.', err_notice_after: 'The minutes unread must be between 1 and 720.',
+      err_notice_max_age: 'The minutes of the oldest mail must be more than the minutes unread, and at most 4320 (three days).',
+      err_notice_body: 'The characters of the text must be between 0 and 2000.', err_smtp_host: 'Give the mail server (a name or an address, without a port).',
+      err_smtp_port: 'The port must be between 1 and 65535.', err_smtp_security: 'Choose the security of the mail server.',
+      err_smtp_from: 'Give the address the notice comes from.', err_smtp_login: 'A user needs its password; leave the user empty for no login.',
+      err_mail_failed: 'The mail server did not take the mail:', err_too_many: 'Too many mails in a short time: try again later.',
+      err_no_notices: 'This server sends no notices.'
     },
     zh: {
       hide: '隐藏', quit: '退出 MailLens', server_title: '连接 MailLens',
@@ -78,7 +98,27 @@
       err_folder_make: '无法创建附件文件夹。', err_choose_mode: '请选择谁能看到这个邮箱。',
       err_choose_attachments: '请选择附件保存在哪里。', err_choose_folder: '请选择附件文件夹（完整路径，例如 D:\\MailLens）。',
       err_no_server_attachments: '这个网页不保存附件：请选择文件夹，或者不保存。',
-      err_folder_share: '网页访问的路径必须是共享路径，例如 \\\\server\\share\\MailLens。'
+      err_folder_share: '网页访问的路径必须是共享路径，例如 \\\\server\\share\\MailLens。',
+      text_size: '文字大小', smaller: '缩小文字', larger: '放大文字', theme: '切换深色 / 浅色',
+      notice: '未读邮件提醒', notice_on: '收件箱的邮件一段时间后仍未读时，发一封提醒邮件到另一个邮箱',
+      notice_to: '提醒发到（邮箱地址）', notice_after: '未读多少分钟后提醒',
+      notice_max_age: '只提醒多少分钟内收到的', notice_body: '显示正文字数（0 = 不显示）',
+      notice_via: '由谁发送提醒', via_server: '由 MailLens 服务器发送（用服务器的邮件设置，不用填写）',
+      via_server_off: '由 MailLens 服务器发送（这个服务器不发送提醒）', via_client: '由这台电脑发送（需要填写邮件服务器）',
+      smtp_host: '邮件服务器', smtp_port: '端口', smtp_security: '加密', sec_none: '不加密（内网）',
+      smtp_user: '账号（不需要登录就空着）', smtp_password: '密码', smtp_from: '发件人地址', pass_kept: '已保存，留空不变',
+      notice_test: '发送测试邮件', test_sending: '正在发送…', test_sent: '测试邮件已发出，请查看 {to}（也看看垃圾邮件）。',
+      notice_hint: '提醒只列出发件人、时间、主题和正文开头，不带附件。每封邮件只提醒一次，每小时最多发 30 封提醒。',
+      notice_by_server: '已开启，由服务器发送', notice_by_client: '已开启，由这台电脑发送', notice_last: '上次提醒 {time}（本次启动后共 {n} 封邮件）',
+      notice_waiting: '等待 Outlook', notice_braked: '本小时的提醒已达上限',
+      err_no_server_notices: '这个服务器不发送提醒：请改为由这台电脑发送。', err_choose_via: '请选择由谁发送提醒。',
+      err_notice_to: '请填写提醒发往的邮箱地址。', err_notice_after: '未读分钟数必须在 1 到 720 之间。',
+      err_notice_max_age: '"只提醒多少分钟内收到的"必须大于未读分钟数，且不超过 4320（三天）。',
+      err_notice_body: '正文字数必须在 0 到 2000 之间。', err_smtp_host: '请填写邮件服务器（名称或地址，不带端口）。',
+      err_smtp_port: '端口必须在 1 到 65535 之间。', err_smtp_security: '请选择邮件服务器的加密方式。',
+      err_smtp_from: '请填写发件人地址。', err_smtp_login: '填了账号就要填密码；不需要登录就把账号空着。',
+      err_mail_failed: '邮件服务器没有接受这封邮件：', err_too_many: '发送太频繁，请稍后再试。',
+      err_no_notices: '这个服务器不发送提醒。'
     }
   };
 
@@ -106,10 +146,13 @@
     });
   }
 
-  // errText is the text of an error in the language of the window, when its code has one.
+  // errText is the text of an error in the language of the window, when its code has one. A mail server that refused a mail
+  // keeps its own words (the phase and the answer of the server) after the text of the window.
   function errText(code, text) {
     var k = code ? 'err_' + code : '';
-    return (k && TEXT[lang] && TEXT[lang][k]) || text;
+    var own = (k && TEXT[lang] && TEXT[lang][k]) || '';
+    if (code === 'mail_failed' && own) { return own + ' ' + (text || ''); }
+    return own || text;
   }
 
   function showError(msg) {
@@ -126,6 +169,12 @@
   function translate() {
     document.documentElement.lang = lang;
     document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = t(el.getAttribute('data-t')); });
+    document.querySelectorAll('[data-t-title]').forEach(function (el) {
+      var s = t(el.getAttribute('data-t-title'));
+      el.title = s;
+      el.setAttribute('aria-label', s);
+    });
+    document.querySelectorAll('[data-t-label]').forEach(function (el) { el.setAttribute('aria-label', t(el.getAttribute('data-t-label'))); });
     document.querySelectorAll('.lang button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
   }
 
@@ -135,12 +184,35 @@
 
   function busy(btn, on) { if (btn) { btn.disabled = on; } }
 
+  // ---- the look: theme and size of the text (the program keeps them; the page arrives with them on <html>) ----
+
+  var root = document.documentElement;
+  var look = { theme: root.getAttribute('data-theme') || '', size: parseInt(root.getAttribute('data-size'), 10) || 4 };
+  var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function shownTheme() { return look.theme || (darkQuery && darkQuery.matches ? 'dark' : 'light'); }
+
+  function applyLook() {
+    if (look.theme) { root.setAttribute('data-theme', look.theme); } else { root.removeAttribute('data-theme'); }
+    root.setAttribute('data-size', String(look.size));
+    $('smaller').disabled = look.size <= 1;
+    $('larger').disabled = look.size >= 7;
+  }
+
+  function saveLook(body) { call('POST', '/api/look', body).catch(function () {}); }
+
   // ---- what the program says ----
 
   function render(s) {
     var first = state === null;
     state = s;
-    if (first) { lang = s.lang || lang; translate(); } // later the choice of the person counts (it is saved by /api/lang)
+    if (first) { // later the choices of the person count (they are saved by /api/lang and /api/look)
+      lang = s.lang || lang;
+      translate();
+      look.theme = s.theme || '';
+      look.size = s.text_size || look.size;
+      applyLook();
+    }
     $('version').textContent = 'MailLens ' + s.version;
     var phase = s.phase;
     if (phase === 'running' && editing) { phase = 'setup'; }
@@ -171,6 +243,7 @@
   function renderSetup(s) {
     $('who').textContent = who(s);
     var server = !!(s.hello && s.hello.server);
+    viaServer(!!(s.hello && s.hello.notices));
     var radio = document.querySelector('input[name=att][value=server]');
     radio.disabled = !server;
     radio.nextElementSibling.textContent = server ? t('att_server') : t('att_server_off');
@@ -188,6 +261,7 @@
     $('folder-shared').value = c.folder_shared || '';
     $('pst').checked = c.pst !== false;
     $('autostart').checked = s.phase === 'running' ? !!c.autostart : true;
+    fillNotice(c.notice || {}, !!(s.hello && s.hello.notices));
     folderBox();
     askOutlook();
   }
@@ -195,6 +269,54 @@
   function folderBox() {
     var on = document.querySelector('input[name=att]:checked');
     $('folder-box').classList.toggle('off', !on || on.value !== 'folder');
+  }
+
+  // ---- the notice of unread mail ----
+
+  function num(id, def) {
+    var v = parseInt($(id).value, 10);
+    return isNaN(v) ? def : v;
+  }
+
+  function fillNotice(n, serverNotices) {
+    $('n-on').checked = !!n.enabled;
+    $('n-to').value = n.to || '';
+    $('n-after').value = n.after_minutes || 10;
+    $('n-max').value = n.max_age_minutes || 60;
+    $('n-body').value = n.body_chars !== undefined && n.body_chars !== null ? n.body_chars : 300;
+    var via = n.via || (serverNotices ? 'server' : 'client');
+    document.querySelectorAll('input[name=via]').forEach(function (r) { r.checked = r.value === via; });
+    $('s-host').value = n.smtp_host || '';
+    $('s-port').value = n.smtp_port || 587;
+    $('s-sec').value = n.smtp_security || 'starttls';
+    $('s-user').value = n.smtp_user || '';
+    $('s-pass').value = '';
+    $('s-pass').placeholder = n.smtp_password_set ? t('pass_kept') : '';
+    $('s-from').value = n.smtp_from || '';
+    $('n-test-result').textContent = '';
+    noticeBox();
+  }
+
+  function viaServer(serverNotices) {
+    var radio = document.querySelector('input[name=via][value=server]');
+    radio.disabled = !serverNotices;
+    $('via-server-text').textContent = serverNotices ? t('via_server') : t('via_server_off');
+  }
+
+  function noticeBox() {
+    $('n-box').classList.toggle('off', !$('n-on').checked);
+    var via = document.querySelector('input[name=via]:checked');
+    $('smtp-box').classList.toggle('gone', !via || via.value !== 'client');
+  }
+
+  function noticeForm() {
+    var via = document.querySelector('input[name=via]:checked');
+    return {
+      enabled: $('n-on').checked, via: via ? via.value : '', to: $('n-to').value,
+      after_minutes: num('n-after', 0), max_age_minutes: num('n-max', 0), body_chars: num('n-body', -1),
+      smtp_host: $('s-host').value, smtp_port: num('s-port', 0), smtp_security: $('s-sec').value,
+      smtp_user: $('s-user').value, smtp_password: $('s-pass').value, smtp_from: $('s-from').value
+    };
   }
 
   function askOutlook() {
@@ -245,6 +367,14 @@
       add(t('last_result'), line);
     }
     add(t('next_run'), st.state === 'syncing' ? '' : fmt(st.next));
+    if (s.notice && s.notice.on) {
+      var n = s.notice;
+      var nl = n.via === 'server' ? t('notice_by_server') : t('notice_by_client');
+      if (n.last_sent) { nl += '  ·  ' + t('notice_last', { time: fmt(n.last_sent), n: n.sent }); }
+      if (n.braked) { nl += '  ·  ' + t('notice_braked'); } else if (n.waiting) { nl += '  ·  ' + t('notice_waiting'); }
+      if (n.problem) { nl += '  ·  ' + n.problem; }
+      add(t('notice'), nl);
+    }
     $('sync-now').disabled = st.state === 'syncing';
   }
 
@@ -291,6 +421,21 @@
       call('POST', '/api/lang', { lang: lang }).catch(function () {});
     });
   });
+  $('theme').addEventListener('click', function () {
+    look.theme = shownTheme() === 'dark' ? 'light' : 'dark';
+    applyLook();
+    saveLook({ theme: look.theme });
+  });
+  $('smaller').addEventListener('click', function () {
+    look.size = Math.max(1, look.size - 1);
+    applyLook();
+    saveLook({ text_size: look.size });
+  });
+  $('larger').addEventListener('click', function () {
+    look.size = Math.min(7, look.size + 1);
+    applyLook();
+    saveLook({ text_size: look.size });
+  });
   $('hide').addEventListener('click', function () { call('POST', '/api/hide').catch(function () {}); });
   $('quit').addEventListener('click', function () { call('POST', '/api/quit').catch(function () {}); });
   $('f-server').addEventListener('submit', function (ev) {
@@ -313,6 +458,22 @@
     b.addEventListener('click', function () { editing = false; filled = false; act(b, 'POST', '/api/signout', {}); });
   });
   document.querySelectorAll('input[name=att]').forEach(function (r) { r.addEventListener('change', folderBox); });
+  $('n-on').addEventListener('change', noticeBox);
+  document.querySelectorAll('input[name=via]').forEach(function (r) { r.addEventListener('change', noticeBox); });
+  $('n-test').addEventListener('click', function () {
+    var out = $('n-test-result');
+    var to = $('n-to').value;
+    out.className = 'hint';
+    out.textContent = t('test_sending');
+    busy($('n-test'), true);
+    call('POST', '/api/notice/test', noticeForm()).then(function () {
+      out.className = 'hint ok';
+      out.textContent = t('test_sent', { to: to });
+    }, function (e) {
+      out.className = 'hint bad';
+      out.textContent = e.message;
+    }).then(function () { busy($('n-test'), false); showError(''); });
+  });
   $('pick').addEventListener('click', function () {
     call('POST', '/api/folder', {}).then(function (r) { if (r.path) { $('folder').value = r.path; } }, function (e) { showError(e.message); });
   });
@@ -322,7 +483,8 @@
     var att = document.querySelector('input[name=att]:checked');
     act($('start'), 'POST', '/api/start', {
       mailbox_name: $('mailbox-name').value, mode: mode ? mode.value : '', attachments: att ? att.value : '',
-      folder: $('folder').value, folder_shared: $('folder-shared').value, pst: $('pst').checked, autostart: $('autostart').checked
+      folder: $('folder').value, folder_shared: $('folder-shared').value, pst: $('pst').checked, autostart: $('autostart').checked,
+      notice: noticeForm()
     }, function () { editing = false; });
   });
   $('setup-cancel').addEventListener('click', function () { editing = false; filled = false; render(state); });
@@ -344,6 +506,7 @@
   }
 
   translate();
+  applyLook();
   refresh();
   polling = setInterval(function () { if (!document.hidden) { refresh(); } }, 2000);
 })();
