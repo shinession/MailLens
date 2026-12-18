@@ -24,7 +24,7 @@ func (d *DB) Message(ctx context.Context, id int64, scope model.Scope) (model.Me
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	where := whereOf("m.id = "+arg(id), scopeCond(scope, "m", arg))
+	where := whereOf("m.id = "+arg(id), scopeCond(scope, d.schema, "m", arg))
 	err := d.pool.QueryRow(ctx, d.q(`
 		SELECT m.id, m.store_key, m.entry_id, m.folder_path, m.internet_message_id, m.subject, m.sender_name, m.sender_email,
 			m.to_names, m.cc_names, m.received_at, m.modified_at, m.size_bytes, m.importance, m.has_attachments,
@@ -121,7 +121,7 @@ func (d *DB) Count(ctx context.Context, scope model.Scope) (int64, error) {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	where := whereOf(scopeCond(scope, "m", arg))
+	where := whereOf(scopeCond(scope, d.schema, "m", arg))
 	var n int64
 	err := d.pool.QueryRow(ctx, d.q(`SELECT count(*) FROM {s}.message m`+where), args...).Scan(&n)
 	return n, err
@@ -134,7 +134,7 @@ func (d *DB) Folders(ctx context.Context, scope model.Scope) ([]model.FolderCoun
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	where := whereOf(scopeCond(scope, "m", arg))
+	where := whereOf(scopeCond(scope, d.schema, "m", arg))
 	rows, err := d.pool.Query(ctx, d.q(`SELECT m.folder_path, count(*) FROM {s}.message m`+where+` GROUP BY m.folder_path ORDER BY m.folder_path`), args...)
 	if err != nil {
 		return nil, err

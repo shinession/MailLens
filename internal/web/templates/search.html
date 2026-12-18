@@ -28,7 +28,8 @@
         </div>
       </div>
     </form>
-    {{if .Data.NoAddress}}<div class="ml-alert warn ml-notice" role="alert">{{.T "search.no_address"}}</div>{{end}}
+    {{if .Data.Shares}}<div class="ml-side-actions"><button id="open-shares" type="button" class="ml-btn ml-btn-small">{{.T "share.mine"}}</button></div>{{end}}
+    {{if .Data.NoAddress}}<div class="ml-alert warn ml-notice" role="alert">{{if .Data.Register}}{{.T "search.no_address_register"}}{{else}}{{.T "search.no_address"}}{{end}}</div>{{end}}
   </aside>
 
   <section class="ml-answer"{{.Tour "tour.results"}}>
@@ -36,6 +37,12 @@
       <p id="summary" class="ml-summary muted" role="status"></p>
       <nav id="pager-top" class="ml-pager" aria-label="{{.T "search.pager"}}" hidden></nav>
     </div>
+    {{if .Data.Shares}}<div id="select-bar" class="ml-select-bar" hidden>
+      <label class="check"><input id="select-page" type="checkbox"> {{.T "share.select_page"}}</label>
+      <span id="select-count" class="muted" role="status"></span>
+      <button id="share-selected" type="button" class="ml-btn ml-btn-small ml-btn-primary" disabled>{{.T "share.button"}}</button>
+      <button id="clear-selection" type="button" class="ml-btn ml-btn-small" disabled>{{.T "share.clear_selection"}}</button>
+    </div>{{end}}
     <ol id="results" class="ml-results"></ol>
     <nav id="pager" class="ml-pager" aria-label="{{.T "search.pager"}}" hidden></nav>
   </section>
@@ -46,6 +53,7 @@
   <div class="ml-viewer-bar">
     <div class="ml-viewer-tools">
       <button id="open-outlook" type="button" class="ml-btn ml-btn-small" hidden>{{.T "msg.open_outlook"}}</button>
+      {{if .Data.Shares}}<button id="v-share" type="button" class="ml-btn ml-btn-small" hidden>{{.T "share.button"}}</button>{{end}}
       <button id="v-colors" type="button" class="ml-btn ml-btn-small" hidden></button>
     </div>
     <button id="close-viewer" type="button" class="ml-btn ml-btn-small">{{.T "msg.close"}}</button>
@@ -57,6 +65,34 @@
   <iframe id="v-frame" class="ml-frame" title="{{.T "msg.frame_title"}}" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
   <pre id="v-body" class="ml-body"></pre>
 </aside>
+
+{{if .Data.Shares}}
+<dialog id="share-dialog" class="ml-share-dialog" aria-labelledby="share-title">
+  <h3 id="share-title"></h3>
+  <div class="dlg-body">
+    <div class="ml-share-choice" role="radiogroup">
+      <label class="check"><input type="radio" name="share-to" id="share-to-people" value="people" checked> {{.T "share.to_people"}}</label>
+      <div id="share-people" class="ml-share-people">
+        <div id="share-chips" class="ml-chips"></div>
+        <input id="share-find" type="text" autocomplete="off" spellcheck="false" placeholder="{{.T "share.find_hint"}}" aria-label="{{.T "share.find_label"}}"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="share-found">
+        <ul id="share-found" class="ml-found" role="listbox" aria-label="{{.T "share.find_label"}}" hidden></ul>
+      </div>
+      <label class="check"><input type="radio" name="share-to" id="share-to-everyone" value="everyone"> {{.T "share.to_everyone"}}</label>
+    </div>
+    <p class="ml-hint">{{.T "share.note"}}</p>
+  </div>
+  <div class="dlg-actions">
+    <button type="button" id="share-cancel" class="ml-btn ml-btn-small">{{.T "share.cancel"}}</button>
+    <button type="button" id="share-ok" class="ml-btn ml-btn-small ml-btn-primary">{{.T "share.ok"}}</button>
+  </div>
+</dialog>
+<dialog id="shares-dialog" class="ml-shares-dialog" aria-labelledby="shares-title">
+  <h3 id="shares-title">{{.T "share.mine_title"}}</h3>
+  <div class="dlg-body"><p id="shares-summary" class="muted" role="status"></p><ul id="shares-list" class="ml-shares"></ul></div>
+  <div class="dlg-actions"><button type="button" id="close-shares" class="ml-btn ml-btn-small">{{.T "ui.close"}}</button></div>
+</dialog>
+{{end}}
 
 {{if .Data.Owner}}
 <dialog id="status-dialog" aria-labelledby="status-title">

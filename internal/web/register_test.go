@@ -154,8 +154,9 @@ func newRegEnv(t *testing.T) *regEnv {
 	})
 	files := map[int]AttachmentOpener{r.na: r.dirA, r.nb: r.dirB}
 	r.opener = &opener{}
+	users.m[eeGone] = accounts.Account{EE: eeGone, Name: "Greg Gone", Email: "greg@example.com", Activated: false}
 	s, err := New(Options{Reader: r.multi, Register: r.multi, Log: log, PageSize: 25, Version: "9.9.9", BasePath: base, Auth: svc,
-		FilesOf: func(n int) AttachmentOpener { return files[n] }, OpenMessage: r.opener.open})
+		FilesOf: func(n int) AttachmentOpener { return files[n] }, OpenMessage: r.opener.open, Accounts: &fakeFinder{users: users}})
 	if err != nil {
 		t.Fatal(err)
 	}

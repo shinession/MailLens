@@ -174,7 +174,23 @@ var migrations = [][]string{
 		)`,
 		`CREATE INDEX IF NOT EXISTS hook_notice_sent_idx ON {s}.hook_notice (hook, decided_at) WHERE outcome = 'sent'`,
 	},
+	{ // 6: single messages that the owner of the mailbox shared, on a page of the register of the database
+		// One row per message and key: the key is the lower case address of the person it is shared with, or '*' for
+		// everybody who signs in (model.ShareKey). shared_by is the employee code of the owner who shared it. The row goes
+		// with the message. A page reads the shares of a mailbox only when its index is at this version (model.Mailbox.Shares).
+		`CREATE TABLE IF NOT EXISTS {s}.share (
+			message_id bigint      NOT NULL REFERENCES {s}.message (id) ON DELETE CASCADE,
+			grantee    text        NOT NULL CHECK (grantee = '*' OR (grantee = lower(grantee) AND position('@' IN grantee) > 1)),
+			shared_by  text        NOT NULL DEFAULT '',
+			shared_at  timestamptz NOT NULL DEFAULT now(),
+			PRIMARY KEY (message_id, grantee)
+		)`,
+		`CREATE INDEX IF NOT EXISTS share_grantee_idx ON {s}.share (grantee, message_id)`,
+	},
 }
+
+// shareMinVersion is the schema version of an index that can hold shares (the table share).
+const shareMinVersion = 6
 
 // Migrate creates the schema and the tables, or brings them up to date. It is safe to run again and to run from
 // two programs at once.

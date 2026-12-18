@@ -27,6 +27,7 @@ var copyOrder = []string{
 	"scan_state",
 	"mailbox",
 	"hook_notice",
+	"share",
 }
 
 // copyClock is the clock of the progress of a copy; a test replaces it, because the clock of Windows moves in steps of up
@@ -478,8 +479,11 @@ func schemaObjects(ctx context.Context, q querier, schema string) (exists bool, 
 // mailboxSchemas returns the schemas of the database that look like an index of maillens: they have a table mailbox and
 // a table schema_version.
 func mailboxSchemas(ctx context.Context, q querier) ([]string, error) {
+	// The register of the database (maillens_registry, 0.2.9) has tables named mailbox and schema_version too: an index is
+	// told by the column mailbox_key of its table mailbox.
 	rows, err := q.Query(ctx, `SELECT n.nspname FROM pg_namespace n
-		WHERE EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = n.oid AND c.relname = 'mailbox' AND c.relkind = 'r')
+		WHERE EXISTS (SELECT 1 FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+		              WHERE c.relnamespace = n.oid AND c.relname = 'mailbox' AND c.relkind = 'r' AND a.attname = 'mailbox_key' AND NOT a.attisdropped)
 		  AND EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = n.oid AND c.relname = 'schema_version' AND c.relkind = 'r')
 		ORDER BY 1`)
 	if err != nil {

@@ -43,6 +43,11 @@ type hitDTO struct {
 	// Mailbox is the name of the mailbox the message comes from, on a page of a register, when it is not the person's own
 	// and they can see more than one mailbox.
 	Mailbox string `json:"mailbox,omitempty"`
+	// Shareable says that the person may share the message (it is in a mailbox of theirs that can hold shares), and Shared,
+	// for them, that it is shared with somebody. SharedBy is, for anybody else, the name of the owner who shared it with them.
+	Shareable bool   `json:"shareable,omitempty"`
+	Shared    bool   `json:"shared,omitempty"`
+	SharedBy  string `json:"shared_by,omitempty"`
 }
 
 type searchResponse struct {
@@ -96,6 +101,10 @@ type messageDTO struct {
 	AttachmentFiles []attachmentDTO `json:"attachment_files"`
 	// Mailbox is the name of the mailbox of the message, as in hitDTO.
 	Mailbox string `json:"mailbox,omitempty"`
+	// Shareable and SharedBy are as in hitDTO; Shares are the shares of the message, for the person who may share it.
+	Shareable bool       `json:"shareable,omitempty"`
+	Shares    []shareDTO `json:"shares,omitempty"`
+	SharedBy  string     `json:"shared_by,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -246,7 +255,22 @@ func scopeKey(sc model.Scope) string {
 		b.WriteString(a)
 		b.WriteByte(';')
 	}
+	if keys := sc.SharedKeys(); len(keys) > 0 { // the keys of the shares: "s:" cannot start an address with its length
+		slices.Sort(keys)
+		b.WriteString("s:")
+		for _, k := range keys {
+			b.WriteString(strconv.Itoa(len(k)))
+			b.WriteByte(':')
+			b.WriteString(k)
+			b.WriteByte(';')
+		}
+	}
 	return b.String()
+}
+
+// seenKey is the key of a cache of what a person can see: their scope, and the changes of shares made on this page.
+func (s *Server) seenKey(sc model.Scope) string {
+	return scopeKey(sc) + "#" + strconv.FormatInt(s.shareGen.Load(), 10)
 }
 
 // fail logs the real error and tells the browser only that something went wrong: database messages can name tables,
@@ -324,6 +348,18 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 	}
 	codes := s.photoCodes(ctx, who, senders)
 	labels := s.mailboxLabels(ctx, who)
+	var info map[int]boxEntry
+	var sharers map[int]string
+	if s.opt.Register != nil {
+		info = s.boxInfo(ctx)
+		var from []int
+		for _, h := range res.Hits {
+			if !h.Own && h.Shared && !slices.Contains(from, h.Mailbox) {
+				from = append(from, h.Mailbox)
+			}
+		}
+		sharers = s.sharerNames(ctx, who, from)
+	}
 	for _, h := range res.Hits {
 		d := hitDTO{
 			ID: h.ID, Subject: h.Subject, SenderName: h.SenderName, SenderEmail: h.SenderEmail,
@@ -331,7 +367,13 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, who access.Pr
 			SizeBytes: h.SizeBytes, SnippetHTML: SnippetHTML(h.Snippet),
 			SenderEE: person(codes, "", h.SenderEmail).EE, Unread: h.Own && h.Unread, Role: h.Role,
 		}
-		if !h.Own {
+		switch {
+		case h.Own:
+			d.Shareable, d.Shared = info[h.Mailbox].shares, h.Shared
+		case h.Shared:
+			d.SharedBy = sharers[h.Mailbox]
+			fallthrough
+		default:
 			d.Mailbox = labels[h.Mailbox]
 		}
 		out.Hits = append(out.Hits, d)
@@ -445,6 +487,20 @@ func (s *Server) apiMessage(w http.ResponseWriter, r *http.Request, who access.P
 	}
 	if !m.Own {
 		out.Mailbox = s.mailboxLabels(ctx, who)[m.Mailbox]
+	}
+	if s.opt.Register != nil {
+		switch {
+		case m.Own && s.boxInfo(ctx)[m.Mailbox].shares:
+			out.Shareable = true
+			shares, err := s.opt.Register.SharesOf(ctx, scope, m.ID)
+			if err != nil {
+				s.fail(w, r, who, "the shares of a message", err)
+				return
+			}
+			out.Shares = shareDTOs(shares, s.sharePeople(ctx, who, shares))
+		case !m.Own && m.Shared:
+			out.SharedBy = s.sharerNames(ctx, who, []int{m.Mailbox})[m.Mailbox]
+		}
 	}
 	if owner.Admin {
 		out.FetchError = m.FetchError
@@ -582,7 +638,7 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request, who access.Pr
 		n := int64(0)
 		if !scope.Nothing() {
 			var err error
-			n, err = s.counts.get(scopeKey(scope), now, func() (int64, error) {
+			n, err = s.counts.get(s.seenKey(scope), now, func() (int64, error) {
 				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 				defer cancel()
 				return s.reader.Count(ctx, scope)
@@ -636,7 +692,7 @@ func (s *Server) apiFolders(w http.ResponseWriter, r *http.Request, who access.P
 		writeJSON(w, http.StatusOK, []folderDTO{})
 		return
 	}
-	fs, err := s.folders.get(scopeKey(scope), s.opt.Now(), func() ([]model.FolderCount, error) {
+	fs, err := s.folders.get(s.seenKey(scope), s.opt.Now(), func() ([]model.FolderCount, error) {
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
 		return s.reader.Folders(ctx, scope)

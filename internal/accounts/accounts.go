@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -105,6 +106,57 @@ WITH wanted AS (
 SELECT email, ee FROM newest WHERE email = ANY($1) ORDER BY updated DESC NULLS LAST, hash DESC NULLS LAST`, nil
 }
 
+// tableName is the quoted name of the table, with its schema when there is one.
+func tableName(schema, table string) (string, error) {
+	if !identRe.MatchString(table) || (schema != "" && !identRe.MatchString(schema)) {
+		return "", fmt.Errorf("accounts: %q.%q is not a table name", schema, table)
+	}
+	name := `"` + table + `"`
+	if schema != "" {
+		name = `"` + schema + `".` + name
+	}
+	return name, nil
+}
+
+// newestSQL is the newest record of every person (an employee code, compared as selectSQL does) as a subquery: ee, name,
+// email (lower case), active, updated, hash.
+func newestSQL(name, where string) string {
+	return `SELECT DISTINCT ON (upper(btrim(t.ee_code::text)))
+		btrim(t.ee_code::text) AS ee, btrim(COALESCE(t."Name"::text, '')) AS name, lower(btrim(COALESCE(t."Email"::text, ''))) AS email,
+		lower(COALESCE(t.activated::text, '')) IN ('true', 't', '1') AS active, t."UpdateDate" AS updated, t."HashID" AS hash
+	FROM ` + name + ` t
+	WHERE btrim(COALESCE(t.ee_code::text, '')) <> ''` + where + `
+	ORDER BY upper(btrim(t.ee_code::text)), t."UpdateDate" DESC NULLS LAST, t."HashID" DESC NULLS LAST`
+}
+
+// findSQL finds active people whose newest record has an address and whose name, address or employee code holds a text ($1,
+// a LIKE pattern with ! as the escape character), at most $2 of them. It reads the whole table, which holds one record per
+// change of an account: a few thousand rows.
+func findSQL(schema, table string) (string, error) {
+	name, err := tableName(schema, table)
+	if err != nil {
+		return "", err
+	}
+	return `SELECT ee, name, email FROM (` + newestSQL(name, "") + `) n
+WHERE active AND email LIKE '_%@_%' AND (name ILIKE $1 ESCAPE '!' OR email ILIKE $1 ESCAPE '!' OR ee ILIKE $1 ESCAPE '!')
+ORDER BY lower(name), email LIMIT $2`, nil
+}
+
+// byEmailsSQL finds the people whose newest record holds one of the addresses ($1, lower case), newest record first, with
+// their name and whether they are active.
+func byEmailsSQL(schema, table string) (string, error) {
+	name, err := tableName(schema, table)
+	if err != nil {
+		return "", err
+	}
+	return `WITH wanted AS (
+	SELECT DISTINCT upper(btrim(ee_code::text)) AS k FROM ` + name + `
+	WHERE lower(btrim(COALESCE("Email"::text, ''))) = ANY($1) AND btrim(COALESCE(ee_code::text, '')) <> ''
+)
+SELECT email, ee, name, active FROM (` + newestSQL(name, ` AND upper(btrim(t.ee_code::text)) IN (SELECT k FROM wanted)`) + `) n
+WHERE email = ANY($1) ORDER BY updated DESC NULLS LAST, hash DESC NULLS LAST`, nil
+}
+
 // Querier is what the reader needs from a connection or a pool.
 type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -113,11 +165,13 @@ type Querier interface {
 
 // Reader reads accounts from the table.
 type Reader struct {
-	q         Querier
-	sql       string
-	countSQL  string
-	emailsSQL string
-	close     func()
+	q           Querier
+	sql         string
+	countSQL    string
+	emailsSQL   string
+	findSQL     string
+	byEmailsSQL string
+	close       func()
 }
 
 // NewReader returns a Reader on a connection or pool that is already open (the tests use it).
@@ -134,7 +188,15 @@ func NewReader(q Querier, schema, table string) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{q: q, sql: sql, countSQL: count, emailsSQL: emails}, nil
+	find, err := findSQL(schema, table)
+	if err != nil {
+		return nil, err
+	}
+	byEmails, err := byEmailsSQL(schema, table)
+	if err != nil {
+		return nil, err
+	}
+	return &Reader{q: q, sql: sql, countSQL: count, emailsSQL: emails, findSQL: find, byEmailsSQL: byEmails}, nil
 }
 
 // Open connects to the account database with the settings. The whole target goes into one connection string, which is
@@ -273,6 +335,109 @@ func (r *Reader) EEsByEmail(ctx context.Context, emails []string) (map[string]st
 		return nil, fmt.Errorf("find the people behind addresses: %w", err)
 	}
 	return out, nil
+}
+
+// escapeLike escapes the characters that mean something in a LIKE pattern, with "!" as the escape character.
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, "!", "!!")
+	s = strings.ReplaceAll(s, "%", "!%")
+	return strings.ReplaceAll(s, "_", "!_")
+}
+
+// maxFound is the most people FindPeople returns.
+const maxFound = 20
+
+// FindPeople returns active people with an address whose name, address or employee code holds the text (case does not
+// count), by name, at most limit (up to 20) of them. A text of fewer than two characters finds nobody: it would list the
+// whole company.
+func (r *Reader) FindPeople(ctx context.Context, text string, limit int) ([]Account, error) {
+	text = strings.TrimSpace(text)
+	if len([]rune(text)) < 2 || strings.ContainsRune(text, 0) || !utf8.ValidString(text) {
+		return nil, nil
+	}
+	if limit < 1 || limit > maxFound {
+		limit = maxFound
+	}
+	rows, err := r.q.Query(ctx, r.findSQL, "%"+escapeLike(text)+"%", limit)
+	if err != nil {
+		return nil, fmt.Errorf("find people: %w", err)
+	}
+	defer rows.Close()
+	var out []Account
+	for rows.Next() {
+		a := Account{Activated: true}
+		if err := rows.Scan(&a.EE, &a.Name, &a.Email); err != nil {
+			return nil, fmt.Errorf("find people: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find people: %w", err)
+	}
+	return out, nil
+}
+
+// PeopleByEmail returns the person behind each of the addresses (keys are NormalizeEmail forms) whose newest record holds
+// it, active or not (Activated says). When several people hold one, the newest record wins. At most maxEmailsAsked
+// addresses are looked up.
+func (r *Reader) PeopleByEmail(ctx context.Context, emails []string) (map[string]Account, error) {
+	want := make([]string, 0, len(emails))
+	seen := map[string]bool{}
+	for _, e := range emails {
+		if e = NormalizeEmail(e); e != "" && !seen[e] && len(want) < maxEmailsAsked {
+			seen[e] = true
+			want = append(want, e)
+		}
+	}
+	out := map[string]Account{}
+	if len(want) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.Query(ctx, r.byEmailsSQL, want)
+	if err != nil {
+		return nil, fmt.Errorf("find the people behind addresses: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Account
+		var email string
+		if err := rows.Scan(&email, &a.EE, &a.Name, &a.Activated); err != nil {
+			return nil, fmt.Errorf("find the people behind addresses: %w", err)
+		}
+		a.Email = email
+		if _, there := out[email]; !there && a.EE != "" { // the newest record comes first
+			out[email] = a
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find the people behind addresses: %w", err)
+	}
+	return out, nil
+}
+
+// Finder finds people for the page: by a text they typed, and behind addresses (the Reader is one).
+type Finder interface {
+	FindPeople(ctx context.Context, text string, limit int) ([]Account, error)
+	PeopleByEmail(ctx context.Context, emails []string) (map[string]Account, error)
+}
+
+// FindPeople asks the source when it can find people (see Reader.FindPeople); nobody is found otherwise. Nothing is
+// remembered: a person types, and the answer has to be the table.
+func (d *Directory) FindPeople(ctx context.Context, text string, limit int) ([]Account, error) {
+	f, ok := d.src.(Finder)
+	if !ok {
+		return nil, nil
+	}
+	return f.FindPeople(ctx, text, limit)
+}
+
+// PeopleByEmail asks the source when it can tell (see Reader.PeopleByEmail); an empty answer otherwise.
+func (d *Directory) PeopleByEmail(ctx context.Context, emails []string) (map[string]Account, error) {
+	f, ok := d.src.(Finder)
+	if !ok {
+		return map[string]Account{}, nil
+	}
+	return f.PeopleByEmail(ctx, emails)
 }
 
 // Source is where a Directory takes accounts from.

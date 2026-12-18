@@ -160,6 +160,8 @@ Only the administrator is decided by the address; for everybody else the address
 
 From 0.2.9 a page with a sign-in shows every mailbox of the register of its database ([mailboxes.md](mailboxes.md)), and the table above is applied to each mailbox: its owner is the account whose address is the `owner_email` of that mailbox, everybody else gets the second row in a **shared** mailbox and nothing in a **private** one, and a register that cannot be read refuses like the table of accounts. An administrator is a person who owns at least one mailbox; what only the administrator gets of a message (4.2) follows the mailbox of that message.
 
+From 0.3.0 the owner of a mailbox of the register can share single messages of it with named people or with everybody who signs in ([mailboxes.md](mailboxes.md), section 5): in either mode such a message is seen by the people it is shared with as if they were part of it (an account without an address too, for a share with everybody), marked "Shared by …"; 4.2 applies to them as to anybody who is not the owner. The requests that share and take back (`POST <base>/api/shares`, `POST <base>/api/shares/remove`) come from the script of the page only and from the owner of the mailbox of every message only; the list of the shares (`GET <base>/api/shares`) and the people a mail can be shared with (`GET <base>/api/people?q=`, active accounts with an address) are for owners only.
+
 ### 4.2 What somebody who is not the administrator does not get
 
 - **Not the Bcc list.** They see their own address in it when they were in it, and nobody else's. The `bcc` of a message they were not in is empty.
@@ -179,7 +181,7 @@ A **distribution list** is one recipient: its members are not expanded, so only 
 
 ### 4.4 Caching
 
-The page remembers answers briefly: the status 30 seconds, the folder list 5 minutes and the count 30 seconds, **per person's scope**, so the answer for one person is never given to another. The messages and the search results are not cached.
+The page remembers answers briefly: the status 30 seconds, the folder list 5 minutes and the count 30 seconds, **per person's scope**, so the answer for one person is never given to another. The messages and the search results are not cached. A share or a share taken back on a page starts the folder list and the counts of that page afresh; another page of the same register sees it in its search at once and in those figures when they run out.
 
 ## 5. The recipients of the mail
 
@@ -432,6 +434,8 @@ server {
 
 从 0.2.9 起，开启登录的页面显示自己数据库登记表里的每个邮箱（[mailboxes.md](mailboxes.md)），上表对每个邮箱分别适用：它的所有者是地址等于该邮箱 `owner_email` 的账号；其他人在**共享**邮箱里按第二行，在**私有**邮箱里什么也看不到；读不了登记表时和读不了账号表一样拒绝。拥有至少一个邮箱的人是管理员；一封邮件中只有管理员才能得到的内容（4.2）跟着这封邮件所在的邮箱走。
 
+从 0.3.0 起，登记表里邮箱的所有者可以把邮箱里的单封邮件分享给指定的人或所有登录的人（[mailboxes.md](mailboxes.md) 第 5 节）：无论哪种模式，被分享的人都能看到这封邮件，就像他参与了它一样（分享给所有人时，没有地址的账号也能看到），并标着"共享自 ……"；4.2 对他们的适用方式与对其他非所有者一样。分享和取消分享的请求（`POST <base>/api/shares`、`POST <base>/api/shares/remove`）只能来自页面自己的脚本，并且只能由请求里每封邮件所在邮箱的所有者发出；分享列表（`GET <base>/api/shares`）和可分享对象（`GET <base>/api/people?q=`，有地址的有效账号）只给所有者。
+
 ### 4.2 不是管理员的人得不到什么
 
 - **看不到密送名单。** 他们曾在名单里时，能看到自己的地址，看不到别人的。他们不在其中的邮件，`bcc` 是空的。
@@ -451,7 +455,7 @@ server {
 
 ### 4.4 缓存
 
-页面会短暂地记住一些应答：状态 30 秒，文件夹列表 5 分钟，数量 30 秒，**按每个人的范围分开**，所以一个人的应答绝不会给另一个人。邮件和搜索结果不缓存。
+页面会短暂地记住一些应答：状态 30 秒，文件夹列表 5 分钟，数量 30 秒，**按每个人的范围分开**，所以一个人的应答绝不会给另一个人。邮件和搜索结果不缓存。在某个页面上分享或取消分享后，这个页面的文件夹列表和数量会重新计算；同一登记表的其他页面在搜索里立刻看到，在这些数字里等缓存过期后看到。
 
 ## 5. 邮件的收件人
 

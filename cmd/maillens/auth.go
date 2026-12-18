@@ -20,7 +20,8 @@ const accountCacheTTL = 60 * time.Second
 // authStack is the sign-in of the page and what it holds open: the account database and the connection to Redis.
 type authStack struct {
 	Service *auth.Service
-	// People tells who is behind an e-mail address (for the photos of the people of a message), from the same table.
+	// People tells who is behind an e-mail address (for the photos of the people of a message, and the names of the people a
+	// mail is shared with) and finds people to share a mail with, from the same table.
 	People  *accounts.Directory
 	closers []func()
 }

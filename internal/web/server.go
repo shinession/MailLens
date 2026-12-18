@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"maillens/internal/access"
+	"maillens/internal/accounts"
 	"maillens/internal/auth"
 	"maillens/internal/i18n"
 	"maillens/internal/model"
@@ -96,6 +97,9 @@ type Options struct {
 	// FilesOf gives the attachment folder of a mailbox of the register, or nil when the page cannot use it; with a register
 	// it is used instead of Files.
 	FilesOf func(number int) AttachmentOpener
+	// Accounts finds people for the dialog of a share, checks that a share goes to an active account, and names the people a
+	// message is shared with (internal/accounts implements it). nil: a share can only go to everybody who signs in.
+	Accounts Accounts
 	// Now is the clock; tests only.
 	Now func() time.Time
 }
@@ -108,6 +112,23 @@ type Register interface {
 	SetMode(ctx context.Context, number int, mode, by string) error
 	// Home is the number of the mailbox of this process.
 	Home() int
+
+	// Share lets the people with the keys (addresses, or model.ShareEveryone) see the messages, which must be in mailboxes the
+	// scope owns (else store.ErrOwnerOnly) whose index can hold shares (else pg.ErrSharesUnavailable); by is the employee
+	// code of the person. It returns how many of the messages exist and how many shares are new.
+	Share(ctx context.Context, scope model.Scope, ids []int64, keys []string, by string) (messages, added int64, err error)
+	// Unshare takes the shares under the keys back from the messages, or all of their shares when keys is empty.
+	Unshare(ctx context.Context, scope model.Scope, ids []int64, keys []string) (int64, error)
+	// SharesOf lists the shares of a message of a mailbox the scope owns.
+	SharesOf(ctx context.Context, scope model.Scope, id int64) ([]model.Share, error)
+	// SharedMails lists the shared messages of the mailboxes the scope owns, the most recently shared first.
+	SharedMails(ctx context.Context, scope model.Scope, limit int) ([]model.SharedMail, error)
+}
+
+// Accounts finds people in the account table (see Options.Accounts).
+type Accounts interface {
+	FindPeople(ctx context.Context, text string, limit int) ([]accounts.Account, error)
+	PeopleByEmail(ctx context.Context, emails []string) (map[string]accounts.Account, error)
 }
 
 // Server answers the pages and the JSON interface.
@@ -131,6 +152,9 @@ type Server struct {
 	status  ttlCache[model.Status]
 	folders ttlCache[[]model.FolderCount]
 	counts  ttlCache[int64]
+	// shareGen counts the changes of shares made on this page: it is part of the keys of the caches of what people can see,
+	// so that a share counts at once here (another page sees it when its cache runs out)
+	shareGen atomic.Int64
 }
 
 // New builds the server.
@@ -196,6 +220,10 @@ func (s *Server) routes() {
 	mux.Handle("GET "+b+"/api/status", s.guarded(s.apiStatus, false))
 	mux.Handle("GET "+b+"/api/folders", s.guarded(s.apiFolders, false))
 	mux.Handle("POST "+b+"/api/mailbox/{number}/mode", s.guarded(s.setMailboxMode, false))
+	mux.Handle("GET "+b+"/api/shares", s.guarded(s.listShares, false))
+	mux.Handle("POST "+b+"/api/shares", s.guarded(s.addShares, false))
+	mux.Handle("POST "+b+"/api/shares/remove", s.guarded(s.removeShares, false))
+	mux.Handle("GET "+b+"/api/people", s.guarded(s.findPeople, false))
 	// a download is a link that the browser follows: somebody without a session is sent to the login page and comes back
 	mux.Handle("GET "+b+"/attachment/{id}/{pos}", s.guarded(s.attachment, true))
 	// Office fetches its file without a session: the token in the address is the permission (office.go)

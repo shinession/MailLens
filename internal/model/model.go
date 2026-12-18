@@ -139,11 +139,76 @@ func AddressesOf(senderEmail string, rs []Recipient) Addresses {
 // Scope says which mail somebody may see: all of it (the owner of the mailbox), or only the mail whose people include
 // one of the addresses. On a page that shows the mailboxes of a register (several mailboxes, one schema each), Mailboxes
 // holds the scope in each mailbox by its number, and All and Addrs are not used: a mailbox that is not in it shows nothing.
+// A scope in a mailbox of a register also lets through the mail its owner shared with the person (Shared).
 type Scope struct {
-	All       bool
-	Addrs     []string      // lower case addresses, used when All is false
+	All   bool
+	Addrs []string // lower case addresses, used when All is false
+	// Shared are the keys of the shares that let mail through as well (see Share): the address of the person and
+	// ShareEveryone. Only a scope in a mailbox of a register that can hold shares has them.
+	Shared    []string
 	Mailboxes map[int]Scope // the scope in each mailbox of a register, by number; nil on a page of one mailbox
 }
+
+// ShareEveryone is the key of a share with everybody who signs in.
+const ShareEveryone = "*"
+
+// ShareKey is the stored form of the key of a share: a lower case address (ValidAddress), or ShareEveryone. ok is false
+// for anything else.
+func ShareKey(k string) (key string, ok bool) {
+	k = strings.TrimSpace(k)
+	if k == ShareEveryone {
+		return k, true
+	}
+	if !ValidAddress(k) {
+		return "", false
+	}
+	return NormalizeAddress(k), true
+}
+
+// ShareKeysOf are the keys of the shares that a person with the address sees: theirs, when it is an address, and the
+// shares with everybody.
+func ShareKeysOf(addr string) []string {
+	if k, ok := ShareKey(addr); ok && k != ShareEveryone {
+		return []string{k, ShareEveryone}
+	}
+	return []string{ShareEveryone}
+}
+
+// SharedKeys returns the keys of Shared that can match, in the stored form, each once. The condition of a query is made
+// from these and from nothing else.
+func (s Scope) SharedKeys() []string {
+	out := make([]string, 0, len(s.Shared))
+	for _, k := range s.Shared {
+		if k, ok := ShareKey(k); ok && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// Share is one share of a message: whom its owner let see it, who did it and when.
+type Share struct {
+	Key string    // a lower case address, or ShareEveryone
+	By  string    // the employee code of the person who shared it
+	At  time.Time // when
+}
+
+// SharedMail is a message that its owner shared, with its shares, for the list of the shares of an owner.
+type SharedMail struct {
+	ID          int64 // the id on the page (GlobalID)
+	Mailbox     int
+	Subject     string
+	SenderName  string
+	SenderEmail string
+	ReceivedAt  time.Time
+	Shares      []Share // by key
+}
+
+// The most a request may share or take back at once: messages, and people.
+const (
+	MaxShareMessages = 500
+	MaxShareKeys     = 50
+)
 
 // AllMail is the scope of the owner of the mailbox.
 func AllMail() Scope { return Scope{All: true} }
@@ -163,8 +228,8 @@ func MailOf(addrs ...string) Scope {
 	return s
 }
 
-// Nothing reports whether the scope lets no mail through: it is not all mail and holds no address that can match, or, for
-// the mailboxes of a register, it lets nothing through in any of them.
+// Nothing reports whether the scope lets no mail through: it is not all mail and holds no address and no key of a share
+// that can match, or, for the mailboxes of a register, it lets nothing through in any of them.
 func (s Scope) Nothing() bool {
 	if s.Mailboxes != nil {
 		for _, m := range s.Mailboxes {
@@ -174,7 +239,7 @@ func (s Scope) Nothing() bool {
 		}
 		return true
 	}
-	return !s.All && len(s.Matchable()) == 0
+	return !s.All && len(s.Matchable()) == 0 && len(s.SharedKeys()) == 0
 }
 
 // Owns says whether the scope is all mail of the mailbox with the number: on a page of one mailbox (number 0) that is
@@ -203,9 +268,12 @@ type Mailbox struct {
 	AttachmentsDir string // where the pages find its attachment folder; empty: they cannot hand its attachments out
 	Host           string // the computer that syncs it
 	Version        string // the version of maillens there
-	SeenAt         time.Time
-	ModeBy         string // the employee code that set the mode last; empty while it is the mode it was registered with
-	ModeAt         time.Time
+	// Shares says that its index can hold shares of single messages (schema version 6 or later). A page reads it from the
+	// index, not from the register.
+	Shares bool
+	SeenAt time.Time
+	ModeBy string // the employee code that set the mode last; empty while it is the mode it was registered with
+	ModeAt time.Time
 }
 
 // MaxMailbox is the highest number of a mailbox of a register.
@@ -288,6 +356,9 @@ type Message struct {
 	// not be read are for them only. Only a message that is read for a page has them.
 	Mailbox int
 	Own     bool
+	// Shared says, for the owner, that the message is shared with somebody, and for anybody else, that its owner shared it
+	// with them (or with everybody). Only a message that is read for a page of a register has it.
+	Shared bool
 	Meta
 	Content
 	BodyTruncated bool
@@ -556,6 +627,7 @@ type Hit struct {
 	ID             int64 // on a page of a register it carries the number of the mailbox (see Message.ID)
 	Mailbox        int   // the number of the mailbox of a register (0 on a page of one mailbox)
 	Own            bool  // the person who asked owns the mailbox of the message
+	Shared         bool  // as Message.Shared
 	Subject        string
 	SenderName     string
 	SenderEmail    string

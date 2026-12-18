@@ -84,7 +84,7 @@ func (d *DB) MessageAttachments(ctx context.Context, id int64, scope model.Scope
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	where := whereOf("ma.message_id = "+arg(id), scopeCond(scope, "m", arg))
+	where := whereOf("ma.message_id = "+arg(id), scopeCond(scope, d.schema, "m", arg))
 	rows, err := d.pool.Query(ctx, d.q(`
 		SELECT ma.position, ma.file_name, ma.size_bytes, coalesce(ma.uid, ''), ma.state
 		FROM {s}.message_attachment ma JOIN {s}.message m ON m.id = ma.message_id`+where+` ORDER BY ma.position`), args...)

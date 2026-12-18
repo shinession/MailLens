@@ -53,9 +53,9 @@ func byRelevance(p model.SearchParams) bool { return hasQuery(p) && p.Sort != "d
 // make (empty without words). arg adds an argument and returns its placeholder. Who may see the mail comes first: the
 // condition is part of every statement that reads or counts the matches, the candidates of the ranking included, so that
 // neither the results nor their number ever come from mail that is not the person's.
-func searchWhere(p model.SearchParams, arg func(any) string) (where, tsq string) {
+func searchWhere(schema string, p model.SearchParams, arg func(any) string) (where, tsq string) {
 	var conds []string
-	if c := scopeCond(p.Scope, "m", arg); c != "" {
+	if c := scopeCond(p.Scope, schema, "m", arg); c != "" {
 		conds = append(conds, c)
 	}
 	more, tsq := searchFilters(p, arg)
@@ -103,7 +103,7 @@ func buildCountSQL(schema string, p model.SearchParams, limit int) (string, []an
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	where, _ := searchWhere(p, arg)
+	where, _ := searchWhere(schema, p, arg)
 	from := `"` + schema + `".message m` + where
 	if limit > 0 {
 		return `SELECT count(*) FROM (SELECT 1 FROM ` + from + ` LIMIT ` + arg(limit) + `) c`, args
@@ -132,7 +132,7 @@ func buildSearchSQL(schema string, p model.SearchParams, maxCand int) (string, [
 		me = arg(addrs) + "::text[]"
 	}
 
-	where, tsq := searchWhere(p, arg)
+	where, tsq := searchWhere(schema, p, arg)
 
 	cols := `m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id, m.unread, ` +
 		roleCol("m", me)

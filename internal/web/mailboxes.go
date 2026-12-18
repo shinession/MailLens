@@ -45,34 +45,71 @@ func asOwnerOf(who access.Principal, m model.Message) access.Principal {
 	return who
 }
 
-// mailboxLabels are the names of the mailboxes of the register by number, for the results that come from a mailbox that is
-// not the person's own; nil when the page shows one mailbox, or the person can see mail of one mailbox only.
-func (s *Server) mailboxLabels(ctx context.Context, who access.Principal) map[int]string {
+// boxEntry is what the page needs of a mailbox of the register: its name, the address of its owner, and whether its index can
+// hold shares.
+type boxEntry struct {
+	name   string
+	owner  string
+	shares bool
+}
+
+// boxInfo describes the mailboxes of the register by number; nil on a page of one mailbox, or when the register cannot be
+// read (which is logged).
+func (s *Server) boxInfo(ctx context.Context) map[int]boxEntry {
 	if s.opt.Register == nil {
 		return nil
 	}
 	boxes, err := s.opt.Register.Mailboxes(ctx)
 	if err != nil {
-		s.log.Warn("the names of the mailboxes cannot be read", "error", err)
+		s.log.Warn("the mailboxes of the register cannot be read", "error", err)
+		return nil
+	}
+	out := make(map[int]boxEntry, len(boxes))
+	for _, b := range boxes {
+		name := strings.TrimSpace(b.Name)
+		if name == "" {
+			name = b.Schema
+		}
+		out[b.Number] = boxEntry{name: name, owner: b.OwnerEmail, shares: b.Shares}
+	}
+	return out
+}
+
+// mailboxLabels are the names of the mailboxes of the register by number, for the results that come from a mailbox that is
+// not the person's own; nil when the page shows one mailbox, or the person can see mail of one mailbox only. What is shared
+// with the person does not count: such a result says who shared it instead.
+func (s *Server) mailboxLabels(ctx context.Context, who access.Principal) map[int]string {
+	info := s.boxInfo(ctx)
+	if info == nil {
 		return nil
 	}
 	scope := who.Scope()
 	labels := map[int]string{}
 	seen := 0
-	for _, b := range boxes {
-		if sc, ok := scope.Mailboxes[b.Number]; ok && !sc.Nothing() {
+	for n, b := range info {
+		if sc, ok := scope.Mailboxes[n]; ok && (sc.All || len(sc.Matchable()) > 0) {
 			seen++
 		}
-		name := strings.TrimSpace(b.Name)
-		if name == "" {
-			name = b.Schema
-		}
-		labels[b.Number] = name
+		labels[n] = b.name
 	}
 	if seen < 2 {
 		return nil
 	}
 	return labels
+}
+
+// canShare says whether the person may share mail on this page: it shows a register, and they own a mailbox of it whose index
+// can hold shares.
+func (s *Server) canShare(ctx context.Context, who access.Principal) bool {
+	if s.opt.Register == nil || !who.Admin {
+		return false
+	}
+	for n, b := range s.boxInfo(ctx) {
+		if b.shares && who.Owns(n) {
+			return true
+		}
+	}
+	return false
 }
 
 // ownedMailboxes are the mailboxes of the register that the person owns.

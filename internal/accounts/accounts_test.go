@@ -519,3 +519,58 @@ func TestThePeopleBehindAddressesAreFoundByTheirNewestRecord(t *testing.T) {
 		t.Error("a missing table must be an error")
 	}
 }
+
+func TestPeopleAreFoundByNameAddressOrCodeAmongActiveAccountsOnly(t *testing.T) {
+	conn, _ := scratchConn(t)
+	r, err := NewReader(conn, usersSchema, "T_USER_ALL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	names := func(as []Account) string {
+		var out []string
+		for _, a := range as {
+			out = append(out, a.EE+"/"+a.Name+"/"+a.Email)
+		}
+		return strings.Join(out, ",")
+	}
+	for text, want := range map[string]string{
+		"jane":         "AB12C34/Jane Doe/jane.doe@example.com", // her newest record; the old address finds her too, as the newest
+		"JANE.OLD":     "",                                      // an address that her newest record no longer has
+		"ab12":         "AB12C34/Jane Doe/jane.doe@example.com", // by the code
+		"bob":          "",                                      // his newest record is not active
+		"PAD@":         "GH34I56/Pad Person/pad@example.com",    // stored with spaces
+		"example":      "AB12C34/Jane Doe/jane.doe@example.com,GH34I56/Pad Person/pad@example.com",
+		"e":            "", // one character finds nobody
+		"%":            "", // nor does a pattern
+		"__":           "", // the characters of LIKE are text
+		`x' OR '1'='1`: "",
+	} {
+		got, err := r.FindPeople(ctx, text, 10)
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		if names(got) != want {
+			t.Errorf("%q: %s, want %s", text, names(got), want)
+		}
+	}
+	if got, _ := r.FindPeople(ctx, "example", 1); len(got) != 1 {
+		t.Errorf("the limit: %d", len(got))
+	}
+
+	byMail, err := r.PeopleByEmail(ctx, []string{"Jane.Doe@example.com", "jane.old@example.com", "bob@example.com", "nobody@example.com", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byMail) != 2 || byMail["jane.doe@example.com"].Name != "Jane Doe" || !byMail["jane.doe@example.com"].Activated ||
+		byMail["bob@example.com"].EE != "cd56e78" || byMail["bob@example.com"].Activated {
+		t.Errorf("by address: %+v", byMail)
+	}
+	d := NewDirectory(r, time.Minute)
+	if got, err := d.FindPeople(ctx, "pad", 5); err != nil || names(got) != "GH34I56/Pad Person/pad@example.com" {
+		t.Errorf("the directory: %v %v", names(got), err)
+	}
+	if got, err := NewDirectory(&fakeSource{}, time.Minute).PeopleByEmail(ctx, []string{"a@example.com"}); err != nil || len(got) != 0 {
+		t.Errorf("a source that cannot tell: %v %v", got, err)
+	}
+}

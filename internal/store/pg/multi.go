@@ -33,6 +33,22 @@ type Multi struct {
 	warned map[string]bool // the schemas left off the page that the log has named already (once each)
 }
 
+// box is the index of a mailbox of the register that the page shows, and its entry in the register.
+func (m *Multi) box(number int) (*DB, model.Mailbox, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.dbs[number]
+	if d == nil {
+		return nil, model.Mailbox{}, false
+	}
+	for _, b := range m.boxes {
+		if b.Number == number {
+			return d, b, true
+		}
+	}
+	return nil, model.Mailbox{}, false
+}
+
 var _ store.Reader = (*Multi)(nil)
 
 // NewMulti makes the reader of the register of home's database; number is the number of home in it (see Register).
@@ -51,7 +67,7 @@ func (m *Multi) Refresh() {
 }
 
 // Mailboxes lists the mailboxes of the register that a page shows, by number: those whose index exists and has every
-// column the page reads. The list is read again at most every 30 seconds.
+// column the page reads, each with whether its index can hold shares. The list is read again at most every 30 seconds.
 func (m *Multi) Mailboxes(ctx context.Context) ([]model.Mailbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -84,6 +100,7 @@ func (m *Multi) Mailboxes(ctx context.Context) ([]model.Mailbox, error) {
 			}
 			continue
 		}
+		b.Shares = v >= shareMinVersion
 		boxes = append(boxes, b)
 		dbs[b.Number] = d
 	}
@@ -99,13 +116,14 @@ func (m *Multi) SetMode(ctx context.Context, number int, mode, by string) error 
 	return err
 }
 
-// branch is one mailbox in a statement of a Multi: its schema and number, the scope of the person in it, and whether the
-// person owns it.
+// branch is one mailbox in a statement of a Multi: its schema and number, the scope of the person in it, whether the
+// person owns it, and whether its index can hold shares.
 type branch struct {
 	schema string
 	number int
 	scope  model.Scope
 	own    bool
+	shares bool
 }
 
 // branches are the mailboxes of the register that the scope lets something through in, the ones the person owns first,
@@ -124,7 +142,13 @@ func (m *Multi) branches(ctx context.Context, scope model.Scope) ([]branch, erro
 		if !ok || sc.Mailboxes != nil || sc.Nothing() {
 			continue
 		}
-		out = append(out, branch{schema: b.Schema, number: b.Number, scope: sc, own: sc.All})
+		if !b.Shares { // an index without the table of the shares: its shares are none (the resolver gives it no keys either)
+			sc.Shared = nil
+			if sc.Nothing() {
+				continue
+			}
+		}
+		out = append(out, branch{schema: b.Schema, number: b.Number, scope: sc, own: sc.All, shares: b.Shares})
 	}
 	slices.SortStableFunc(out, func(a, b branch) int {
 		if a.own != b.own {
@@ -157,11 +181,11 @@ func scopedUnion(bs []branch, arg func(any) string) string {
 	parts := make([]string, 0, len(bs))
 	for i, b := range bs {
 		var conds []string
-		if c := scopeCond(b.scope, "m", arg); c != "" {
+		if c := scopeCond(b.scope, b.schema, "m", arg); c != "" {
 			conds = append(conds, c)
 		}
 		for _, o := range bs[:i] {
-			oc := scopeCond(o.scope, "o", arg)
+			oc := scopeCond(o.scope, o.schema, "o", arg)
 			if oc != "" {
 				oc = " AND " + oc
 			}
@@ -179,13 +203,30 @@ func scopedUnion(bs []branch, arg func(any) string) string {
 // pageRowsOf describes the rows of a page: for every (mb, id) pair of the relation with the given alias, which came out of the
 // scoped union, the row of that message, found by its id in the index of its mailbox. Every part looks at its own mailbox
 // only (a filter on the outer row that is decided before the part runs), so a page of 50 costs 50 lookups by id, whatever
-// the size of the mailboxes. Joined with LATERAL.
-func pageRowsOf(bs []branch, outer string) string {
+// the size of the mailboxes. Joined with LATERAL. With arg, the rows also say whether the message is shared (sharedCol).
+func pageRowsOf(bs []branch, outer string, arg func(any) string) string {
 	parts := make([]string, 0, len(bs))
 	for _, b := range bs {
-		parts = append(parts, `SELECT `+branchCols(b)+` FROM "`+b.schema+`".message m WHERE `+outer+`.mb = `+strconv.Itoa(b.number)+` AND m.id = `+outer+`.id`)
+		cols := branchCols(b)
+		if arg != nil {
+			cols += ", " + sharedCol(b, arg)
+		}
+		parts = append(parts, `SELECT `+cols+` FROM "`+b.schema+`".message m WHERE `+outer+`.mb = `+strconv.Itoa(b.number)+` AND m.id = `+outer+`.id`)
 	}
 	return "LATERAL (" + strings.Join(parts, "\n\tUNION ALL\n\t") + ")"
+}
+
+// sharedCol is the column shared of a part of a page (model.Hit.Shared): for the owner, that the message is shared with
+// somebody; for anybody else, that it is shared with them (a key of their scope). It is false for an index without shares.
+func sharedCol(b branch, arg func(any) string) string {
+	switch keys := b.scope.SharedKeys(); {
+	case !b.shares:
+	case b.own:
+		return `EXISTS (SELECT 1 FROM "` + b.schema + `".share sh WHERE sh.message_id = m.id) AS shared`
+	case len(keys) > 0:
+		return `EXISTS (SELECT 1 FROM "` + b.schema + `".share sh WHERE sh.message_id = m.id AND sh.grantee = ANY (` + arg(keys) + `::text[])) AS shared`
+	}
+	return `false AS shared`
 }
 
 // buildMultiSearchSQL is buildSearchSQL for the mailboxes of a register: the same three shapes, the matches chosen from the
@@ -206,7 +247,7 @@ func buildMultiSearchSQL(bs []branch, p model.SearchParams, maxCand int) (string
 	where := whereOf(conds...)
 
 	cols := `m.mb, m.id, m.subject, m.sender_name, m.sender_email, m.received_at, m.folder_path, m.has_attachments, m.size_bytes, m.entry_id, m.unread, ` +
-		roleCol("m", me)
+		roleCol("m", me) + `, m.shared`
 	// The matches are chosen in the order of the index of the time in every mailbox (received_at, id): the number of the
 	// mailbox is no part of that order, or the planner sorts every message instead of merging the indexes. Two messages of
 	// two mailboxes with the same time to the microsecond and the same id may therefore change places between two pages.
@@ -223,12 +264,12 @@ func buildMultiSearchSQL(bs []branch, p model.SearchParams, maxCand int) (string
 	SELECT m.mb, m.id FROM ` + scoped + ` m` + where + ` ORDER BY ` + pick + ` LIMIT ` + capacity + `
 ), ranked AS (
 	SELECT c.mb, c.id, ts_rank_cd(m.search, ` + tsq + `, 1) AS rank
-	FROM cand c CROSS JOIN ` + pageRowsOf(bs, "c") + ` m
+	FROM cand c CROSS JOIN ` + pageRowsOf(bs, "c", nil) + ` m
 	ORDER BY rank DESC, c.id DESC, c.mb LIMIT ` + limit + ` OFFSET ` + offset + `
 )
 SELECT ` + cols + `, ts_headline('english', translate(left(m.body, 100000), '<>', '  '), ` + tsq + `, ` + opts + `) AS snippet,
 	r.rank, (SELECT count(*) FROM cand) AS candidates
-FROM ranked r CROSS JOIN ` + pageRowsOf(bs, "r") + ` m
+FROM ranked r CROSS JOIN ` + pageRowsOf(bs, "r", arg) + ` m
 ORDER BY r.rank DESC, r.id DESC, r.mb`, args
 
 	case hasQuery(p):
@@ -238,7 +279,7 @@ ORDER BY r.rank DESC, r.id DESC, r.mb`, args
 )
 SELECT ` + cols + `, ts_headline('english', translate(left(m.body, 100000), '<>', '  '), ` + tsq + `, ` + opts + `) AS snippet,
 	0::real AS rank, 0::bigint AS candidates
-FROM page p CROSS JOIN ` + pageRowsOf(bs, "p") + ` m
+FROM page p CROSS JOIN ` + pageRowsOf(bs, "p", arg) + ` m
 ORDER BY ` + byDate, args
 
 	default:
@@ -246,7 +287,7 @@ ORDER BY ` + byDate, args
 	SELECT m.mb, m.id FROM ` + scoped + ` m` + where + ` ORDER BY ` + pick + ` LIMIT ` + limit + ` OFFSET ` + offset + `
 )
 SELECT ` + cols + `, left(m.body, 300) AS snippet, 0::real AS rank, 0::bigint AS candidates
-FROM page p CROSS JOIN ` + pageRowsOf(bs, "p") + ` m
+FROM page p CROSS JOIN ` + pageRowsOf(bs, "p", arg) + ` m
 ORDER BY ` + byDate, args
 	}
 }
@@ -301,7 +342,7 @@ func (m *Multi) Search(ctx context.Context, p model.SearchParams) (model.SearchR
 		var received *time.Time
 		var rank float32
 		if err := rows.Scan(&number, &h.ID, &h.Subject, &h.SenderName, &h.SenderEmail, &received, &h.FolderPath,
-			&h.HasAttachments, &h.SizeBytes, &h.EntryID, &h.Unread, &h.Role, &h.Snippet, &rank, &candidates); err != nil {
+			&h.HasAttachments, &h.SizeBytes, &h.EntryID, &h.Unread, &h.Role, &h.Shared, &h.Snippet, &rank, &candidates); err != nil {
 			return model.SearchResult{}, err
 		}
 		if h.ID > model.MaxLocalID {
@@ -351,10 +392,17 @@ func (m *Multi) route(ctx context.Context, g int64, scope model.Scope) (d *DB, i
 	if _, err := m.Mailboxes(ctx); err != nil {
 		return nil, 0, 0, model.Scope{}, false, err
 	}
-	m.mu.Lock()
-	d = m.dbs[number]
-	m.mu.Unlock()
-	return d, id, number, sc, d != nil, nil
+	d, b, found := m.box(number)
+	if !found {
+		return nil, 0, 0, model.Scope{}, false, nil
+	}
+	if !b.Shares { // as in branches
+		sc.Shared = nil
+		if sc.Nothing() {
+			return nil, 0, 0, model.Scope{}, false, nil
+		}
+	}
+	return d, id, number, sc, true, nil
 }
 
 // Message returns one message of a mailbox of the register, or store.ErrNotFound as DB.Message does.
@@ -371,6 +419,11 @@ func (m *Multi) Message(ctx context.Context, g int64, scope model.Scope) (model.
 		return model.Message{}, err
 	}
 	msg.ID, msg.Mailbox, msg.Own = g, number, sc.All
+	if _, b, ok := m.box(number); ok && b.Shares {
+		if msg.Shared, err = d.shared(ctx, id, sc); err != nil {
+			return model.Message{}, err
+		}
+	}
 	return msg, nil
 }
 

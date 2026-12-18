@@ -62,7 +62,7 @@ func (s *Server) parsePages() error {
 	}
 	if s.search, err = mk(pageSpec{
 		titleKey: "search.title", styles: []string{b + "/static/search.css"}, scripts: []string{b + "/static/search.js"},
-		clientPrefixes: []string{"search.", "msg.", "status."}, helpHref: b + "/help", guide: true, tourAutoKey: "search",
+		clientPrefixes: []string{"search.", "msg.", "status.", "share."}, helpHref: b + "/help", guide: true, tourAutoKey: "search",
 	}, "search.html"); err != nil {
 		return err
 	}
@@ -259,10 +259,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 type searchData struct {
 	Owner     bool // the owner of the mailbox: sees all mail and the state of the index
 	NoAddress bool // somebody else whose account has no e-mail address: there is nothing to show them
+	// Register says that the page shows the mailboxes of a register: a person without an address still sees what is shared
+	// with everybody. Shares says that the person may share mail here (canShare).
+	Register bool
+	Shares   bool
 }
 
 func (s *Server) searchPage(w http.ResponseWriter, r *http.Request, who access.Principal) {
-	s.search.render(w, r, http.StatusOK, &who, searchData{Owner: who.Admin, NoAddress: !who.Admin && !who.HasAddress()})
+	s.search.render(w, r, http.StatusOK, &who, searchData{
+		Owner: who.Admin, NoAddress: !who.Admin && !who.HasAddress(),
+		Register: s.opt.Register != nil, Shares: s.canShare(r.Context(), who),
+	})
 }
 
 func (s *Server) helpPage(w http.ResponseWriter, r *http.Request, who access.Principal) {

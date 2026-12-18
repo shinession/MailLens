@@ -91,7 +91,7 @@ func (d *DB) MessageHTML(ctx context.Context, id int64, scope model.Scope) (mode
 		return "$" + strconv.Itoa(len(args))
 	}
 	var out model.MessageHTML
-	where := whereOf("m.id = "+arg(id), scopeCond(scope, "m", arg))
+	where := whereOf("m.id = "+arg(id), scopeCond(scope, d.schema, "m", arg))
 	err := d.pool.QueryRow(ctx, d.q(`SELECT m.body_html FROM {s}.message m`+where), args...).Scan(&out.HTML)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.MessageHTML{}, store.ErrNotFound
@@ -104,7 +104,7 @@ func (d *DB) MessageHTML(ctx context.Context, id int64, scope model.Scope) (mode
 	}
 
 	args = nil
-	where = whereOf("i.message_id = "+arg(id), scopeCond(scope, "m", arg), "i.uid IS NOT NULL")
+	where = whereOf("i.message_id = "+arg(id), scopeCond(scope, d.schema, "m", arg), "i.uid IS NOT NULL")
 	rows, err := d.pool.Query(ctx, d.q(`
 		SELECT i.content_id, i.uid, i.size_bytes
 		FROM {s}.message_inline i JOIN {s}.message m ON m.id = i.message_id`+where+` ORDER BY i.content_id`), args...)

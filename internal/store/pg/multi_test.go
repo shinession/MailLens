@@ -187,14 +187,18 @@ func (f *registerFixture) scopeOf(t *testing.T, email string) model.Scope {
 	}
 	sc := model.Scope{Mailboxes: map[int]model.Scope{}}
 	for _, b := range boxes {
+		var in model.Scope
 		switch {
 		case b.OwnerEmail == email:
 			sc.Mailboxes[b.Number] = model.AllMail()
+			continue
 		case b.Mode == model.MailboxShared:
-			sc.Mailboxes[b.Number] = model.MailOf(email)
-		default:
-			sc.Mailboxes[b.Number] = model.Scope{}
+			in = model.MailOf(email)
 		}
+		if b.Shares {
+			in.Shared = model.ShareKeysOf(email)
+		}
+		sc.Mailboxes[b.Number] = in
 	}
 	return sc
 }

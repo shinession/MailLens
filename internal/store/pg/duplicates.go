@@ -156,6 +156,16 @@ func (d *DB) Duplicates(ctx context.Context, apply bool, allow func(model.Duplic
 		FROM extra WHERE keeper.id = extra.keep_id AND NOT (keeper.people @> extra.people)`)); err != nil {
 		return rep, err
 	}
+	// And whom the owner shared a copy with keeps it shared: the shares of the copies move to the message that keeps the mail.
+	if _, err := tx.Exec(ctx, d.q(duplicatesCTE+`
+		INSERT INTO {s}.share (message_id, grantee, shared_by, shared_at)
+		SELECT DISTINCT ON (r.keep_id, s.grantee) r.keep_id, s.grantee, s.shared_by, s.shared_at
+		FROM r JOIN {s}.share s ON s.message_id = r.id
+		WHERE r.rn > 1 AND r.keeper_complete
+		ORDER BY r.keep_id, s.grantee, s.shared_at
+		ON CONFLICT (message_id, grantee) DO NOTHING`)); err != nil {
+		return rep, err
+	}
 	tag, err := tx.Exec(ctx, d.q(duplicatesCTE+`
 		DELETE FROM {s}.message WHERE id IN (SELECT id FROM r WHERE rn > 1 AND keeper_complete)`))
 	if err != nil {

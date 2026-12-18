@@ -7,6 +7,7 @@
       <li><a href="#overview">What MailLens is</a></li>
       <li><a href="#signin">Signing in and signing out</a></li>
       <li><a href="#access">What you can see</a></li>
+      <li><a href="#shares">Several mailboxes and shared mail</a></li>
       <li><a href="#search">Searching</a></li>
       <li><a href="#message">Reading a message</a></li>
       <li><a href="#interface">Around the header and the footer</a></li>
@@ -52,6 +53,24 @@
         <li>A message that you may not see does not exist for you: its address gives the same answer as an address that was never used.</li>
       </ul>
       <p class="ml-doc-note warn"><strong>Limits:</strong> a message that was sent to a distribution list carries the address of the list, which is all that Outlook keeps; the members of the list do not see it unless they are named in the message themselves. Mail that arrived a moment ago appears after the next sync (every few minutes). After MailLens was upgraded to this version, the recipients of the older mail are read from Outlook in the background, newest mail first: until that is done, an old message is only visible to its sender.</p>
+    </section>
+
+    <section id="shares" class="ml-doc-section">
+      <h2>Several mailboxes and shared mail</h2>
+      <p>A page can show the mailboxes of several people, each synced by its own computer. Everybody sees them in one list:</p>
+      <ul>
+        <li>all the mail of the mailboxes they own;</li>
+        <li>in a mailbox that its owner set to <strong>shared</strong>, the mail they are part of; in a <strong>private</strong> one, nothing. The owner chooses in the details of the index (<strong>Who sees it</strong>);</li>
+        <li>the single messages that an owner shared with them, or with everybody who signs in, marked <strong>Shared by …</strong>.</li>
+      </ul>
+      <p>A mail that is in two mailboxes is shown once. When you see mail of more than one mailbox, a result from a mailbox of somebody else says which one (<strong>Mailbox: …</strong>).</p>
+      <h3>Sharing mail (the owner of a mailbox)</h3>
+      <ol>
+        <li>Tick the box in front of the subject of each result to share (or <strong>Select this page</strong> above the results): the selection stays when you turn the page or search again. Or open a message.</li>
+        <li>Click <strong>Share…</strong>. Choose <strong>These people:</strong> and type a name, an address or an employee code (pick the person from the list), or choose <strong>Everybody who signs in</strong>. Then click <strong>Share</strong>.</li>
+        <li><strong>My shares</strong>, below the search, lists the mail you shared and with whom: × takes one share back, <strong>Stop sharing</strong> takes back every share of a mail. An open message lists whom it is shared with as well.</li>
+      </ol>
+      <p class="ml-doc-note">The people you share a mail with see the whole message and its attachments, but not its Bcc list and not whether you read it. A share ends when you take it back, or when the mail is deleted in Outlook.</p>
     </section>
 
     <section id="search" class="ml-doc-section">
@@ -152,6 +171,7 @@
       <li><a href="#overview">MailLens 是什么</a></li>
       <li><a href="#signin">登录与退出登录</a></li>
       <li><a href="#access">你能看到什么</a></li>
+      <li><a href="#shares">多个邮箱与分享的邮件</a></li>
       <li><a href="#search">搜索</a></li>
       <li><a href="#message">阅读邮件</a></li>
       <li><a href="#interface">顶栏和页脚说明</a></li>
@@ -197,6 +217,24 @@
         <li>你无权查看的邮件对你来说就是不存在的：它的地址得到的回答，与一个从未使用过的地址完全一样。</li>
       </ul>
       <p class="ml-doc-note warn"><strong>局限：</strong>发给通讯组列表（distribution list）的邮件，里面写的是列表本身的地址，这也是 Outlook 保存的全部信息；列表成员除非在邮件里被单独列出，否则看不到它。刚刚到达的邮件要等下一次同步（每隔几分钟）后才会出现。MailLens 升级到本版本之后，较早邮件的收件人会在后台从 Outlook 读取，先读最新的邮件：读完之前，旧邮件只有发件人本人能看到。</p>
+    </section>
+
+    <section id="shares" class="ml-doc-section">
+      <h2>多个邮箱与分享的邮件</h2>
+      <p>一个页面可以显示多个人的邮箱，每个邮箱由各自的电脑同步。每个人在同一个列表里看到：</p>
+      <ul>
+        <li>自己拥有的邮箱里的全部邮件；</li>
+        <li>所有者设为<strong>共享</strong>的邮箱里，与自己相关的邮件；设为<strong>私有</strong>的邮箱里，什么也看不到。所有者在索引详情里选择（<strong>谁能看到</strong>）；</li>
+        <li>所有者分享给自己、或分享给所有登录用户的单封邮件，标着<strong>共享自 ……</strong>。</li>
+      </ul>
+      <p>同一封邮件在两个邮箱里时只显示一次。你能看到不止一个邮箱的邮件时，来自别人邮箱的结果会标出是哪个邮箱（<strong>邮箱：……</strong>）。</p>
+      <h3>分享邮件（邮箱的所有者）</h3>
+      <ol>
+        <li>勾选要分享的结果主题前面的方框（或结果上方的<strong>全选本页</strong>）：翻页或重新搜索后仍保持选中。也可以打开一封邮件。</li>
+        <li>点<strong>分享…</strong>。选<strong>指定的人：</strong>，输入姓名、邮箱或工号（从列表里选人），或者选<strong>所有登录的人</strong>，然后点<strong>分享</strong>。</li>
+        <li>搜索框下面的<strong>我的共享</strong>列出你分享过的邮件和分享对象：× 取消一个分享，<strong>全部取消</strong>取消这封邮件的所有分享。打开的邮件也会列出它分享给了谁。</li>
+      </ol>
+      <p class="ml-doc-note">被分享的人能看到整封邮件和附件，看不到密送名单，也看不到你是否已读。你取消分享，或者邮件在 Outlook 里被删除后，分享就结束了。</p>
     </section>
 
     <section id="search" class="ml-doc-section">

@@ -386,6 +386,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		defer stack.Close()
 		opt.Auth = stack.Service
 		opt.People = stack.People
+		opt.Accounts = stack.People // the people a mail can be shared with (a page of a register)
 	}
 	var homeDir *attach.Dir
 	if cfg.Attachments.Dir != "" {

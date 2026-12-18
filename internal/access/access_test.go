@@ -202,3 +202,40 @@ func TestARegisterThatCannotBeReadRefuses(t *testing.T) {
 		t.Errorf("an inactive account: %v", err)
 	}
 }
+
+func TestOnAPageOfTheRegisterEverybodySeesWhatIsSharedWithThemWhereTheIndexHoldsShares(t *testing.T) {
+	ctx := context.Background()
+	r := resolver()
+	r.Mailboxes = fakeBoxes{boxes: []model.Mailbox{
+		{Number: 1, Schema: "ml_ow01", OwnerEmail: "owner@example.com", Mode: model.MailboxPrivate, Shares: true},
+		{Number: 2, Schema: "ml_us01", OwnerEmail: "una@example.com", Mode: model.MailboxShared, Shares: true},
+		{Number: 3, Schema: "ml_old", OwnerEmail: "admin@example.com", Mode: model.MailboxPrivate}, // an older index: no shares
+	}}
+	withKeys := func(sc model.Scope, keys ...string) model.Scope { sc.Shared = keys; return sc }
+	for _, c := range []struct {
+		ee   string
+		want map[int]model.Scope
+	}{
+		{"OW01", map[int]model.Scope{1: model.AllMail(), 2: withKeys(model.MailOf("owner@example.com"), "owner@example.com", "*"), 3: {}}},
+		{"US01", map[int]model.Scope{1: withKeys(model.Scope{}, "una@example.com", "*"), 2: model.AllMail(), 3: {}}},
+		// an account without an address sees what is shared with everybody, and nothing else
+		{"US03", map[int]model.Scope{1: withKeys(model.Scope{}, "*"), 2: withKeys(model.MailOf("  "), "*"), 3: {}}},
+		{"US04", map[int]model.Scope{1: withKeys(model.Scope{}, "*"), 2: withKeys(model.MailOf("-"), "*"), 3: {}}},
+	} {
+		p, err := r.Resolve(ctx, c.ee)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(p.Mailboxes, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.ee, p.Mailboxes, c.want)
+		}
+		for n, sc := range p.Mailboxes {
+			if p.Owns(n) != sc.All {
+				t.Errorf("%s owns %d: %v", c.ee, n, p.Owns(n))
+			}
+		}
+	}
+	if p, _ := r.Resolve(ctx, "US04"); p.Scope().Nothing() || p.Admin {
+		t.Error("an account with a placeholder does not see what is shared with everybody, or administers")
+	}
+}

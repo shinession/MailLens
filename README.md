@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.2.9** (see `VERSION`).
+Current version: **0.3.0** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -118,6 +118,13 @@ Current version: **0.2.9** (see `VERSION`).
   - the speed with 50,000 and 20,000 invented messages: 12 to 75 ms a page against 5 to 30 ms for one mailbox, after the statement was changed so that the indexes are merged and every row of a page is one lookup (it had sorted all messages: 330 ms);
   - the built `maillens.exe` against a scratch PostgreSQL, a table of invented accounts and a stand-in of the Dash API, with two `serve`: a page with a sign-in for a shared mailbox and a "personal computer" without one for a private mailbox (19 of 19 checks, three runs): both registered with their names and modes, each person sees what the rules say, the owner switches their mailbox to shared and back and the others see it, the attachments of each mailbox come from its folder, the status of each owner, `maillens status` shows the register, the page without a sign-in shows its own mailbox only, the log holds no subject; the page in Edge (the labels of the results, the choice in the status dialog).
 - **Not verified for 0.2.9:** the real servers, the real accounts and a Windows sign-in on such a page; an attachment folder on a share of another computer (the test used local folders); the time a search takes on the real indexes. What is listed under "Not verified for 0.2.8" and older, and is not named above, still holds.
+- **Verified for 0.3.0 (2026-12-18):** single shared mails ([docs/mailboxes.md](docs/mailboxes.md), section 5):
+  - `gofmt`, `go vet` and `go test -p 1 ./...` with a scratch PostgreSQL 18.7: the condition of a scope with keys of shares; a mail shared with one person, with somebody else, with everybody (an account without an address included), in a private and in a shared mailbox, seen by the people it is shared with only and without the read state of the owner, by date and by relevance, in counts and folders; the marks for the owner and the others; a mail in two mailboxes with a share (shown once, from the mailbox that comes first); a share only by the owner of the mailbox of every message of a request, whole or not at all, with keys that are keys; a share taken back from one person and from everybody; a share goes with its message, and `dedupe` moves the shares of a copy to the message that keeps the mail; an index without the table of the shares is shown and refuses shares; the access rules with keys; the people found by name, address or code among active accounts; the page with the real reader and the real sign-in: the controls only for an owner whose index holds shares, every refusal (nobody, no header, another site, somebody who owns nothing, the mail of another owner, no messages, nobody to share with, not an address, an address without an active account, which is named, a switched-off account), the shared mail for the person it is shared with (with its attachment), the list of shares, the people for the dialog (the owner not among them), the counts that follow a share at once, the log without addresses or subjects;
+  - 42 changes of the new code taken in turn: 40 made a test fail (three had first been written so that they did not compile, three had first survived and got a test); 2 did not, as expected: the check of the header of the page in the handler (the guard of the sign-in checks it too) and an error check of a statement that cannot fail;
+  - the speed with three mailboxes of 70,000 invented messages: 4 to 43 ms a page with shares (1,000 with everybody, 5,000 in one mailbox), 2 to 15 ms without;
+  - the built `maillens.exe` against a scratch PostgreSQL, a table of invented accounts and a stand-in of the Dash API, with a page with a sign-in and a "personal computer" whose index starts at the version of an older maillens (35 of 35 checks, four runs): the older index is shown and refuses shares with a reason, the 0.3.0 of the "personal computer" migrates it and the page offers shares within 30 seconds, then every step of a share as above through the page, its attachment from the folder of the personal mailbox, the count of the status, the list of shares, taking back; the page in Edge, light and dark (selection, the dialog with a person found and chosen, the marks, a shared message for both sides, the list of shares).
+  - Found and fixed on the way (0.2.9): `copyindex` read the register of the target database (`maillens_registry`, which has a table `mailbox` too) as an index and failed; it now looks only at a `mailbox` table with the column `mailbox_key`. `scripts\build.ps1` runs the PostgreSQL tests one package at a time, as three packages share the register of the scratch database.
+- **Not verified for 0.3.0:** the real servers and accounts, a Windows sign-in on the page, the people search on the real account table (it reads the whole table at every look-up: a few thousand rows were assumed), a share from the page of one computer seen by the page of another computer beyond the 30 seconds of its register cache. What is listed under "Not verified for 0.2.9" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -149,6 +156,13 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.2.9
+
+1. Replace `maillens.exe` (with `update.enabled` the release does it). The index is migrated at the first start (schema version 6: the table `share`, empty); nothing else changes in it.
+2. **Sharing single mails.** On a page of a register the owner of a mailbox can share single messages with named people or with everybody who signs in: select results (or open a message) and **Share…**; **My shares** lists and takes back what is shared. In a private mailbox that is the only way anybody else sees a mail. [docs/mailboxes.md](docs/mailboxes.md), section 5.
+3. A mailbox is shared only when the maillens that syncs it runs 0.3.0 (its index then has the table): update every maillens on the database.
+4. `maillens copyindex` copies an index of its own schema version only: before copying an index that an older maillens made, run `maillens migrate` with the settings of the source.
 
 ## Upgrading from 0.2.8
 
@@ -340,7 +354,7 @@ With `auth.enabled` the page can be served to other people, behind a reverse pro
 - every other active account sees only the mail in which its e-mail address is the sender or a To, Cc or Bcc recipient (matched by address, never by display name); it sees no Bcc list except its own address, and only the folders and counts of that mail;
 - an account without an e-mail address, a deactivated account, and a table that cannot be read show nothing.
 
-From 0.2.9 a page with a sign-in shows every mailbox of the register of its database in one list of results (several schemas in one database, for example a shared mailbox and the personal mailbox of a person, synced by different computers): the owner of each mailbox (its own `auth.owner_email`) sees all of it, and in a mailbox that its owner made **private** nobody else sees anything; a mail in two mailboxes is shown once. Details, the mode in the status dialog and the `mailbox` keys: [docs/mailboxes.md](docs/mailboxes.md).
+From 0.2.9 a page with a sign-in shows every mailbox of the register of its database in one list of results (several schemas in one database, for example a shared mailbox and the personal mailbox of a person, synced by different computers): the owner of each mailbox (its own `auth.owner_email`) sees all of it, and in a mailbox that its owner made **private** nobody else sees anything; a mail in two mailboxes is shown once. From 0.3.0 the owner can also share single mails with named people or with everybody who signs in (**Share…**, **My shares**); a shared mail is marked "Shared by …". Details, the mode in the status dialog, the shares and the `mailbox` keys: [docs/mailboxes.md](docs/mailboxes.md).
 
 The SMTP addresses of the recipients are read from Outlook: for new mail together with the mail, for the mail indexed before 0.1.4 by a pass in the background (newest first, in the slices of `attachments.slice_minutes`), so until that pass has finished people see less than they will. A distribution list is one recipient: only mail addressed to the list itself matches its address.
 
@@ -490,6 +504,7 @@ Classic Outlook only; the primary mailbox and attached `.pst` files only; in cac
 go test ./...                             # the PostgreSQL and Outlook tests are skipped without the variables below
 $env:MAILLENS_TEST_PG = 'postgres://postgres@127.0.0.1:55439/postgres?sslmode=disable'
 go test ./internal/store/pg/              # needs a SCRATCH PostgreSQL: it creates and drops the schema maillens_it
+go test -p 1 ./...                        # with MAILLENS_TEST_PG: one package at a time (they share the register of the database)
 go test -fuzz FuzzRender -fuzztime 60s ./internal/mailhtml/   # fuzzing of the renderer of mail HTML
 .\scripts\release.ps1                     # the package for another machine, in release\
 ```
@@ -508,7 +523,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.2.9**（见 `VERSION`）。
+当前版本：**0.3.0**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -622,6 +637,13 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 用 50,000 和 20,000 封编造邮件测速度：一页 12 到 75 毫秒，单邮箱是 5 到 30 毫秒；这是在改写语句之后的结果，现在会合并各个索引，一页的每一行只查一次（改写前会把所有邮件排序：330 毫秒）；
   - 构建出的 `maillens.exe` 连接临时 PostgreSQL、一张编造账号的表和 Dash API 的替身，运行两个 `serve`：一个是开启登录、对应共享邮箱的页面，一个是不开登录、对应私有邮箱的"个人电脑"（19 项检查全部通过，跑了三遍）：两个邮箱都带着名字和模式登记，每个人看到规则允许的内容，所有者把自己的邮箱改成共享再改回来，其他人随之看到或看不到，每个邮箱的附件来自它自己的文件夹，每个所有者的状态，`maillens status` 显示登记表，不开登录的页面只显示自己的邮箱，日志里没有主题；页面在 Edge 中的样子（结果上的标签、状态对话框里的选择）。
 - **0.2.9 未验证：** 真实服务器、真实账号，以及在这种页面上的 Windows 登录；放在另一台电脑共享文件夹上的附件文件夹（测试用的是本地文件夹）；在真实索引上搜索需要的时间。"0.2.8 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.3.0 已验证（2026-12-18）：** 按单封邮件分享（[docs/mailboxes.md](docs/mailboxes.md) 第 5 节）：
+  - `gofmt`、`go vet` 和 `go test -p 1 ./...`，连接临时的 PostgreSQL 18.7 跑过：带分享对象的范围条件；分享给一个人、分享给别人、分享给所有人（包括没有地址的账号），私有邮箱和共享邮箱里的分享，只有被分享的人能看到，看不到所有者的已读状态，按日期和按相关度，在计数和文件夹里；给所有者和给其他人的标记；在两个邮箱里且有分享的同一封邮件（只显示一次，取排在前面的邮箱）；只有请求里每封邮件所在邮箱的所有者才能分享，要么全部完成要么什么都不做，对象必须有效；对一个人取消和全部取消；分享随邮件一起删除，`dedupe` 把副本的分享转到保留的那封邮件上；没有分享表的索引照样显示并拒绝分享；带对象的访问规则；按姓名、地址或工号在有效账号里找人；用真实读取器和真实登录的页面：只有索引能保存分享的所有者才有分享控件，每一种拒绝（没登录、没有请求头、来自别的网站、什么都不拥有的人、别的所有者的邮件、没有邮件、没有分享对象、不是地址、没有有效账号的地址（会列出来）、停用的账号），被分享的人看到的邮件（包括附件），分享列表，对话框里的人（不包括所有者自己），分享后立刻更新的计数，日志里没有地址和主题；
+  - 对新代码逐一做了 42 处改动：40 处让测试失败（其中三处最初写得编译不过、三处最初没被发现并为它们补了测试）；2 处没有，与预期一致：处理函数里对页面请求头的检查（登录守卫也会检查），以及一个不会失败的语句的错误检查；
+  - 用三个邮箱共 70,000 封编造邮件测速度：带分享时（1,000 封分享给所有人、一个邮箱里 5,000 个分享）一页 4 到 43 毫秒，不带分享 2 到 15 毫秒；
+  - 构建出的 `maillens.exe` 连接临时 PostgreSQL、一张编造账号的表和 Dash API 的替身，运行一个开启登录的页面和一台"个人电脑"，个人电脑的索引一开始是旧版 maillens 的版本（35 项检查全部通过，跑了四遍）：旧索引照样显示，分享被拒绝并说明原因；"个人电脑"的 0.3.0 迁移它之后，页面在 30 秒内提供分享，然后通过页面完成上面分享的每一步，附件来自个人邮箱的文件夹，状态里的计数，分享列表，取消分享；页面在 Edge 中浅色和深色的样子（多选、找到并选中一个人的对话框、标记、双方看到的分享邮件、分享列表）。
+  - 顺便发现并修复（0.2.9 的问题）：`copyindex` 会把目标数据库的登记表（`maillens_registry`，里面也有一张 `mailbox` 表）当成索引去读，然后失败；现在只看带 `mailbox_key` 列的 `mailbox` 表。`scripts\build.ps1` 现在一次只跑一个包的 PostgreSQL 测试，因为有三个包共用临时数据库的登记表。
+- **0.3.0 未验证：** 真实服务器和账号，页面上的 Windows 登录，在真实账号表上找人（每次查找都读整张表：假定只有几千行），一台电脑的页面上做的分享在另一台电脑的页面上要等它的登记表缓存（30 秒）过期后才生效的情况。"0.2.9 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
 ## 要求
 
@@ -653,6 +675,13 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.2.9 升级
+
+1. 替换 `maillens.exe`（开启了 `update.enabled` 时由发布自动完成）。索引在第一次启动时迁移（schema 版本 6：新建空的 `share` 表）；索引里其他东西都不变。
+2. **按单封邮件分享。** 在登记表的页面上，邮箱的所有者可以把单封邮件分享给指定的人或所有登录的人：选中结果（或打开一封邮件）后点**分享…**；**我的共享**列出已分享的邮件，也可以在那里取消。私有邮箱里的邮件，别人只能通过这种方式看到。[docs/mailboxes.md](docs/mailboxes.md) 第 5 节。
+3. 只有同步该邮箱的 maillens 是 0.3.0 时（索引里才有这张表），它的邮件才能分享：请把这个数据库上的每个 maillens 都更新。
+4. `maillens copyindex` 只复制和它自己 schema 版本相同的索引：复制旧版 maillens 建的索引之前，先用源的设置运行 `maillens migrate`。
 
 ## 从 0.2.8 升级
 
@@ -844,7 +873,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 - 其他已启用账号只看到邮箱地址是发件人，或 To、Cc、Bcc 收件人的邮件（按地址匹配，绝不按显示名）；除了自己的地址，看不到密送名单，文件夹和数量也只涉及这些邮件；
 - 没有邮箱地址的账号、已停用的账号，以及读不出来的账号表，什么也不显示。
 
-从 0.2.9 起，开启登录的页面把自己数据库登记表里的每个邮箱显示在同一个结果列表里（同一个数据库里的多个 schema，例如由不同电脑同步的公共邮箱和某个人的个人邮箱）：每个邮箱的所有者（它自己的 `auth.owner_email`）看到它的全部；所有者设为**私有**的邮箱，别人什么也看不到；同一封邮件在两个邮箱里只显示一次。细节、状态对话框里的模式和 `mailbox` 各键：[docs/mailboxes.md](docs/mailboxes.md)。
+从 0.2.9 起，开启登录的页面把自己数据库登记表里的每个邮箱显示在同一个结果列表里（同一个数据库里的多个 schema，例如由不同电脑同步的公共邮箱和某个人的个人邮箱）：每个邮箱的所有者（它自己的 `auth.owner_email`）看到它的全部；所有者设为**私有**的邮箱，别人什么也看不到；同一封邮件在两个邮箱里只显示一次。从 0.3.0 起，所有者还可以把单封邮件分享给指定的人或所有登录的人（**分享…**、**我的共享**）；分享来的邮件标着"共享自 ……"。细节、状态对话框里的模式、分享和 `mailbox` 各键：[docs/mailboxes.md](docs/mailboxes.md)。
 
 收件人的 SMTP 地址是从 Outlook 读出来的：新邮件随邮件一起读，0.1.4 之前索引的邮件由后台的一个阶段补读（最新的在前，按 `attachments.slice_minutes` 的时间片），所以在这个阶段完成之前，人们能看到的比最终的少。通讯组列表是一个收件人：只有发给列表本身的邮件才匹配列表的地址。
 
@@ -994,6 +1023,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 go test ./...                             # 没有下面的变量时，跳过 PostgreSQL 和 Outlook 测试
 $env:MAILLENS_TEST_PG = 'postgres://postgres@127.0.0.1:55439/postgres?sslmode=disable'
 go test ./internal/store/pg/              # 需要一个临时的 PostgreSQL：它会创建并删除 schema maillens_it
+go test -p 1 ./...                        # 设置了 MAILLENS_TEST_PG 时：一次一个包（它们共用数据库的登记表）
 go test -fuzz FuzzRender -fuzztime 60s ./internal/mailhtml/   # 对邮件 HTML 渲染器的模糊测试
 .\scripts\release.ps1                     # 给另一台机器用的包，放在 release\ 里
 ```

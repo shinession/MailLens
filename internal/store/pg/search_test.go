@@ -97,7 +97,7 @@ func TestScopeAddressesNeverReachTheStatement(t *testing.T) {
 	evil := `x')--DROP-TABLE-message@example.com`
 	var args []any
 	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
-	cond := scopeCond(model.Scope{Addrs: []string{evil}}, "m", arg)
+	cond := scopeCond(model.Scope{Addrs: []string{evil}}, "s", "m", arg)
 	if strings.Contains(cond, "DROP") || strings.Contains(cond, "x'") {
 		t.Errorf("an address must travel as an argument only: %s", cond)
 	}
@@ -106,10 +106,10 @@ func TestScopeAddressesNeverReachTheStatement(t *testing.T) {
 	}
 	// and one that is no address at all (spaces, a semicolon) is not even sent: the scope lets nothing through
 	args = nil
-	if got := scopeCond(model.Scope{Addrs: []string{`x'); DROP TABLE message; --@example.com`}}, "m", arg); got != "FALSE" || len(args) != 0 {
+	if got := scopeCond(model.Scope{Addrs: []string{`x'); DROP TABLE message; --@example.com`}}, "s", "m", arg); got != "FALSE" || len(args) != 0 {
 		t.Errorf("%q %v", got, args)
 	}
-	if got := scopeCond(model.AllMail(), "m", arg); got != "" {
+	if got := scopeCond(model.AllMail(), "s", "m", arg); got != "" {
 		t.Errorf("all mail has no condition: %q", got)
 	}
 	if got := whereOf("", "a", "", "b"); got != " WHERE a AND b" || whereOf("", "") != "" {

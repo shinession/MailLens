@@ -21,8 +21,12 @@
   var pagers = []; // the pager above the results and the one below them
   var unreadOnly = false;
   var searchToken = 0; // a slow answer must not overwrite a newer one
-  var viewing = null; // the message in the viewer: { id, htmlURL (null when it is shown as text), original (its own colours) }
+  var viewing = null; // the message in the viewer: { id, role, htmlURL (null when it is shown as text), original (its own colours) }
   var PEOPLE_SHOWN = 6; // a list of recipients shows this many people, and a button for the rest
+  // shares (a page of a register): the person may share mail when the page has the bar of the selection
+  var canShare = !!$('select-bar');
+  var picked = {}; // the selected messages by id: they stay selected from page to page until they are shared or the selection is cleared
+  var pageShareable = []; // the ids of the results of this page that can be selected
 
   // ---- helpers -------------------------------------------------------------------------------------------------
 
@@ -30,6 +34,16 @@
   // login page, which brings them back here.
   function api(path) {
     return d.call('GET', d.base + path).catch(function (e) {
+      if (e.status === 401) {
+        window.location.assign(d.loginURL(null, e.code === 'no_access' ? 'error=no_access' : 'expired=1'));
+      }
+      throw e;
+    });
+  }
+
+  // post sends a change (a JSON body) the same way.
+  function post(path, body) {
+    return d.call('POST', d.base + path, body).catch(function (e) {
       if (e.status === 401) {
         window.location.assign(d.loginURL(null, e.code === 'no_access' ? 'error=no_access' : 'expired=1'));
       }
@@ -193,6 +207,7 @@
     // the column of the marks is there when at least one of the results has one: for a page that knows nobody's address
     // (no sign-in) it would be an empty column
     list.classList.toggle('has-roles', data.hits.some(function (h) { return hasRole(h.role); }));
+    pageShareable = [];
     data.hits.forEach(function (h) {
       var li = el('li', 'ml-result' + (h.unread ? ' is-unread' : ''));
       li.append(roleMark(h.role) || el('span', 'ml-role-gap'));
@@ -206,9 +221,19 @@
       var when = [fmtDate(h.received_at)];
       if (h.has_attachments) { when.push(t('search.has_attachment')); }
       if (h.unread) { when.unshift(t('search.unread_mark')); }
-      head.append(a);
-      // a page that shows several mailboxes says which one a message of somebody else's mailbox comes from
-      if (h.mailbox) { head.append(el('span', 'ml-from-box', t('search.from_mailbox', { name: h.mailbox }))); }
+      var main = el('span', 'ml-head-main');
+      if (canShare && h.shareable) { main.append(pickBox(h, li)); }
+      main.append(a);
+      // beside the subject: a mail somebody shared with the person says who did; a page that shows several mailboxes says which
+      // one a message of somebody else's mailbox comes from; the owner sees which of their mail is shared
+      if (h.shared_by) { main.append(el('span', 'ml-from-box is-shared', t('share.shared_by', { name: h.shared_by }))); }
+      else if (h.mailbox) { main.append(el('span', 'ml-from-box', t('search.from_mailbox', { name: h.mailbox }))); }
+      if (h.shared && h.shareable) {
+        var mark = el('span', 'ml-shared-mark', t('share.shared_mark'));
+        mark.title = t('share.shared_mark_title');
+        main.append(mark);
+      }
+      head.append(main);
       head.append(el('span', 'when', when.filter(Boolean).join('  ·  ')));
       what.append(head);
 
@@ -235,6 +260,7 @@
     page = data.page;
     pages = data.pages;
     showPagers();
+    showSelection();
   }
 
   // ---- the pager -----------------------------------------------------------------------------------------------
@@ -325,6 +351,12 @@
       addPeople(t('msg.bcc'), m.bcc_list);
       add(t('msg.date'), fmtDate(m.received_at));
       add(t('msg.mailbox'), m.mailbox);
+      add(t('msg.shared_by'), m.shared_by);
+      if (m.shareable && m.shares && m.shares.length > 0) {
+        var shared = el('dd');
+        shared.append(shareChips(m.shares, function (sh) { unshare([m.id], sh); }));
+        meta.append(el('dt', '', t('msg.shared_with')), shared);
+      }
       renderAttachments(meta, m);
       add(t('msg.size'), fmtSize(m.size_bytes));
       var note = $('v-note');
@@ -336,11 +368,12 @@
         note.textContent = t('msg.body_cut');
         note.hidden = false;
       }
-      viewing = { id: m.id, htmlURL: m.html_url && !m.fetch_failed ? m.html_url : null, original: false };
+      viewing = { id: m.id, role: role, htmlURL: m.html_url && !m.fetch_failed ? m.html_url : null, original: false };
       showBody(m);
       var open = $('open-outlook');
       open.hidden = !m.open_outlook; // the owner, on the computer that runs the program, for a message that has an Outlook item
       open.disabled = false;
+      if ($('v-share')) { $('v-share').hidden = !m.shareable; }
       var v = $('viewer');
       v.hidden = false;
       v.scrollTop = 0;
@@ -489,6 +522,260 @@
     updateColorsButton();
   }
 
+  // ---- shares ---------------------------------------------------------------------------------------------------
+  // The owner of a mailbox of a register shares single messages of it with named people or with everybody who signs in: from
+  // the list (the selected results) or from the message. The server checks everything again; the page only asks.
+
+  function pickedIDs() { return Object.keys(picked).map(Number); }
+
+  // pickBox is the box that selects a result.
+  function pickBox(h, li) {
+    var box = el('input', 'ml-pick');
+    box.type = 'checkbox';
+    box.checked = !!picked[h.id];
+    box.setAttribute('aria-label', t('share.pick') + ': ' + (h.subject || t('search.no_subject')));
+    li.classList.toggle('is-picked', box.checked);
+    pageShareable.push(h.id);
+    box.addEventListener('change', function () {
+      if (box.checked) { picked[h.id] = true; } else { delete picked[h.id]; }
+      li.classList.toggle('is-picked', box.checked);
+      showSelection();
+    });
+    return box;
+  }
+
+  // showSelection shows the bar of the selection when the page has a result that can be selected, or something is selected.
+  function showSelection() {
+    if (!canShare) { return; }
+    var n = pickedIDs().length;
+    var onPage = pageShareable.filter(function (id) { return picked[id]; }).length;
+    $('select-bar').hidden = pageShareable.length === 0 && n === 0;
+    var all = $('select-page');
+    all.disabled = pageShareable.length === 0;
+    all.checked = pageShareable.length > 0 && onPage === pageShareable.length;
+    all.indeterminate = onPage > 0 && onPage < pageShareable.length;
+    $('select-count').textContent = n > 0 ? t('share.selected', { n: fmtNum(n) }) : '';
+    $('share-selected').disabled = n === 0;
+    $('clear-selection').disabled = n === 0;
+  }
+
+  function selectPage(on) {
+    pageShareable.forEach(function (id) { if (on) { picked[id] = true; } else { delete picked[id]; } });
+    document.querySelectorAll('#results .ml-pick').forEach(function (box) {
+      box.checked = on;
+      box.closest('.ml-result').classList.toggle('is-picked', on);
+    });
+    showSelection();
+  }
+
+  function clearSelection() {
+    picked = {};
+    selectPage(false);
+  }
+
+  // shareChip is a person (or everybody) a message is shared with, or is about to be, with a button that removes them.
+  function shareChip(sh, onRemove) {
+    var chip = el('span', 'ml-chip' + (sh.everyone ? ' everyone' : ''));
+    var label = sh.everyone ? t('share.everyone') : (sh.name || sh.email);
+    if (!sh.everyone) { chip.append(d.avatar(label, d.photoURL(sh.ee), 'xs')); }
+    var txt = el('span', 'txt', label);
+    chip.title = sh.everyone ? label : (sh.name ? sh.name + ' <' + sh.email + '>' : sh.email);
+    chip.append(txt);
+    if (onRemove) {
+      var x = el('button', '', '×');
+      x.type = 'button';
+      x.title = t('share.remove', { name: label });
+      x.setAttribute('aria-label', x.title);
+      x.addEventListener('click', function () { onRemove(sh, chip); });
+      chip.append(x);
+    }
+    return chip;
+  }
+
+  function shareChips(list, onRemove) {
+    var box = el('div', 'ml-chips');
+    list.forEach(function (sh) { box.append(shareChip(sh, onRemove)); });
+    return box;
+  }
+
+  // what changed is shown: the marks of the results, the message in the viewer, the list of the shares when it is open
+  function sharesChanged(ids) {
+    runSearch(page);
+    if (viewing && ids.indexOf(viewing.id) >= 0) { openMessage(viewing.id, viewing.role); }
+    if ($('shares-dialog').open) { loadShares(); }
+  }
+
+  // unshare takes a share back: of the people (or everybody) of sh, or every share of the messages when sh is null.
+  function unshare(ids, sh) {
+    var body = { ids: ids };
+    if (sh && sh.everyone) { body.everyone = true; } else if (sh) { body.to = [sh.email]; }
+    return post('/api/shares/remove', body).then(function () {
+      d.toast(t('share.removed'), 'ok');
+      sharesChanged(ids);
+    }, function (e) { d.toast(e.message, 'err'); });
+  }
+
+  // the dialog of a share: whom the messages go to, either the people that are chosen or everybody who signs in
+  var dialog = { ids: [], fromSelection: false, people: [], found: [], active: -1, timer: null, token: 0 };
+
+  // openShareDialog asks whom to share the messages with; fromSelection: they are the selected results, which are no longer
+  // selected once they are shared.
+  function openShareDialog(ids, fromSelection) {
+    if (ids.length === 0) { return; }
+    dialog.ids = ids.slice();
+    dialog.fromSelection = !!fromSelection;
+    dialog.people = [];
+    $('share-title').textContent = ids.length === 1 ? t('share.title_one') : t('share.title', { n: fmtNum(ids.length) });
+    $('share-to-people').checked = true;
+    $('share-find').value = '';
+    showChosen();
+    showFound([], '');
+    choiceChanged();
+    $('share-dialog').showModal();
+    $('share-find').focus();
+  }
+
+  function choiceChanged() {
+    var people = $('share-to-people').checked;
+    $('share-people').classList.toggle('is-off', !people);
+    $('share-find').disabled = !people;
+    if (!people) { showFound([], ''); }
+  }
+
+  function showChosen() {
+    var box = $('share-chips');
+    box.replaceChildren();
+    dialog.people.forEach(function (p) {
+      box.append(shareChip(p, function () {
+        dialog.people = dialog.people.filter(function (q) { return q.email !== p.email; });
+        showChosen();
+        $('share-find').focus();
+      }));
+    });
+  }
+
+  function choose(p) {
+    if (!dialog.people.some(function (q) { return q.email === p.email; })) { dialog.people.push(p); }
+    $('share-find').value = '';
+    showChosen();
+    showFound([], '');
+    $('share-find').focus();
+  }
+
+  // showFound lists the people found for what was typed; note is said instead when there are none.
+  function showFound(list, note) {
+    var ul = $('share-found');
+    var input = $('share-find');
+    dialog.found = list;
+    dialog.active = list.length > 0 ? 0 : -1;
+    ul.replaceChildren();
+    list.forEach(function (p, i) {
+      var li = el('li');
+      li.id = 'share-found-' + i;
+      li.setAttribute('role', 'option');
+      li.append(person(p));
+      li.addEventListener('mousedown', function (ev) { ev.preventDefault(); choose(p); });
+      ul.append(li);
+    });
+    if (list.length === 0 && note) { ul.append(el('li', 'muted', note)); }
+    ul.hidden = ul.children.length === 0;
+    input.setAttribute('aria-expanded', ul.hidden ? 'false' : 'true');
+    markActive();
+  }
+
+  function markActive() {
+    var items = $('share-found').querySelectorAll('li[role="option"]');
+    items.forEach(function (li, i) { li.setAttribute('aria-selected', i === dialog.active ? 'true' : 'false'); });
+    var input = $('share-find');
+    if (dialog.active >= 0 && items[dialog.active]) {
+      input.setAttribute('aria-activedescendant', items[dialog.active].id);
+      items[dialog.active].scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function findPeople() {
+    var text = $('share-find').value.trim();
+    clearTimeout(dialog.timer);
+    if (text.length < 2) { showFound([], text ? t('share.find_more') : ''); return; }
+    dialog.timer = setTimeout(function () {
+      var token = ++dialog.token;
+      api('/api/people?q=' + encodeURIComponent(text)).then(function (list) {
+        if (token !== dialog.token) { return; }
+        var fresh = (list || []).filter(function (p) { return !dialog.people.some(function (q) { return q.email === p.email; }); });
+        showFound(fresh, t('share.find_none'));
+      }, function (e) {
+        if (token === dialog.token) { showFound([], e.message); }
+      });
+    }, 250);
+  }
+
+  // looksLikeAddress: a whole address that was typed can be taken as it is (the server checks that it has an account)
+  function looksLikeAddress(s) { return /^[^\s@,;<>"]+@[^\s@,;<>"]+$/.test(s); }
+
+  function findKey(ev) {
+    var n = dialog.found.length;
+    if (ev.key === 'ArrowDown' && n > 0) { ev.preventDefault(); dialog.active = (dialog.active + 1) % n; markActive(); }
+    else if (ev.key === 'ArrowUp' && n > 0) { ev.preventDefault(); dialog.active = (dialog.active - 1 + n) % n; markActive(); }
+    else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      var typed = $('share-find').value.trim();
+      if (dialog.active >= 0 && dialog.found[dialog.active]) { choose(dialog.found[dialog.active]); }
+      else if (looksLikeAddress(typed)) { choose({ email: typed.toLowerCase(), name: '' }); }
+    } else if (ev.key === 'Escape' && !$('share-found').hidden) {
+      ev.preventDefault(); // the list closes, not the dialog
+      showFound([], '');
+    }
+  }
+
+  function share() {
+    var everyone = $('share-to-everyone').checked;
+    var typed = $('share-find').value.trim();
+    if (!everyone && typed && looksLikeAddress(typed)) { choose({ email: typed.toLowerCase(), name: '' }); }
+    if (!everyone && dialog.people.length === 0) { d.toast(t('share.need_people'), 'err'); return; }
+    var body = { ids: dialog.ids };
+    if (everyone) { body.everyone = true; } else { body.to = dialog.people.map(function (p) { return p.email; }); }
+    var ok = $('share-ok');
+    ok.disabled = true;
+    post('/api/shares', body).then(function (r) {
+      $('share-dialog').close();
+      d.toast(t('share.done', { n: fmtNum(r.messages) }), 'ok');
+      if (dialog.fromSelection) { picked = {}; }
+      sharesChanged(dialog.ids);
+    }, function (e) { d.toast(e.message, 'err'); }).then(function () { ok.disabled = false; });
+  }
+
+  // the list of the shares of the owner: every shared message with the people it is shared with
+  function loadShares() {
+    var list = $('shares-list');
+    return api('/api/shares').then(function (r) {
+      var mails = r.mails || [];
+      var summary = mails.length === 0 ? t('share.mine_none') : t('share.mine_count', { n: fmtNum(mails.length) });
+      if (mails.length >= r.limit) { summary += '  ' + t('share.mine_limit', { n: fmtNum(r.limit) }); }
+      $('shares-summary').textContent = summary;
+      list.replaceChildren();
+      mails.forEach(function (m) {
+        var li = el('li');
+        var head = el('div', 'head');
+        var a = el('a', 'subject', m.subject || t('search.no_subject'));
+        a.href = '#m' + m.id;
+        a.addEventListener('click', function (ev) { ev.preventDefault(); $('shares-dialog').close(); openMessage(m.id, ''); });
+        head.append(a, el('span', 'when', [fmtDate(m.received_at), m.sender_name || m.sender_email].filter(Boolean).join('  ·  ')));
+        if (m.mailbox) { head.append(el('span', 'ml-from-box', t('search.from_mailbox', { name: m.mailbox }))); }
+        var chips = shareChips(m.shares, function (sh) { unshare([m.id], sh); });
+        var all = el('button', 'ml-btn ml-btn-small ml-btn-ghost', t('share.unshare_all'));
+        all.type = 'button';
+        all.addEventListener('click', function () { unshare([m.id], null); });
+        chips.append(all);
+        li.append(head, chips);
+        list.append(li);
+      });
+    }, function (e) {
+      $('shares-summary').textContent = t('search.error', { message: e.message });
+    });
+  }
+
   // ---- the footer and the details of the index -----------------------------------------------------------------
 
   // What the background sync of the program that serves this page is doing, in words.
@@ -610,6 +897,21 @@
       var dlg = $('status-dialog');
       if (dlg && dlg.showModal) { loadStatus().then(function () { dlg.showModal(); }); }
     });
+  }
+  if (canShare) {
+    $('select-page').addEventListener('change', function () { selectPage($('select-page').checked); });
+    $('clear-selection').addEventListener('click', clearSelection);
+    $('share-selected').addEventListener('click', function () { openShareDialog(pickedIDs(), true); });
+    $('v-share').addEventListener('click', function () { if (viewing) { openShareDialog([viewing.id]); } });
+    $('share-to-people').addEventListener('change', choiceChanged);
+    $('share-to-everyone').addEventListener('change', choiceChanged);
+    $('share-find').addEventListener('input', findPeople);
+    $('share-find').addEventListener('keydown', findKey);
+    $('share-find').addEventListener('blur', function () { setTimeout(function () { showFound([], ''); }, 150); });
+    $('share-ok').addEventListener('click', share);
+    $('share-cancel').addEventListener('click', function () { $('share-dialog').close(); });
+    $('open-shares').addEventListener('click', function () { loadShares().then(function () { $('shares-dialog').showModal(); }); });
+    $('close-shares').addEventListener('click', function () { $('shares-dialog').close(); });
   }
   var closeStatus = $('close-status');
   if (closeStatus) { closeStatus.addEventListener('click', function () { $('status-dialog').close(); }); }

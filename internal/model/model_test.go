@@ -117,3 +117,31 @@ func TestAddressesLeaveOutAJunkThatHoldsAnAt(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 }
+
+func TestTheKeysOfShares(t *testing.T) {
+	for in, want := range map[string]string{" Ben@Example.com ": "ben@example.com", "*": "*", " * ": "*", "": "", "**": "", "ben": "", "a@b.c,d@e.f": "", "x\x00@example.com": ""} {
+		got, ok := ShareKey(in)
+		if got != want || ok != (want != "") {
+			t.Errorf("%q: %q %v, want %q", in, got, ok, want)
+		}
+	}
+	if got := ShareKeysOf(" Ben@Example.com"); !reflect.DeepEqual(got, []string{"ben@example.com", "*"}) {
+		t.Errorf("%v", got)
+	}
+	for _, none := range []string{"", "-", "*"} { // nobody can make their account the key of everybody
+		if got := ShareKeysOf(none); !reflect.DeepEqual(got, []string{"*"}) {
+			t.Errorf("%q: %v", none, got)
+		}
+	}
+	sc := Scope{Shared: []string{"Ben@example.com", "*", "ben@example.com", "nope", ""}}
+	if got := sc.SharedKeys(); !reflect.DeepEqual(got, []string{"ben@example.com", "*"}) {
+		t.Errorf("%v", got)
+	}
+	if sc.Nothing() || (Scope{Shared: []string{"nope"}}).Nothing() != true {
+		t.Error("a scope with a key that can match lets mail through, one without does not")
+	}
+	reg := Scope{Mailboxes: map[int]Scope{1: {}, 2: {Shared: []string{"*"}}}}
+	if reg.Nothing() || reg.Owns(2) {
+		t.Errorf("a register with a share: nothing %v, owns %v", reg.Nothing(), reg.Owns(2))
+	}
+}

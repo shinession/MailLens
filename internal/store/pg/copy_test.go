@@ -83,6 +83,9 @@ func seedCopy(t *testing.T, d *DB) {
 			('mailbox:test', 'box\Inbox', now() - interval '1 hour', 3, 3, now() - interval '2 hours'),
 			('pst:archive', 'archive\Inbox', NULL, -1, 0, NULL)`,
 		`INSERT INTO {s}.mailbox (mailbox_key) VALUES ('mailbox:test')`,
+		`INSERT INTO {s}.share (message_id, grantee, shared_by, shared_at)
+			SELECT min(id), '*', 'AB12C34', now() - interval '5 minutes' FROM {s}.message UNION ALL
+			SELECT max(id), 'ben@example.com', 'AB12C34', now() FROM {s}.message`,
 	}
 	for _, s := range stmts {
 		if _, err := d.pool.Exec(ctx, d.q(s)); err != nil {
@@ -263,6 +266,23 @@ func TestCopyIndexFillsAnEmptySchemaThatExists(t *testing.T) {
 	}
 	rep, err := CopyIndex(ctx, src, dst, CopyOptions{SameDatabase: true})
 	if err != nil || !rep.TargetExists {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if n := len(tableText(t, dst, "message")); n != 5 {
+		t.Errorf("%d messages", n)
+	}
+}
+
+// The register of the database has a table mailbox too, without the store key of a mailbox: it is no index to check.
+func TestCopyIndexIsNotMisledByTheRegisterOfTheDatabase(t *testing.T) {
+	ctx := context.Background()
+	src := openIT(t)
+	seedCopy(t, src)
+	dropRegister(t, src)
+	register(t, src, "owner@example.com", "private")
+	dst := openCopyTarget(t, copySchema)
+	rep, err := CopyIndex(ctx, src, dst, CopyOptions{SameDatabase: true})
+	if err != nil || len(rep.Problems) != 0 {
 		t.Fatalf("%v %+v", err, rep)
 	}
 	if n := len(tableText(t, dst, "message")); n != 5 {

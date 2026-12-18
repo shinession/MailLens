@@ -11,8 +11,9 @@
 //
 // On a page that shows the mailboxes of the register of its database (Resolver.Mailboxes is set), the same is decided for
 // every mailbox: its owner (the account whose address is the owner_email of the mailbox) sees all of it; everybody else
-// sees the mail they are part of when the mailbox is shared, and none of it when it is private. A person is the
-// administrator of the page when they own at least one of the mailboxes.
+// sees the mail they are part of when the mailbox is shared, and none of it when it is private, and in either mode the
+// single messages that the owner shared with them or with everybody who signs in. A person is the administrator of the
+// page when they own at least one of the mailboxes.
 package access
 
 import (
@@ -112,15 +113,20 @@ func (r *Resolver) Resolve(ctx context.Context, ee string) (Principal, error) {
 	}
 	p.Mailboxes = make(map[int]model.Scope, len(boxes))
 	for _, b := range boxes {
+		var sc model.Scope
 		switch {
 		case model.ValidAddress(b.OwnerEmail) && accounts.SameEmail(a.Email, b.OwnerEmail):
 			p.Mailboxes[b.Number] = model.AllMail()
 			p.Admin = true
+			continue
 		case b.Mode == model.MailboxShared:
-			p.Mailboxes[b.Number] = model.MailOf(a.Email)
-		default: // private, or a mode this version does not know: nothing
-			p.Mailboxes[b.Number] = model.Scope{}
+			sc = model.MailOf(a.Email)
+		default: // private, or a mode this version does not know: nothing but what is shared
 		}
+		if b.Shares { // the messages the owner shared with the person, or with everybody
+			sc.Shared = model.ShareKeysOf(a.Email)
+		}
+		p.Mailboxes[b.Number] = sc
 	}
 	return p, nil
 }

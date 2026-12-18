@@ -55,7 +55,9 @@ if (-not $SkipTests) {
     & $go vet ./...
     if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
     Write-Host '== go test'
-    & $go test -count=1 ./...
+    # The PostgreSQL tests of several packages share the scratch server and the register of its database
+    # (maillens_registry): they run one package at a time.
+    if ($env:MAILLENS_TEST_PG) { & $go test -count=1 -p 1 ./... } else { & $go test -count=1 ./... }
     if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
 }
 
