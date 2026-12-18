@@ -198,6 +198,7 @@ func (f *registerFixture) scopeOf(t *testing.T, email string) model.Scope {
 		if b.Shares {
 			in.Shared = model.ShareKeysOf(email)
 		}
+		in.Whole = b.HasReader(email)
 		sc.Mailboxes[b.Number] = in
 	}
 	return sc

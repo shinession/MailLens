@@ -1,0 +1,65 @@
+{{define "content"}}
+<main class="ml-page ml-sh-page" id="shares-page" data-owner="{{if .Data.Owner}}1{{end}}" data-share="{{if .Data.Shares}}1{{end}}">
+  <div class="ml-sh-head">
+    <h1>{{if .Data.Owner}}{{.T "share.page_title"}}{{else}}{{.T "share.with_me_title"}}{{end}}</h1>
+    <a class="ml-btn ml-btn-small" href="{{.Base}}/">{{.T "share.back"}}</a>
+  </div>
+
+  {{if .Data.Owner}}
+  <section class="ml-sh-section" id="sec-boxes" aria-labelledby="boxes-title">
+    <h2 id="boxes-title">{{.T "share.boxes_title"}}</h2>
+    <p class="ml-hint">{{.T "share.boxes_hint"}}</p>
+    <div id="boxes" class="ml-sh-boxes"><p class="muted">{{.T "share.loading"}}</p></div>
+  </section>
+
+  {{if .Data.Shares}}
+  <section class="ml-sh-section" id="sec-mails" aria-labelledby="mails-title">
+    <h2 id="mails-title">{{.T "share.mails_title"}}</h2>
+    <div class="ml-sh-cols">
+      <nav id="people" class="ml-sh-people" aria-label="{{.T "share.people_label"}}"></nav>
+      <div class="ml-sh-main">
+        <div class="ml-sh-tools">
+          <input id="mails-q" type="search" autocomplete="off" placeholder="{{.T "share.filter_hint"}}" aria-label="{{.T "share.filter_hint"}}">
+          <label class="check"><input id="mails-all" type="checkbox"> {{.T "share.select_page"}}</label>
+          <button id="mails-unshare" type="button" class="ml-btn ml-btn-small" disabled>{{.T "share.unshare_selected"}}</button>
+        </div>
+        <p id="mails-summary" class="muted" role="status"></p>
+        <ul id="mails" class="ml-shares"></ul>
+        <nav id="mails-pager" class="ml-pager" aria-label="{{.T "share.pager"}}" hidden></nav>
+      </div>
+    </div>
+  </section>
+  {{end}}
+  {{end}}
+
+  <section class="ml-sh-section" id="sec-withme" aria-labelledby="withme-title">
+    {{if .Data.Owner}}<h2 id="withme-title">{{.T "share.with_me_title"}}</h2>{{else}}<h2 id="withme-title" class="ml-visually-hidden">{{.T "share.with_me_title"}}</h2>{{end}}
+    <div id="withme-boxes"></div>
+    <div class="ml-sh-tools">
+      <input id="withme-q" type="search" autocomplete="off" placeholder="{{.T "share.filter_hint"}}" aria-label="{{.T "share.filter_hint"}}">
+    </div>
+    <p id="withme-summary" class="muted" role="status"></p>
+    <ul id="withme" class="ml-shares"></ul>
+    <nav id="withme-pager" class="ml-pager" aria-label="{{.T "share.pager"}}" hidden></nav>
+  </section>
+</main>
+
+{{if .Data.Owner}}
+<dialog id="readers-dialog" class="ml-share-dialog" aria-labelledby="readers-title">
+  <h3 id="readers-title"></h3>
+  <div class="dlg-body">
+    <div class="ml-share-people ml-sh-finder">
+      <div id="readers-chips" class="ml-chips"></div>
+      <input id="readers-find" type="text" autocomplete="off" spellcheck="false" placeholder="{{.T "share.find_hint"}}" aria-label="{{.T "share.find_label"}}"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="readers-found">
+      <ul id="readers-found" class="ml-found" role="listbox" aria-label="{{.T "share.find_label"}}" hidden></ul>
+    </div>
+    <p class="ml-hint">{{.T "share.boxes_hint"}}</p>
+  </div>
+  <div class="dlg-actions">
+    <button type="button" id="readers-cancel" class="ml-btn ml-btn-small">{{.T "share.cancel"}}</button>
+    <button type="button" id="readers-ok" class="ml-btn ml-btn-small ml-btn-primary">{{.T "share.ok"}}</button>
+  </div>
+</dialog>
+{{end}}
+{{end}}

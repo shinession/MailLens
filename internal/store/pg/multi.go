@@ -67,7 +67,8 @@ func (m *Multi) Refresh() {
 }
 
 // Mailboxes lists the mailboxes of the register that a page shows, by number: those whose index exists and has every
-// column the page reads, each with whether its index can hold shares. The list is read again at most every 30 seconds.
+// column the page reads, each with whether its index can hold shares and the people the whole of it is shared with. The
+// list is read again at most every 30 seconds (and at once after a change made through this Multi).
 func (m *Multi) Mailboxes(ctx context.Context) ([]model.Mailbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -78,9 +79,14 @@ func (m *Multi) Mailboxes(ctx context.Context) ([]model.Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	readers, err := m.home.MailboxReaders(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var boxes []model.Mailbox
 	dbs := map[int]*DB{}
 	for _, b := range rows {
+		b.Readers = readers[b.Number]
 		if !identRe.MatchString(b.Schema) || b.Number < 1 || b.Number > model.MaxMailbox {
 			continue
 		}

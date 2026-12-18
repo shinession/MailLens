@@ -598,11 +598,10 @@
     return box;
   }
 
-  // what changed is shown: the marks of the results, the message in the viewer, the list of the shares when it is open
+  // what changed is shown: the marks of the results and the message in the viewer
   function sharesChanged(ids) {
     runSearch(page);
     if (viewing && ids.indexOf(viewing.id) >= 0) { openMessage(viewing.id, viewing.role); }
-    if ($('shares-dialog').open) { loadShares(); }
   }
 
   // unshare takes a share back: of the people (or everybody) of sh, or every share of the messages when sh is null.
@@ -746,36 +745,6 @@
     }, function (e) { d.toast(e.message, 'err'); }).then(function () { ok.disabled = false; });
   }
 
-  // the list of the shares of the owner: every shared message with the people it is shared with
-  function loadShares() {
-    var list = $('shares-list');
-    return api('/api/shares').then(function (r) {
-      var mails = r.mails || [];
-      var summary = mails.length === 0 ? t('share.mine_none') : t('share.mine_count', { n: fmtNum(mails.length) });
-      if (mails.length >= r.limit) { summary += '  ' + t('share.mine_limit', { n: fmtNum(r.limit) }); }
-      $('shares-summary').textContent = summary;
-      list.replaceChildren();
-      mails.forEach(function (m) {
-        var li = el('li');
-        var head = el('div', 'head');
-        var a = el('a', 'subject', m.subject || t('search.no_subject'));
-        a.href = '#m' + m.id;
-        a.addEventListener('click', function (ev) { ev.preventDefault(); $('shares-dialog').close(); openMessage(m.id, ''); });
-        head.append(a, el('span', 'when', [fmtDate(m.received_at), m.sender_name || m.sender_email].filter(Boolean).join('  ·  ')));
-        if (m.mailbox) { head.append(el('span', 'ml-from-box', t('search.from_mailbox', { name: m.mailbox }))); }
-        var chips = shareChips(m.shares, function (sh) { unshare([m.id], sh); });
-        var all = el('button', 'ml-btn ml-btn-small ml-btn-ghost', t('share.unshare_all'));
-        all.type = 'button';
-        all.addEventListener('click', function () { unshare([m.id], null); });
-        chips.append(all);
-        li.append(head, chips);
-        list.append(li);
-      });
-    }, function (e) {
-      $('shares-summary').textContent = t('search.error', { message: e.message });
-    });
-  }
-
   // ---- the footer and the details of the index -----------------------------------------------------------------
 
   // What the background sync of the program that serves this page is doing, in words.
@@ -910,8 +879,6 @@
     $('share-find').addEventListener('blur', function () { setTimeout(function () { showFound([], ''); }, 150); });
     $('share-ok').addEventListener('click', share);
     $('share-cancel').addEventListener('click', function () { $('share-dialog').close(); });
-    $('open-shares').addEventListener('click', function () { loadShares().then(function () { $('shares-dialog').showModal(); }); });
-    $('close-shares').addEventListener('click', function () { $('shares-dialog').close(); });
   }
   var closeStatus = $('close-status');
   if (closeStatus) { closeStatus.addEventListener('click', function () { $('status-dialog').close(); }); }
@@ -921,7 +888,10 @@
     if (ev.key === '/' && !typing && !document.querySelector('dialog[open]')) { ev.preventDefault(); fields.q.focus(); }
   });
 
-  applyParams(new URLSearchParams(location.search));
+  var start = new URLSearchParams(location.search);
+  applyParams(start);
   runSearch(page);
   loadStatus();
+  // a link from the page of the shares opens one message (?open=<id>)
+  if (/^[1-9][0-9]{0,15}$/.test(start.get('open') || '')) { openMessage(Number(start.get('open')), ''); }
 })();

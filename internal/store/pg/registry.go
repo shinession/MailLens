@@ -40,6 +40,15 @@ var registryMigrations = [][]string{
 			mode_at         timestamptz
 		)`,
 	},
+	{ // 2: the people the owner shared the whole mailbox with (model.MailboxReader); they go with the row of the mailbox
+		`CREATE TABLE IF NOT EXISTS {s}.mailbox_reader (
+			number    smallint    NOT NULL REFERENCES {s}.mailbox (number) ON DELETE CASCADE,
+			grantee   text        NOT NULL CHECK (grantee = lower(grantee) AND position('@' IN grantee) > 1),
+			shared_by text        NOT NULL DEFAULT '',
+			shared_at timestamptz NOT NULL DEFAULT now(),
+			PRIMARY KEY (number, grantee)
+		)`,
+	},
 }
 
 // Registration is what a maillens says about the mailbox of its index when it registers it.
@@ -192,6 +201,105 @@ func (d *DB) SetMailboxMode(ctx context.Context, number int, mode, by string) er
 	}
 	d.log.Info("the mode of a mailbox was changed", "number", number, "mode", mode, "ee", strings.TrimSpace(by))
 	return nil
+}
+
+// ErrTooManyReaders means that a mailbox would be shared with more than model.MaxMailboxReaders people.
+var ErrTooManyReaders = fmt.Errorf("a mailbox can be shared with %d people at most", model.MaxMailboxReaders)
+
+// MailboxReaders lists, by number of the mailbox, the people the owners shared their whole mailboxes with, the earliest
+// first; none when the register has no table of them (no maillens of this version has registered a mailbox in it yet).
+func (d *DB) MailboxReaders(ctx context.Context) (map[int][]model.MailboxReader, error) {
+	var exists bool
+	if err := d.pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, ident(RegistrySchema, "mailbox_reader")).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
+	}
+	reg := &DB{pool: d.pool, schema: RegistrySchema, log: d.log}
+	rows, err := d.pool.Query(ctx, reg.q(`SELECT number, grantee, shared_by, shared_at FROM {s}.mailbox_reader ORDER BY number, shared_at, grantee`))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int][]model.MailboxReader{}
+	for rows.Next() {
+		var number int16
+		var r model.MailboxReader
+		if err := rows.Scan(&number, &r.Key, &r.By, &r.At); err != nil {
+			return nil, err
+		}
+		r.At = r.At.UTC()
+		out[int(number)] = append(out[int(number)], r)
+	}
+	return out, rows.Err()
+}
+
+// AddMailboxReaders shares the whole mailbox with the number with the people whose addresses are the keys (in their stored
+// form, model.ShareKey, and no key of everybody); by is the employee code of the person who did it. It returns how many of
+// them are new. store.ErrNotFound: the register has no such mailbox; ErrTooManyReaders: the mailbox would have more than
+// model.MaxMailboxReaders, and nothing changed. It brings the register up to date first, so it works in a register that
+// only maillens of older versions have registered mailboxes in.
+func (d *DB) AddMailboxReaders(ctx context.Context, number int, keys []string, by string) (added int64, err error) {
+	for _, k := range keys {
+		if s, ok := model.ShareKey(k); !ok || s != k || s == model.ShareEveryone {
+			return 0, fmt.Errorf("%q is not the address of a person", k)
+		}
+	}
+	reg := &DB{pool: d.pool, schema: RegistrySchema, log: d.log}
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := d.migrateRegistry(ctx, tx); err != nil {
+			return err
+		}
+		// the row of the mailbox is locked, so that two requests at once cannot both stay under the limit and pass it together
+		var n int16
+		switch err := tx.QueryRow(ctx, reg.q(`SELECT number FROM {s}.mailbox WHERE number = $1 FOR UPDATE`), number).Scan(&n); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return store.ErrNotFound
+		case err != nil:
+			return err
+		}
+		tag, err := tx.Exec(ctx, reg.q(`INSERT INTO {s}.mailbox_reader (number, grantee, shared_by) SELECT $1, k, $3 FROM unnest($2::text[]) AS k
+			ON CONFLICT (number, grantee) DO NOTHING`), number, keys, strings.TrimSpace(by))
+		if err != nil {
+			return err
+		}
+		added = tag.RowsAffected()
+		var total int
+		if err := tx.QueryRow(ctx, reg.q(`SELECT count(*) FROM {s}.mailbox_reader WHERE number = $1`), number).Scan(&total); err != nil {
+			return err
+		}
+		if total > model.MaxMailboxReaders {
+			return ErrTooManyReaders
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
+// RemoveMailboxReaders takes the whole mailbox with the number back from the people whose addresses are the keys, or from
+// everybody it is shared with when keys is empty. It returns how many people lost it.
+func (d *DB) RemoveMailboxReaders(ctx context.Context, number int, keys []string) (int64, error) {
+	var exists bool
+	if err := d.pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, ident(RegistrySchema, "mailbox_reader")).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, nil
+	}
+	var only []string // nil: everybody
+	if len(keys) > 0 {
+		only = keys
+	}
+	reg := &DB{pool: d.pool, schema: RegistrySchema, log: d.log}
+	tag, err := d.pool.Exec(ctx, reg.q(`DELETE FROM {s}.mailbox_reader WHERE number = $1 AND ($2::text[] IS NULL OR grantee = ANY ($2))`), number, only)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // BoundMailbox is the store key of the mailbox this index belongs to ("mailbox:<name>"), or "" when it belongs to none yet.

@@ -245,6 +245,9 @@ func scopeKey(sc model.Scope) string {
 	if sc.All {
 		return "*"
 	}
+	if sc.Whole { // all mail of the mailbox, as a person it is shared with: "w" starts no other key
+		return "w"
+	}
 	addrs := sc.Matchable()
 	slices.Sort(addrs)
 	var b strings.Builder

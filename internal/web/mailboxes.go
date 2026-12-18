@@ -45,12 +45,14 @@ func asOwnerOf(who access.Principal, m model.Message) access.Principal {
 	return who
 }
 
-// boxEntry is what the page needs of a mailbox of the register: its name, the address of its owner, and whether its index can
-// hold shares.
+// boxEntry is what the page needs of a mailbox of the register: its name, the address of its owner, whether its index can
+// hold shares, its mode, and the people the whole of it is shared with.
 type boxEntry struct {
-	name   string
-	owner  string
-	shares bool
+	name    string
+	owner   string
+	shares  bool
+	mode    string
+	readers []model.MailboxReader
 }
 
 // boxInfo describes the mailboxes of the register by number; nil on a page of one mailbox, or when the register cannot be
@@ -70,7 +72,7 @@ func (s *Server) boxInfo(ctx context.Context) map[int]boxEntry {
 		if name == "" {
 			name = b.Schema
 		}
-		out[b.Number] = boxEntry{name: name, owner: b.OwnerEmail, shares: b.Shares}
+		out[b.Number] = boxEntry{name: name, owner: b.OwnerEmail, shares: b.Shares, mode: b.Mode, readers: b.Readers}
 	}
 	return out
 }
@@ -87,7 +89,7 @@ func (s *Server) mailboxLabels(ctx context.Context, who access.Principal) map[in
 	labels := map[int]string{}
 	seen := 0
 	for n, b := range info {
-		if sc, ok := scope.Mailboxes[n]; ok && (sc.All || len(sc.Matchable()) > 0) {
+		if sc, ok := scope.Mailboxes[n]; ok && (sc.SeesAll() || len(sc.Matchable()) > 0) {
 			seen++
 		}
 		labels[n] = b.name

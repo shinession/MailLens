@@ -121,8 +121,21 @@ type Register interface {
 	Unshare(ctx context.Context, scope model.Scope, ids []int64, keys []string) (int64, error)
 	// SharesOf lists the shares of a message of a mailbox the scope owns.
 	SharesOf(ctx context.Context, scope model.Scope, id int64) ([]model.Share, error)
-	// SharedMails lists the shared messages of the mailboxes the scope owns, the most recently shared first.
-	SharedMails(ctx context.Context, scope model.Scope, limit int) ([]model.SharedMail, error)
+	// SharedMails lists the shared messages of the mailboxes the scope owns, the most recently shared first: the part of the
+	// query (a key, a text), and how many the whole list holds.
+	SharedMails(ctx context.Context, scope model.Scope, q model.SharedQuery) (model.SharedPage, error)
+	// SharedWithMe lists the messages of the other mailboxes that their owners shared with the scope (its keys), the same way.
+	SharedWithMe(ctx context.Context, scope model.Scope, q model.SharedQuery) (model.SharedPage, error)
+	// ShareCounts says how many messages of the mailboxes the scope owns are shared under every key, and how many at all.
+	ShareCounts(ctx context.Context, scope model.Scope) ([]model.ShareCount, int64, error)
+	// UnshareAll takes back every share under the keys in the mailboxes the scope owns.
+	UnshareAll(ctx context.Context, scope model.Scope, keys []string) (int64, error)
+
+	// ShareMailbox shares the whole mailbox with the number, which the scope must own (else store.ErrOwnerOnly), with the
+	// people whose addresses are the keys (pg.ErrTooManyReaders past model.MaxMailboxReaders); it returns how many are new.
+	ShareMailbox(ctx context.Context, scope model.Scope, number int, keys []string, by string) (int64, error)
+	// UnshareMailbox takes the whole mailbox back from the people, or from everybody when keys is empty.
+	UnshareMailbox(ctx context.Context, scope model.Scope, number int, keys []string) (int64, error)
 }
 
 // Accounts finds people in the account table (see Options.Accounts).
@@ -142,7 +155,7 @@ type Server struct {
 	mux    *http.ServeMux
 	static fs.FS
 
-	login, search, help *page
+	login, search, help, shares *page
 
 	office *officeKit
 	// notHere remembers the addresses of the owner that were found not to be this computer, so that the log says it once each
@@ -220,9 +233,15 @@ func (s *Server) routes() {
 	mux.Handle("GET "+b+"/api/status", s.guarded(s.apiStatus, false))
 	mux.Handle("GET "+b+"/api/folders", s.guarded(s.apiFolders, false))
 	mux.Handle("POST "+b+"/api/mailbox/{number}/mode", s.guarded(s.setMailboxMode, false))
+	mux.Handle("GET "+b+"/shares", s.guarded(s.sharesPage, true))
 	mux.Handle("GET "+b+"/api/shares", s.guarded(s.listShares, false))
 	mux.Handle("POST "+b+"/api/shares", s.guarded(s.addShares, false))
 	mux.Handle("POST "+b+"/api/shares/remove", s.guarded(s.removeShares, false))
+	mux.Handle("POST "+b+"/api/shares/remove-all", s.guarded(s.removeAllShares, false))
+	mux.Handle("GET "+b+"/api/shares/overview", s.guarded(s.sharesOverview, false))
+	mux.Handle("GET "+b+"/api/shares/with-me", s.guarded(s.sharedWithMe, false))
+	mux.Handle("POST "+b+"/api/mailbox/{number}/readers", s.guarded(s.addReaders, false))
+	mux.Handle("POST "+b+"/api/mailbox/{number}/readers/remove", s.guarded(s.removeReaders, false))
 	mux.Handle("GET "+b+"/api/people", s.guarded(s.findPeople, false))
 	// a download is a link that the browser follows: somebody without a session is sent to the login page and comes back
 	mux.Handle("GET "+b+"/attachment/{id}/{pos}", s.guarded(s.attachment, true))

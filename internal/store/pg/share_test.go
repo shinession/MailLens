@@ -143,16 +143,56 @@ func TestASharedMessageIsSeenByThePeopleItIsSharedWithOnly(t *testing.T) {
 	if _, err := f.m.SharesOf(ctx, f.scopeOf(t, una), f.gid("a2")); !errors.Is(err, store.ErrOwnerOnly) {
 		t.Errorf("the shares of a2 asked by una: %v", err)
 	}
-	list, err := f.m.SharedMails(ctx, owner, 10)
-	if err != nil || len(list) != 2 || list[0].ID != f.gid("a3") || list[1].ID != f.gid("a2") || list[0].Shares[0].Key != model.ShareEveryone ||
+	pg10, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Limit: 10})
+	list := pg10.Mails
+	if err != nil || len(list) != 2 || pg10.Total != 2 || list[0].ID != f.gid("a3") || list[1].ID != f.gid("a2") || list[0].Shares[0].Key != model.ShareEveryone ||
 		list[1].Subject != "Owner only widgets" || list[1].Mailbox != f.na {
-		t.Errorf("the shared mail of the owner: %+v %v", list, err)
+		t.Errorf("the shared mail of the owner: %+v %v", pg10, err)
 	}
-	if list, err := f.m.SharedMails(ctx, f.scopeOf(t, una), 10); err != nil || len(list) != 0 {
-		t.Errorf("una has shared nothing: %+v %v", list, err)
+	if p, err := f.m.SharedMails(ctx, f.scopeOf(t, una), model.SharedQuery{Limit: 10}); err != nil || len(p.Mails) != 0 || p.Total != 0 {
+		t.Errorf("una has shared nothing: %+v %v", p, err)
 	}
-	if list, err := f.m.SharedMails(ctx, owner, 1); err != nil || len(list) != 1 || list[0].ID != f.gid("a3") {
-		t.Errorf("the limit: %+v %v", list, err)
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Limit: 1}); err != nil || len(p.Mails) != 1 || p.Mails[0].ID != f.gid("a3") || p.Total != 2 {
+		t.Errorf("the limit: %+v %v", p, err)
+	}
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Limit: 1, Offset: 1}); err != nil || len(p.Mails) != 1 || p.Mails[0].ID != f.gid("a2") || p.Total != 2 {
+		t.Errorf("the second page: %+v %v", p, err)
+	}
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Limit: 10, Offset: 5}); err != nil || len(p.Mails) != 0 || p.Total != 2 {
+		t.Errorf("a page beyond the end: %+v %v", p, err)
+	}
+	// by key: a2 is shared with una (the list still names every share of it), a3 with everybody
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Key: " UNA@example.com", Limit: 10}); err != nil || len(p.Mails) != 1 || p.Mails[0].ID != f.gid("a2") || p.Total != 1 {
+		t.Errorf("the mail shared with una: %+v %v", p, err)
+	}
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Key: model.ShareEveryone, Limit: 10}); err != nil || len(p.Mails) != 1 || p.Mails[0].ID != f.gid("a3") {
+		t.Errorf("the mail shared with everybody: %+v %v", p, err)
+	}
+	if _, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Key: "no address", Limit: 10}); err == nil {
+		t.Error("a key that is no address was taken")
+	}
+	// by text: the subject or the sender; the characters of a pattern are text
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Text: "only WIDGETS", Limit: 10}); err != nil || len(p.Mails) != 1 || p.Mails[0].ID != f.gid("a2") {
+		t.Errorf("the mail by its subject: %+v %v", p, err)
+	}
+	if p, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Text: "%", Limit: 10}); err != nil || len(p.Mails) != 0 {
+		t.Errorf("a %% matched as a pattern: %+v %v", p, err)
+	}
+	counts, mails, err := f.m.ShareCounts(ctx, owner)
+	if err != nil || mails != 2 || len(counts) != 2 || counts[0] != (model.ShareCount{Key: model.ShareEveryone, Mails: 1}) || counts[1] != (model.ShareCount{Key: una, Mails: 1}) {
+		t.Errorf("the counts of the owner: %+v %d %v", counts, mails, err)
+	}
+	if counts, mails, err := f.m.ShareCounts(ctx, f.scopeOf(t, una)); err != nil || mails != 0 || len(counts) != 0 {
+		t.Errorf("the counts of una, who owns nothing that is shared: %+v %d %v", counts, mails, err)
+	}
+	// what una sees as shared with her: a2 (with her) and a3 (with everybody), each with the shares that are hers only
+	withMe, err := f.m.SharedWithMe(ctx, f.scopeOf(t, una), model.SharedQuery{Limit: 10})
+	if err != nil || withMe.Total != 2 || len(withMe.Mails) != 2 || withMe.Mails[0].ID != f.gid("a3") || withMe.Mails[1].ID != f.gid("a2") ||
+		len(withMe.Mails[0].Shares) != 1 || withMe.Mails[0].Shares[0].Key != model.ShareEveryone || len(withMe.Mails[1].Shares) != 1 || withMe.Mails[1].Shares[0].Key != una {
+		t.Errorf("shared with una: %+v %v", withMe, err)
+	}
+	if p, err := f.m.SharedWithMe(ctx, owner, model.SharedQuery{Limit: 10}); err != nil || p.Total != 0 {
+		t.Errorf("the owner's own shares are not shared with them: %+v %v", p, err)
 	}
 
 	// taking back: one person (the other one keeps it), then every share
@@ -209,7 +249,7 @@ func TestOnlyTheOwnerSharesAndARequestIsDoneWholeOrNotAtAll(t *testing.T) {
 			t.Errorf("%s: shared", name)
 		}
 	}
-	if list, err := f.m.SharedMails(ctx, owner, 10); err != nil || len(list) != 0 {
+	if list, err := f.m.SharedMails(ctx, owner, model.SharedQuery{Limit: 10}); err != nil || len(list.Mails) != 0 || list.Total != 0 {
 		t.Errorf("a refused request shared something: %+v %v", list, err)
 	}
 	// a message that is gone counts as none

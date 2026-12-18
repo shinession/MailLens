@@ -144,7 +144,7 @@ func TestEveryFileThePagesLoadIsServed(t *testing.T) {
 var (
 	keyInTemplate = regexp.MustCompile(`\.T "([a-z_.]+)"`)
 	tourInPage    = regexp.MustCompile(`\.Tour "([a-z_.]+)"`)
-	keyInScript   = regexp.MustCompile(`'((?:ui|login|search|msg|status)\.[a-z_]+)'`)
+	keyInScript   = regexp.MustCompile(`'((?:ui|login|search|msg|status|share)\.[a-z_]+)'`)
 )
 
 func TestEveryTextTheFilesAskForIsInTheCatalogInBothLanguages(t *testing.T) {
@@ -158,7 +158,7 @@ func TestEveryTextTheFilesAskForIsInTheCatalogInBothLanguages(t *testing.T) {
 		}
 	}
 	templates, _ := fs.Glob(embedded, "templates/*.html")
-	if len(templates) != 4 {
+	if len(templates) != 5 {
 		t.Fatalf("templates: %v", templates)
 	}
 	for _, f := range templates {
@@ -173,7 +173,8 @@ func TestEveryTextTheFilesAskForIsInTheCatalogInBothLanguages(t *testing.T) {
 	}
 	// the script of a page may only ask for what the server sends to that page
 	sent := map[string][]string{
-		"static/search.js": {"ui.", "search.", "msg.", "status."},
+		"static/search.js": {"ui.", "search.", "msg.", "status.", "share."},
+		"static/shares.js": {"ui.", "share.", "search.no_subject", "search.error", "status.mode_"},
 		"static/login.js":  {"ui.", "login."},
 		"static/shell.js":  {"ui."},
 		"static/tour.js":   {"ui."},

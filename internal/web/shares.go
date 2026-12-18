@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -142,29 +143,10 @@ func (s *Server) addShares(w http.ResponseWriter, r *http.Request, who access.Pr
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	if len(named) > 0 {
-		if s.opt.Accounts == nil {
-			apiError(w, r, http.StatusBadRequest, "bad_request", "err.share_people_off")
-			return
-		}
-		found, err := s.opt.Accounts.PeopleByEmail(ctx, named)
-		if err != nil {
-			s.fail(w, r, who, "share: the accounts", err)
-			return
-		}
-		var unknown []string
-		for _, a := range named {
-			if p, ok := found[a]; !ok || !p.Activated {
-				unknown = append(unknown, a)
-			}
-		}
-		if len(unknown) > 0 { // the person typed them: they may read them back
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error": i18n.T(r.Context(), "err.share_unknown", i18n.P{"list": strings.Join(unknown, ", ")}), "code": "unknown_people", "unknown": unknown,
-			})
-			return
-		}
+	if !s.activePeople(ctx, w, r, who, named) {
+		return
 	}
+
 	messages, added, err := s.opt.Register.Share(ctx, who.Scope(), q.IDs, keys, who.EE)
 	if err != nil {
 		s.shareFailed(w, r, who, "share", err)
@@ -202,23 +184,69 @@ func (s *Server) removeShares(w http.ResponseWriter, r *http.Request, who access
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
 }
 
-// maxSharedListed is how many shared messages the list of the shares shows.
-const maxSharedListed = 500
+// The lists of shared messages come in parts: at most maxSharedPart messages a part, and no part that starts past
+// maxSharedOffset (the page of the shares is for managing them, not a second search).
+const (
+	maxSharedPart   = 100
+	maxSharedOffset = 10000
+)
 
-// listShares lists the shared messages of the person's mailboxes, the most recently shared first.
+// sharedQueryOf reads the part of a list of shared messages that a request asks for: key (an address, or * for everybody;
+// only for the shares of the owner), q (a text of the subject or the sender), offset and limit. ok is false when the
+// request is not one, which is answered.
+func sharedQueryOf(w http.ResponseWriter, r *http.Request) (model.SharedQuery, bool) {
+	v := r.URL.Query()
+	q := model.SharedQuery{Text: strings.TrimSpace(v.Get("q")), Limit: 50}
+	if utf8.RuneCountInString(q.Text) > maxFieldChars {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.filter_too_long")
+		return q, false
+	}
+	if k := strings.TrimSpace(v.Get("key")); k != "" {
+		key, ok := model.ShareKey(k)
+		if !ok {
+			apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_share")
+			return q, false
+		}
+		q.Key = key
+	}
+	for _, x := range []struct {
+		name     string
+		to       *int
+		min, max int
+	}{{"offset", &q.Offset, 0, maxSharedOffset}, {"limit", &q.Limit, 1, maxSharedPart}} {
+		s := v.Get(x.name)
+		if s == "" {
+			continue
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil || n < x.min || n > x.max {
+			apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_request")
+			return q, false
+		}
+		*x.to = n
+	}
+	return q, true
+}
+
+// listShares lists the shared messages of the person's mailboxes, the most recently shared first: the part the request
+// asks for (sharedQueryOf), and how many there are.
 func (s *Server) listShares(w http.ResponseWriter, r *http.Request, who access.Principal) {
 	if !s.sharesAllowed(w, r, who) {
 		return
 	}
+	q, ok := sharedQueryOf(w, r)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	mails, err := s.opt.Register.SharedMails(ctx, who.Scope(), maxSharedListed)
+	part, err := s.opt.Register.SharedMails(ctx, who.Scope(), q)
 	if err != nil {
 		s.fail(w, r, who, "shares", err)
 		return
 	}
 	var all []model.Share
-	for _, m := range mails {
+	for _, m := range part.Mails {
 		all = append(all, m.Shares...)
 	}
 	people := s.sharePeople(ctx, who, all)
@@ -229,14 +257,107 @@ func (s *Server) listShares(w http.ResponseWriter, r *http.Request, who access.P
 			names[b.Number] = b.Name
 		}
 	}
-	out := make([]sharedMailDTO, 0, len(mails))
-	for _, m := range mails {
+	out := make([]sharedMailDTO, 0, len(part.Mails))
+	for _, m := range part.Mails {
 		out = append(out, sharedMailDTO{
 			ID: m.ID, Subject: m.Subject, SenderName: m.SenderName, SenderEmail: m.SenderEmail, ReceivedAt: rfc3339(m.ReceivedAt),
 			Mailbox: names[m.Mailbox], Shares: shareDTOs(m.Shares, people),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mails": out, "limit": maxSharedListed})
+	writeJSON(w, http.StatusOK, map[string]any{"mails": out, "total": part.Total, "offset": q.Offset, "limit": q.Limit})
+}
+
+// peopleRequest is the body of a request about people rather than messages: the addresses of named people and everybody who
+// signs in, or all of them (All: every person a whole mailbox is shared with).
+type peopleRequest struct {
+	To       []string `json:"to"`
+	Everyone bool     `json:"everyone"`
+	All      bool     `json:"all"`
+}
+
+// keys are the keys of the request in their stored form; named are the addresses alone. ok is false when an address is not
+// one, or when there are too many.
+func (q peopleRequest) keys() (keys, named []string, ok bool) {
+	if len(q.To) > model.MaxShareKeys {
+		return nil, nil, false
+	}
+	for _, a := range q.To {
+		k, valid := model.ShareKey(a)
+		if !valid || k == model.ShareEveryone {
+			return nil, nil, false
+		}
+		if !slices.Contains(named, k) {
+			named = append(named, k)
+		}
+	}
+	keys = slices.Clone(named)
+	if q.Everyone {
+		keys = append(keys, model.ShareEveryone)
+	}
+	return keys, named, true
+}
+
+func readPeopleRequest(w http.ResponseWriter, r *http.Request) (peopleRequest, error) {
+	var q peopleRequest
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxShareBody)).Decode(&q)
+	return q, err
+}
+
+// removeAllShares takes back every single message of the person's mailboxes that is shared with the people (or everybody)
+// of the request: all that is shared with them in one go. It needs at least one of them.
+func (s *Server) removeAllShares(w http.ResponseWriter, r *http.Request, who access.Principal) {
+	if !s.scriptRequest(w, r) {
+		return
+	}
+	q, decodeErr := readPeopleRequest(w, r)
+	if !s.sharesAllowed(w, r, who) {
+		return
+	}
+	keys, named, ok := q.keys()
+	if decodeErr != nil || !ok || len(keys) == 0 {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.bad_share")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	removed, err := s.opt.Register.UnshareAll(ctx, who.Scope(), keys)
+	if err != nil {
+		s.shareFailed(w, r, who, "unshare all", err)
+		return
+	}
+	s.shareGen.Add(1)
+	s.log.Info("all shares of people were taken back on the page", "ee", who.EE, "people", len(named), "everyone", q.Everyone, "removed", removed)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
+}
+
+// activePeople checks that the named addresses are those of active accounts, which a share must go to. It answers and
+// returns false when they are not, or when they cannot be checked.
+func (s *Server) activePeople(ctx context.Context, w http.ResponseWriter, r *http.Request, who access.Principal, named []string) bool {
+	if len(named) == 0 {
+		return true
+	}
+	if s.opt.Accounts == nil {
+		apiError(w, r, http.StatusBadRequest, "bad_request", "err.share_people_off")
+		return false
+	}
+	found, err := s.opt.Accounts.PeopleByEmail(ctx, named)
+	if err != nil {
+		s.fail(w, r, who, "share: the accounts", err)
+		return false
+	}
+	var unknown []string
+	for _, a := range named {
+		if p, ok := found[a]; !ok || !p.Activated {
+			unknown = append(unknown, a)
+		}
+	}
+	if len(unknown) > 0 { // the person typed them: they may read them back
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": i18n.T(r.Context(), "err.share_unknown", i18n.P{"list": strings.Join(unknown, ", ")}), "code": "unknown_people", "unknown": unknown,
+		})
+		return false
+	}
+	return true
 }
 
 // sharePeople looks up the people behind the addresses of shares, for their names. A failure is logged and leaves the

@@ -69,6 +69,12 @@ func (s *Server) parsePages() error {
 	if s.help, err = mk(pageSpec{titleKey: "ui.help_title", helpHref: b + "/help", guide: true}, "help.html"); err != nil {
 		return err
 	}
+	if s.shares, err = mk(pageSpec{
+		titleKey: "share.page_title", styles: []string{b + "/static/search.css", b + "/static/shares.css"}, scripts: []string{b + "/static/shares.js"},
+		clientPrefixes: []string{"share.", "search.no_subject", "search.error", "status.mode_"}, helpHref: b + "/help#shares",
+	}, "shares.html"); err != nil {
+		return err
+	}
 	return nil
 }
 

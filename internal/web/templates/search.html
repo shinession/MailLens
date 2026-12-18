@@ -28,7 +28,7 @@
         </div>
       </div>
     </form>
-    {{if .Data.Shares}}<div class="ml-side-actions"><button id="open-shares" type="button" class="ml-btn ml-btn-small">{{.T "share.mine"}}</button></div>{{end}}
+    {{if .Data.Register}}<div class="ml-side-actions"><a id="open-shares" class="ml-btn ml-btn-small" href="{{.Base}}/shares">{{if .Data.Owner}}{{.T "share.mine"}}{{else}}{{.T "share.with_me_link"}}{{end}}</a></div>{{end}}
     {{if .Data.NoAddress}}<div class="ml-alert warn ml-notice" role="alert">{{if .Data.Register}}{{.T "search.no_address_register"}}{{else}}{{.T "search.no_address"}}{{end}}</div>{{end}}
   </aside>
 
@@ -86,11 +86,6 @@
     <button type="button" id="share-cancel" class="ml-btn ml-btn-small">{{.T "share.cancel"}}</button>
     <button type="button" id="share-ok" class="ml-btn ml-btn-small ml-btn-primary">{{.T "share.ok"}}</button>
   </div>
-</dialog>
-<dialog id="shares-dialog" class="ml-shares-dialog" aria-labelledby="shares-title">
-  <h3 id="shares-title">{{.T "share.mine_title"}}</h3>
-  <div class="dlg-body"><p id="shares-summary" class="muted" role="status"></p><ul id="shares-list" class="ml-shares"></ul></div>
-  <div class="dlg-actions"><button type="button" id="close-shares" class="ml-btn ml-btn-small">{{.T "ui.close"}}</button></div>
 </dialog>
 {{end}}
 

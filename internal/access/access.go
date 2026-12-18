@@ -12,8 +12,9 @@
 // On a page that shows the mailboxes of the register of its database (Resolver.Mailboxes is set), the same is decided for
 // every mailbox: its owner (the account whose address is the owner_email of the mailbox) sees all of it; everybody else
 // sees the mail they are part of when the mailbox is shared, and none of it when it is private, and in either mode the
-// single messages that the owner shared with them or with everybody who signs in. A person is the administrator of the
-// page when they own at least one of the mailboxes.
+// single messages that the owner shared with them or with everybody who signs in, and all of it when the owner shared the
+// whole mailbox with them (but still not what only the owner sees). A person is the administrator of the page when they
+// own at least one of the mailboxes.
 package access
 
 import (
@@ -126,6 +127,8 @@ func (r *Resolver) Resolve(ctx context.Context, ee string) (Principal, error) {
 		if b.Shares { // the messages the owner shared with the person, or with everybody
 			sc.Shared = model.ShareKeysOf(a.Email)
 		}
+		// the whole mailbox, when its owner shared it with the person: all of its mail, but not what only the owner sees
+		sc.Whole = b.HasReader(a.Email)
 		p.Mailboxes[b.Number] = sc
 	}
 	return p, nil

@@ -139,15 +139,25 @@ func AddressesOf(senderEmail string, rs []Recipient) Addresses {
 // Scope says which mail somebody may see: all of it (the owner of the mailbox), or only the mail whose people include
 // one of the addresses. On a page that shows the mailboxes of a register (several mailboxes, one schema each), Mailboxes
 // holds the scope in each mailbox by its number, and All and Addrs are not used: a mailbox that is not in it shows nothing.
-// A scope in a mailbox of a register also lets through the mail its owner shared with the person (Shared).
+// A scope in a mailbox of a register also lets through the mail its owner shared with the person (Shared), and all of it
+// when its owner shared the whole mailbox with them (Whole).
 type Scope struct {
 	All   bool
 	Addrs []string // lower case addresses, used when All is false
 	// Shared are the keys of the shares that let mail through as well (see Share): the address of the person and
 	// ShareEveryone. Only a scope in a mailbox of a register that can hold shares has them.
-	Shared    []string
+	Shared []string
+	// Whole lets all mail of a mailbox of a register through, the mail that comes later as well, for a person its owner
+	// shared the whole mailbox with (see MailboxReader). It is not All: All is the owner, who alone sees what only the owner
+	// sees of a message (its Bcc list, its read state), the state of the index, and may share. Only a scope in a mailbox
+	// of a register has it.
+	Whole     bool
 	Mailboxes map[int]Scope // the scope in each mailbox of a register, by number; nil on a page of one mailbox
 }
+
+// SeesAll reports whether the scope lets all mail of its mailbox through: the owner's, or the one of a person the owner
+// shared the whole mailbox with.
+func (s Scope) SeesAll() bool { return s.All || s.Whole }
 
 // ShareEveryone is the key of a share with everybody who signs in.
 const ShareEveryone = "*"
@@ -210,6 +220,38 @@ const (
 	MaxShareKeys     = 50
 )
 
+// SharedQuery picks a part of a list of shared messages: those shared under Key (an address, or ShareEveryone; empty: under
+// any key), whose subject or sender holds Text (empty: any), from Offset on, at most Limit of them.
+type SharedQuery struct {
+	Key    string
+	Text   string
+	Offset int
+	Limit  int
+}
+
+// SharedPage is a part of a list of shared messages, and how many the whole list holds.
+type SharedPage struct {
+	Mails []SharedMail
+	Total int64
+}
+
+// ShareCount is how many messages are shared under a key (an address, or ShareEveryone).
+type ShareCount struct {
+	Key   string
+	Mails int64
+}
+
+// MailboxReader is a person the owner of a mailbox of a register shared the whole mailbox with: they see all of its mail,
+// the mail that comes later as well (Scope.Whole), but nothing that only the owner sees, and they cannot share it on.
+type MailboxReader struct {
+	Key string    // the lower case address of the person
+	By  string    // the employee code of the person who shared it
+	At  time.Time // when
+}
+
+// MaxMailboxReaders is how many people the owner may share a mailbox with.
+const MaxMailboxReaders = 50
+
 // AllMail is the scope of the owner of the mailbox.
 func AllMail() Scope { return Scope{All: true} }
 
@@ -239,7 +281,7 @@ func (s Scope) Nothing() bool {
 		}
 		return true
 	}
-	return !s.All && len(s.Matchable()) == 0 && len(s.SharedKeys()) == 0
+	return !s.SeesAll() && len(s.Matchable()) == 0 && len(s.SharedKeys()) == 0
 }
 
 // Owns says whether the scope is all mail of the mailbox with the number: on a page of one mailbox (number 0) that is
@@ -271,9 +313,26 @@ type Mailbox struct {
 	// Shares says that its index can hold shares of single messages (schema version 6 or later). A page reads it from the
 	// index, not from the register.
 	Shares bool
-	SeenAt time.Time
-	ModeBy string // the employee code that set the mode last; empty while it is the mode it was registered with
-	ModeAt time.Time
+	// Readers are the people the owner shared the whole mailbox with, by address.
+	Readers []MailboxReader
+	SeenAt  time.Time
+	ModeBy  string // the employee code that set the mode last; empty while it is the mode it was registered with
+	ModeAt  time.Time
+}
+
+// HasReader says whether the owner shared the whole mailbox with the person with the address. A text that is not an
+// address never matches.
+func (b Mailbox) HasReader(addr string) bool {
+	k, ok := ShareKey(addr)
+	if !ok || k == ShareEveryone {
+		return false
+	}
+	for _, r := range b.Readers {
+		if r.Key == k {
+			return true
+		}
+	}
+	return false
 }
 
 // MaxMailbox is the highest number of a mailbox of a register.

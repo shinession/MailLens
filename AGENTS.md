@@ -275,6 +275,10 @@ Measured against a real mailbox (counts only: no name, address or text): of 2,22
 
 (1) The condition of a share is `m.id = ANY (ARRAY (SELECT message_id FROM share WHERE grantee = ANY ($keys)))`: the ARRAY of a subquery that does not depend on the row is an init plan, read once per statement, also inside the `NOT EXISTS` of the copies; an `EXISTS` per row instead would look into the table of the shares for every message of the mailbox (three mailboxes of 70,000 invented messages: 4 to 43 ms a page with shares, 2 to 15 ms without). (2) With the keys every signed-in person can see something of every mailbox that holds shares: `Scope.Nothing` is false for them, so "a person sees more than one mailbox" for the label "Mailbox: …" counts the mailboxes where the person sees all or the mail they are part of (`mailboxLabels`), not the ones where they could see a share; a shared result says "Shared by …" instead. (3) The keys must only reach an index that has the table: the resolver gives none for a mailbox whose `Shares` is false, and `Multi.branches` and `Multi.route` take them away again, as the register is read at two moments (a statement on a missing table fails the whole search). (4) Whether a result is shared is a column of the `LATERAL` description of the page (`pageRowsOf` with `sharedCol`), never of the union, or every message of the union would look into the table. (5) `cleanKeys` refuses a whole request with one bad key: it is not filtered, so that a typo never shares with fewer people than the owner thinks.
 
+### 10.38 A whole mailbox: Whole is not All
+
+`model.Scope.Whole` (a person the owner shared the whole mailbox with) lets all mail through and nothing more: `All` alone means the owner. Every check of ownership (`Scope.Owns`, `Message.Own`, `branch.own`, `Status`, `shareTargets`, the Bcc list, the read state, Open in Outlook) must keep looking at `All`; every condition of visibility must use `Scope.SeesAll()`. Forgetting `Whole` in a check of ownership is safe; using `SeesAll` there would give a reader the owner's rights. The cache key of such a scope is `w` (`scopeKey`): two scopes that see different mail must never share a key. The people are rows of the register (`mailbox_reader`), so a change must empty the cache of the register (`Multi.Refresh`) and bump `shareGen`, or the page keeps the old answer for 30 seconds.
+
 ---
 
 # 中文
@@ -545,3 +549,7 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的副本�
 ### 10.37 分享：范围、查询规划器、标签
 
 （1）分享的条件是 `m.id = ANY (ARRAY (SELECT message_id FROM share WHERE grantee = ANY ($keys)))`：不依赖行的子查询的 ARRAY 是 init plan，每条语句只读一次，在去副本的 `NOT EXISTS` 里也是；如果改成每行一个 `EXISTS`，邮箱里的每封邮件都要查一次分享表（三个邮箱共 7 万封编造邮件：带分享一页 4 到 43 毫秒，不带分享 2 到 15 毫秒）。（2）有了这些对象，每个登录的人在每个有分享表的邮箱里都可能看到东西：对他们来说 `Scope.Nothing` 是 false，所以"一个人能看到不止一个邮箱"（决定"邮箱：……"标签）数的是这个人能看到全部或与自己相关的邮件的邮箱（`mailboxLabels`），不是可能看到分享的邮箱；分享来的结果改标"共享自 ……"。（3）对象只能到达有这张表的索引：解析器不给 `Shares` 为 false 的邮箱对象，`Multi.branches` 和 `Multi.route` 还会再去掉一次，因为登记表是在两个时刻读的（对不存在的表的语句会让整个搜索失败）。（4）结果是否已分享是一页的 `LATERAL` 描述里的一列（`pageRowsOf` 加 `sharedCol`），绝不放进并集，否则并集里的每封邮件都要查这张表。（5）`cleanKeys` 遇到一个坏的对象就拒绝整个请求：不是把它过滤掉，免得一个笔误让分享的人比所有者以为的少。
+
+### 10.38 整个邮箱：Whole 不是 All
+
+`model.Scope.Whole`（所有者把整个邮箱分享给的人）只是让全部邮件通过，别的都没有：只有 `All` 表示所有者。每个所有权检查（`Scope.Owns`、`Message.Own`、`branch.own`、`Status`、`shareTargets`、密送名单、已读状态、在 Outlook 中打开）必须继续看 `All`；每个可见性条件必须用 `Scope.SeesAll()`。在所有权检查里忘了 `Whole` 是安全的；在那里用 `SeesAll` 会把所有者的权限交给只读的人。这种范围的缓存键是 `w`（`scopeKey`）：看到不同邮件的两个范围绝不能共用一个键。这些人是登记表（`mailbox_reader`）的行，所以修改后必须清空登记表的缓存（`Multi.Refresh`）并增加 `shareGen`，否则页面会把旧答案保留 30 秒。

@@ -502,6 +502,17 @@ func TestScopeKeysNeverCollide(t *testing.T) {
 	if scopeKey(model.Scope{Addrs: []string{"a@example.com", "b@example.com;"}}) != scopeKey(model.MailOf("a@example.com")) {
 		t.Error("what cannot match is not part of the scope")
 	}
+	// a person a whole mailbox is shared with sees all of it: never the key of the same person without it, nor the owner's
+	reader := model.Scope{Addrs: []string{"a@example.com"}, Shared: model.ShareKeysOf("a@example.com"), Whole: true}
+	plain := reader
+	plain.Whole = false
+	if k := scopeKey(reader); k == scopeKey(plain) || k == scopeKey(model.AllMail()) {
+		t.Errorf("a reader of the whole mailbox shares the key %q", k)
+	}
+	inRegister := func(sc model.Scope) model.Scope { return model.Scope{Mailboxes: map[int]model.Scope{1: sc}} }
+	if scopeKey(inRegister(reader)) == scopeKey(inRegister(plain)) {
+		t.Error("in a register a reader of the whole mailbox shares the key of the same person without it")
+	}
 }
 
 // The state of the whole index is asked for the scope of the owner, and only the owner's page asks.
