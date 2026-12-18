@@ -49,6 +49,19 @@ var registryMigrations = [][]string{
 			PRIMARY KEY (number, grantee)
 		)`,
 	},
+	{ // 3: the clients of maillens that sync a mailbox through a page (docs/client.md): a sign-in each, kept as the SHA-256
+		// of its token; seen_at is the last time the client used it (a token not used for clients.token_days ends)
+		`CREATE TABLE IF NOT EXISTS {s}.client (
+			id         bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			token_hash bytea       NOT NULL UNIQUE,
+			ee         text        NOT NULL,
+			host       text        NOT NULL DEFAULT '',
+			version    text        NOT NULL DEFAULT '',
+			created_at timestamptz NOT NULL DEFAULT now(),
+			seen_at    timestamptz NOT NULL DEFAULT now(),
+			revoked_at timestamptz
+		)`,
+	},
 }
 
 // Registration is what a maillens says about the mailbox of its index when it registers it.

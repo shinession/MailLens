@@ -8,6 +8,8 @@
 
     maillens.exe
     config\maillens.example.json     (copy it to config\maillens.json on the target machine and edit it)
+config\client.example.json       (for the computers of people who sync with the client: copy it to config\client.json with
+                                 the address of the page, and do not give them a config\maillens.json)
     README.md, VERSION, docs\          (without what only stays in the repository: the logo options that were not chosen,
                                       docs\logo-alternatives.md and docs\logo-alternatives\)
     BUILDINFO.txt                    (version, commit, build date, Go version and the SHA256 of the program)
@@ -99,6 +101,7 @@ if ($reported -ne "maillens $Version") { throw "the program says '$reported', ex
 
 # the files that go with it
 Copy-Item -LiteralPath (Join-Path $root 'config\maillens.example.json') -Destination (Join-Path $pkg 'config')
+Copy-Item -LiteralPath (Join-Path $root 'config\client.example.json') -Destination (Join-Path $pkg 'config')
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $pkg
 Copy-Item -LiteralPath (Join-Path $root 'VERSION') -Destination $pkg
 # the documentation, except what only stays in the repository (the logo options that were not chosen)

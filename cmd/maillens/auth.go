@@ -22,8 +22,10 @@ type authStack struct {
 	Service *auth.Service
 	// People tells who is behind an e-mail address (for the photos of the people of a message, and the names of the people a
 	// mail is shared with) and finds people to share a mail with, from the same table.
-	People  *accounts.Directory
-	closers []func()
+	People *accounts.Directory
+	// Resolver says who an employee code is and what they may see (the clients of maillens ask it for every request).
+	Resolver *access.Resolver
+	closers  []func()
 }
 
 // Close releases the connections.
@@ -66,11 +68,12 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, boxes a
 	}
 	stack.closers = append(stack.closers, stores.Close)
 
+	resolver := &access.Resolver{Users: users, OwnerEmail: a.OwnerEmail, Mailboxes: boxes}
 	set := auth.Settings{
 		BasePath:         cfg.Web.BasePath,
 		SessionTTL:       time.Duration(a.SessionHours) * time.Hour,
 		Log:              log,
-		Authorizer:       &access.Resolver{Users: users, OwnerEmail: a.OwnerEmail, Mailboxes: boxes},
+		Authorizer:       resolver,
 		Directory:        auth.NewDashDirectory(dashapi.New(a.DashAPIURL, a.DashAPISalt, 5*time.Second)),
 		PasswordLogin:    a.PasswordLogin,
 		SSORequireSameIP: a.SSORequireSameIP,
@@ -88,6 +91,7 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, boxes a
 	}
 	stack.Service = auth.NewService(set)
 	stack.People = users
+	stack.Resolver = resolver
 	log.Info("the sign-in is on", "password", a.PasswordLogin, "windows_sso", a.SSOServer != "", "sso_key", a.SSOKey != "", "sessions_in_redis", stores.Shared,
 		"session_hours", a.SessionHours, "base_path", cfg.Web.BasePath)
 	return stack, nil

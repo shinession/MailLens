@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>MailLens</title>
+  <!-- The program icon: the blue tile with the envelope loupe. scripts/genicon draws the same numbers into maillens.exe. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4177f7"/>
+      <stop offset="1" stop-color="#1c46b6"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#tile)"/>
+  <path d="M91 79L106 94" fill="none" stroke="#ffc53d" stroke-width="21" stroke-linecap="round"/>
+  <rect x="16" y="26" width="76" height="54" rx="13" fill="#fff" fill-opacity=".24"/>
+  <rect x="16" y="26" width="76" height="54" rx="13" fill="none" stroke="#fff" stroke-width="13"/>
+  <path d="M34 47L54 63L74 47" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

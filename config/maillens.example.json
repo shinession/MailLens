@@ -114,5 +114,13 @@
     "name": "",
     "mode": "shared",
     "attachments_path": ""
+  },
+  "clients": {
+    "enabled": false,
+    "allowed": [],
+    "attachments_dir": "",
+    "max_upload_mb": 100,
+    "token_days": 90,
+    "schema_prefix": "ml_"
   }
 }

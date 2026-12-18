@@ -17,6 +17,7 @@ import (
 	"maillens/internal/config"
 	"maillens/internal/engine"
 	"maillens/internal/hook"
+	"maillens/internal/ingest"
 	"maillens/internal/logx"
 	"maillens/internal/model"
 	"maillens/internal/selfupdate"
@@ -387,6 +388,22 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		opt.Auth = stack.Service
 		opt.People = stack.People
 		opt.Accounts = stack.People // the people a mail can be shared with (a page of a register)
+		// the clients of maillens sync their mailboxes through this page (docs/client.md)
+		if cfg.Clients.Enabled {
+			if multi == nil {
+				log.Error("clients.enabled is on, but this page shows no register: the clients cannot sync through it (see the log above for why the mailbox was not registered)")
+			} else {
+				ing := ingest.New(ingest.Config{
+					BasePath: cfg.Web.BasePath, Home: db, Register: multi, Clients: cfg.Clients, Sync: cfg.Sync, Attach: cfg.Attachments,
+					Resolve: stack.Resolver.Resolve, Session: stack.Service.Principal,
+					Password: stack.Service.PasswordEnabled(), SSO: stack.Service.SSOEnabled(), Version: version.Version,
+					Program: func() (string, error) { return exe, exeErr }, Log: log,
+				})
+				defer ing.Close()
+				opt.Client = ing.Handler()
+				log.Info("the clients of maillens may sync through this page", "allowed", len(cfg.Clients.Allowed), "attachments_dir", cfg.Clients.AttachmentsDir != "")
+			}
+		}
 	}
 	var homeDir *attach.Dir
 	if cfg.Attachments.Dir != "" {

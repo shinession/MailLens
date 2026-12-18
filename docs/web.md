@@ -164,6 +164,8 @@ From 0.3.0 the owner of a mailbox of the register can share single messages of i
 
 From 0.3.1 the owner can also share a whole mailbox with named people (mailboxes.md, section 6): in either mode they see all of it, the mail that arrives later as well, and 4.2 applies to them as to anybody who is not the owner (they are no administrator of it and cannot share it on). The page `<base>/shares` lists what a person shares and what is shared with them; its changes (`POST <base>/api/mailbox/{number}/readers`, `.../readers/remove`, `POST <base>/api/shares/remove-all`) come from the script of the page and from the owner only, its lists (`GET <base>/api/shares/overview`, `GET <base>/api/shares/with-me`) are for every signed-in person, each seeing their own.
 
+From 0.3.2 a page with `clients.enabled` also answers the clients of maillens below `<base>/api/client/` ([client.md](client.md)): a client signs in like a browser (the same `/auth/login` and Windows sign-in, with their limits) and trades the session for a token of its own, which every later request carries instead of a cookie. The reverse proxy must let requests of `clients.max_upload_mb` through (nginx: `client_max_body_size`).
+
 ### 4.2 What somebody who is not the administrator does not get
 
 - **Not the Bcc list.** They see their own address in it when they were in it, and nobody else's. The `bcc` of a message they were not in is empty.
@@ -439,6 +441,8 @@ server {
 从 0.3.0 起，登记表里邮箱的所有者可以把邮箱里的单封邮件分享给指定的人或所有登录的人（[mailboxes.md](mailboxes.md) 第 5 节）：无论哪种模式，被分享的人都能看到这封邮件，就像他参与了它一样（分享给所有人时，没有地址的账号也能看到），并标着"共享自 ……"；4.2 对他们的适用方式与对其他非所有者一样。分享和取消分享的请求（`POST <base>/api/shares`、`POST <base>/api/shares/remove`）只能来自页面自己的脚本，并且只能由请求里每封邮件所在邮箱的所有者发出；分享列表（`GET <base>/api/shares`）和可分享对象（`GET <base>/api/people?q=`，有地址的有效账号）只给所有者。
 
 从 0.3.1 起，所有者还可以把整个邮箱分享给指定的人（mailboxes.md 第 6 节）：无论哪种模式，他们都能看到其中全部邮件，包括以后收到的；4.2 对他们的适用方式与对其他非所有者一样（他们不是这个邮箱的管理员，也不能再分享）。`<base>/shares` 页列出一个人分享出去的和分享给他的；这一页的修改请求（`POST <base>/api/mailbox/{number}/readers`、`.../readers/remove`、`POST <base>/api/shares/remove-all`）只能来自页面自己的脚本、只能由所有者发出，它的列表（`GET <base>/api/shares/overview`、`GET <base>/api/shares/with-me`）每个登录的人都能读，各自只看到自己的。
+
+从 0.3.2 起，开启了 `clients.enabled` 的网页还在 `<base>/api/client/` 下回应 maillens 的客户端（[client.md](client.md)）：客户端像浏览器一样登录（同样的 `/auth/login` 和 Windows 登录，带着它们的限制），再用会话换一个自己的令牌，以后的请求都带令牌而不是 cookie。反向代理必须放行 `clients.max_upload_mb` 大小的请求（nginx：`client_max_body_size`）。
 
 ### 4.2 不是管理员的人得不到什么
 

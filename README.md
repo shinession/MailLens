@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.3.1** (see `VERSION`).
+Current version: **0.3.2** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -130,6 +130,11 @@ Current version: **0.3.1** (see `VERSION`).
   - 37 changes of the new code taken in turn: 35 made a test fail (two had first been written wrongly, three first survived and got a test: the whole mailbox of an older index, everybody first in the counts, the cache key of a reader); 2 did not, as expected, each because a second check stays (the key of everybody refused again by the register and the page, the counter of the caches beside a key that changes anyway);
   - the built `maillens.exe` against a scratch PostgreSQL, a table of invented accounts and a stand-in of the Dash API, with a page with a sign-in and a "personal computer" (46 of 46 checks, three runs): every step above through the page, the mail that arrives later, a mail in both mailboxes shown once, what is shared with everybody that stays when the whole mailbox is taken back; in Edge, light and dark, Chinese and English: the page of the shares of an owner, the dialog with a person found, the list filtered by a person and a share taken back from it, a reader taken back with the × of the chip, the mode changed there, the page of a person who owns nothing and a subject that opens the mail on the search page, no error in the pages.
 - **Not verified for 0.3.1:** the real servers and accounts; a page of 0.3.0 and one of 0.3.1 on the same database (the older page shows the people of a whole mailbox nothing of it). What is listed under "Not verified for 0.3.0" and older, and is not named above, still holds.
+- **Verified for 0.3.2 (2026-12-18):** the client ([docs/client.md](docs/client.md)):
+  - `gofmt`, `go vet` and `go test -p 1 ./...` with a scratch PostgreSQL 18.7: the engine syncing through the interface of the page with an Outlook of a JSON file (two runs: new, changed and deleted mail, recipients, HTML, an attachment uploaded once and found again by its MD5), the lock as a lease (a second client waits, a write without the lease and the lease of another person's index are refused, a lease that runs out ends and the next lock takes over at once), a mailbox that is not the one of the index, a message that is gone; the sign-in (a session traded for a token only with the header of a client; nobody, somebody not allowed, a made-up, revoked, unused-for-too-long token, an account that is off or has no address, clients off); the set up (bad modes and places, a folder for the pages only as a share, the mode changed, the owner and the computer in the register); uploads (only under the lease, only the file the uid names, the limit); the program of the page with its SHA-256; the app (sign-in with a password and with Windows, refusals in the language of the window, the token kept with DPAPI, the session ended, the set up, the stores asked of Outlook, the start with Windows on and off, sync now, a token the page takes back, sign-out); the page of the window (the secret, the header, the Host); the update (only to a newer version, a program of another version, SHA-256 or length refused and left nowhere, the swap, the clean up);
+  - 36 changes of the new code taken in turn: 33 made a test fail (nine had first been written so that they did not compile, two first survived and got a test or a corrected test: an account without an address, the Host of the page of the window); 3 did not, as expected: a second check of the size of an upload, a second check of a download that was cut off, and an upload of a file the page holds already (it only costs time);
+  - the built programs (a test build that reads Outlook from a JSON file) against a scratch PostgreSQL, a table of invented accounts and a stand-in of the Dash API: a page with clients, and the client started with `client -ui-only` and driven in Edge (23 of 23 checks, three runs): the window at the sign-in with the page of `config\client.json`, a wrong password, somebody not allowed, the set up with the name of the Outlook mailbox and its data files, the sync (the schema made and registered as the person's, private, the attachment uploaded and downloaded from the page, nobody else sees it), sync now, the settings, English and Chinese, the page restarted at 0.3.3 and the client following it (downloaded, checked, swapped, started again, the register says 0.3.3), sign-out (the token taken back, the start with Windows off; a test entry of the registry was used), no subject or token in a log; the real WebView2 window opened by a double click without a config file, the icon of the notification area, a second start that ends at once.
+- **Not verified for 0.3.2:** the real servers, nginx in front of the interface, a real Outlook through the client (the engine is the one of `sync`, which was), the Windows sign-in from the client, the client on another computer and on Windows 10, an update when the folder of the program cannot be written, a person using the icon of the notification area (its menu was not driven by a test). What is listed under "Not verified for 0.3.1" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -161,6 +166,12 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.3.1
+
+1. Replace `maillens.exe` (with `update.enabled` the release does it). No index is migrated; the register gets the table `client` (register version 3) at the first start.
+2. **The client** ([docs/client.md](docs/client.md)): people can sync their own mailbox into the database without a config file and without a database password. On the page that they sync through: set `clients.enabled`, `clients.allowed` (their employee codes) and `clients.attachments_dir`, and let the reverse proxy take requests of `clients.max_upload_mb` (nginx: `client_max_body_size 110m;`). Hand them a folder with `maillens.exe` and `config\client.json` (from `config\client.example.json`, with the address of the page), without `config\maillens.json`: a double click opens the window.
+3. A page without the `clients` section changes nothing.
 
 ## Upgrading from 0.3.0
 
@@ -267,6 +278,7 @@ On the other machine: copy the folder (or unpack the zip), copy `config\maillens
 | `search <query>` | searches all mail from the command line (it runs on the computer of the mailbox owner, without a sign-in); flags: `-from`, `-since`, `-until`, `-folder`, `-attach`, `-sort relevance\|date`, `-n`, `-page` (its last line says the page, the number of pages and how many messages were found) |
 | `status` | what the index holds (messages, mailbox, attachments) and how the last sync went |
 | `version` | prints the version |
+| `client` | the client: a window that signs in to a page and keeps the mailbox of this computer's Outlook in sync through it, without a config file or a database password ([docs/client.md](docs/client.md)); `maillens.exe` started without arguments and without `config\maillens.json` is the client; flags: `-hidden` (in the notification area), `-ui-only` (no window: prints the address of its page) |
 
 Every command takes `-config <file>` (default: `config\maillens.json` next to the program, or one folder above it).
 
@@ -472,6 +484,10 @@ A key that is left out keeps its default. A key that this version does not know 
 | `mailbox.name` | empty | how the pages of the register call this mailbox ([docs/mailboxes.md](docs/mailboxes.md)); empty: its name in Outlook |
 | `mailbox.mode` | `shared` | who besides the owner sees the mail when the mailbox is registered the first time: `shared` (every signed-in person the mail they are part of) or `private` (nobody); later the owner changes it on the page |
 | `mailbox.attachments_path` | empty | the attachment folder as the other computers reach it (a share), for the pages of the register on other computers; empty: `attachments.dir` |
+| `clients.enabled` | `false` | the page accepts the clients of maillens ([docs/client.md](docs/client.md)); needs `auth.enabled` |
+| `clients.allowed` | `[]` | the employee codes that may sync a mailbox with the client |
+| `clients.attachments_dir` | empty | the folder of the attachments that clients upload (one folder per schema below it); relative to the folder above `config`; empty: clients keep none on the page |
+| `clients.max_upload_mb` / `clients.token_days` / `clients.schema_prefix` | `100` / `90` / `ml_` | the largest upload and request; the days a sign-in of a client lasts unused; the start of the schema of a person (then the employee code) |
 
 ## Troubleshooting
 
@@ -535,7 +551,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.3.1**（见 `VERSION`）。
+当前版本：**0.3.2**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -661,6 +677,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 依次对新代码做了 37 处修改：35 处让测试失败（两处一开始写错了，三处起初没有被发现，补了测试：旧索引的整个邮箱、计数里所有人排第一、读者的缓存键）；2 处没有，符合预期，因为每处都还有第二道检查（"所有人"这个对象会被登记表和页面再次拒绝，缓存计数器旁边的键本来就会变）；
   - 构建出的 `maillens.exe` 连接临时 PostgreSQL、一张编造账号的表和 Dash API 的替身，运行一个开启登录的页面和一台"个人电脑"（46 项检查全部通过，跑了三遍）：通过页面完成上面每一步，以后收到的邮件，两个邮箱里的同一封邮件只显示一次，整个邮箱收回后分享给所有人的邮件仍然可见；在 Edge 中浅色和深色、中文和英文：所有者的分享页，找到一个人的对话框，按人筛选的列表和从他收回一个分享，用名字旁边的 × 收回一个读者，在那里改模式，什么都不拥有的人的页面，点主题在搜索页打开邮件，页面没有错误。
 - **0.3.1 未验证：** 真实服务器和账号；同一个数据库上 0.3.0 和 0.3.1 的页面同时存在的情况（旧页面对整个邮箱的分享对象什么都不显示）。"0.3.0 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
+- **0.3.2 已验证（2026-12-18）：** 客户端（[docs/client.md](docs/client.md)）：
+  - `gofmt`、`go vet` 和 `go test -p 1 ./...`，使用临时 PostgreSQL 18.7：引擎用一个 JSON 文件模拟的 Outlook，通过网页的接口同步（两轮：新增、修改和删除的邮件、收件人、HTML、附件只上传一次、按 MD5 再次认出）；同步锁变成租约（第二个客户端等待，没有租约或拿别人索引的租约写入被拒绝，过期的租约结束，下一次加锁立即接手）；不是这个索引的邮箱；已经消失的邮件；登录（只有带客户端请求头时才能用会话换令牌；未登录、不被允许、伪造的、被收回的、太久没用的令牌，已停用或没有地址的账号，网页关闭客户端）；设置（错误的模式和位置、给网页的文件夹只能是共享路径、修改模式、登记表里的所有者和电脑）；上传（只能在租约下、只接受 uid 所指的文件、大小上限）；网页的程序及其 SHA-256；应用（密码和 Windows 登录、用窗口语言显示的拒绝原因、用 DPAPI 保存令牌、结束会话、设置、向 Outlook 要的数据文件、开机启动的开和关、立即同步、网页收回令牌、退出登录）；窗口页面（密钥、请求头、Host）；更新（只更新到更新的版本，版本、SHA-256 或长度不对的程序被拒绝且不留下，替换，清理）；
+  - 依次对新代码做了 36 处修改：33 处让测试失败（其中 9 处一开始写得编译不过，2 处起初没被发现，补了测试或改正了测试：没有地址的账号、窗口页面的 Host）；3 处没有，符合预期：上传大小的第二道检查、下载被截断的第二道检查，以及重复上传网页已有的文件（只多花时间）；
+  - 构建出的程序（一个从 JSON 文件读 Outlook 的测试构建）连接临时 PostgreSQL、一张编造账号的表和 Dash API 的替身：一个接受客户端的网页，客户端用 `client -ui-only` 启动并在 Edge 中操作（23 项检查全部通过，跑了三遍）：窗口打开时是登录页，带着 `config\client.json` 的网页地址；错误的密码；不被允许的人；带着 Outlook 邮箱名称和数据文件的设置；同步（schema 被创建并登记为本人、私有，附件上传后能从网页下载，别人看不到）；立即同步；设置；中英文；网页以 0.3.3 重启后客户端跟随更新（下载、检查、替换、重新启动，登记表显示 0.3.3）；退出登录（令牌被收回，开机启动关闭；用的是注册表里的测试项）；日志里没有主题和令牌；没有配置文件时双击打开真实的 WebView2 窗口、通知区域图标、第二次启动立即结束。
+- **0.3.2 未验证：** 真实服务器、接口前面的 nginx、通过客户端读真实的 Outlook（引擎就是 `sync` 用的那个，已经验证过）、从客户端做 Windows 登录、在另一台电脑和 Windows 10 上运行客户端、程序所在文件夹不能写入时的更新、有人使用通知区域图标（它的菜单没有用测试操作过）。"0.3.1 未验证"及更早的"未验证"里列出而这里没有提到的，仍然成立。
 
 ## 要求
 
@@ -692,6 +713,12 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.3.1 升级
+
+1. 替换 `maillens.exe`（开启了 `update.enabled` 时由发布自动完成）。没有索引迁移；登记表在第一次启动时增加 `client` 表（登记表版本 3）。
+2. **客户端**（[docs/client.md](docs/client.md)）：个人可以不用配置文件、不用数据库密码，把自己的邮箱同步进数据库。在他们通过的网页上：设置 `clients.enabled`、`clients.allowed`（他们的工号）和 `clients.attachments_dir`，并让反向代理放行 `clients.max_upload_mb` 大小的请求（nginx：`client_max_body_size 110m;`）。给他们一个文件夹，里面有 `maillens.exe` 和 `config\client.json`（从 `config\client.example.json` 复制，写上网页地址），不要放 `config\maillens.json`：双击就打开窗口。
+3. 没有 `clients` 一节的网页什么都不变。
 
 ## 从 0.3.0 升级
 
@@ -798,6 +825,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 | `search <查询>` | 在命令行搜索全部邮件（它在邮箱主人的电脑上运行，不需要登录）；参数：`-from`、`-since`、`-until`、`-folder`、`-attach`、`-sort relevance\|date`、`-n`、`-page`（最后一行会说明当前页、总页数和找到的邮件数） |
 | `status` | 索引里有什么（邮件、邮箱、附件），以及上次同步的情况 |
 | `version` | 打印版本 |
+| `client` | 客户端：一个窗口，登录网页并通过它让这台电脑 Outlook 的邮箱保持同步，不需要配置文件和数据库密码（[docs/client.md](docs/client.md)）；不带参数、旁边没有 `config\maillens.json` 时启动的 `maillens.exe` 就是客户端；参数：`-hidden`（在通知区域）、`-ui-only`（不显示窗口：打印它页面的地址） |
 
 每个命令都接受 `-config <文件>`（默认：程序旁边或上一级文件夹里的 `config\maillens.json`）。
 
@@ -1003,6 +1031,10 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 | `mailbox.name` | 空 | 登记表的页面上这个邮箱的名字（[docs/mailboxes.md](docs/mailboxes.md)）；空：Outlook 里的名字 |
 | `mailbox.mode` | `shared` | 邮箱第一次登记时，所有者以外谁能看到邮件：`shared`（每个登录的人看到与自己相关的邮件）或 `private`（谁也看不到）；之后由所有者在页面上修改 |
 | `mailbox.attachments_path` | 空 | 其他电脑访问附件文件夹的路径（共享文件夹），供其他电脑上登记表的页面使用；空：`attachments.dir` |
+| `clients.enabled` | `false` | 网页接受 maillens 的客户端（[docs/client.md](docs/client.md)）；需要 `auth.enabled` |
+| `clients.allowed` | `[]` | 可以用客户端同步邮箱的工号 |
+| `clients.attachments_dir` | 空 | 客户端上传的附件放在哪个文件夹（下面每个 schema 一个文件夹）；相对于 `config` 的上一级；空：客户端不能把附件存到网页 |
+| `clients.max_upload_mb` / `clients.token_days` / `clients.schema_prefix` | `100` / `90` / `ml_` | 上传和请求的上限；客户端的登录不用时能保持的天数；个人 schema 的开头（后接工号） |
 
 ## 故障排除
 

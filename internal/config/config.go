@@ -33,6 +33,7 @@ type Config struct {
 	Log         Log         `json:"log"`
 	Update      Update      `json:"update"`
 	Mailbox     Mailbox     `json:"mailbox"`
+	Clients     Clients     `json:"clients"`
 
 	Path    string `json:"-"` // the file the settings came from
 	BaseDir string `json:"-"` // relative paths in the settings are relative to this folder
@@ -237,6 +238,7 @@ func Default() Config {
 		Log:     Log{Dir: "logs", Level: "info"},
 		Update:  Update{IntervalMinutes: 5},
 		Mailbox: Mailbox{Mode: "shared"},
+		Clients: Clients{MaxUploadMB: 100, TokenDays: 90, SchemaPrefix: "ml_"},
 	}
 }
 
@@ -321,6 +323,7 @@ func parse(data []byte, path string) (*Config, error) {
 	cfg.normalizeWebAndAuth()
 	cfg.normalizeHooks()
 	cfg.normalizeUpdate()
+	cfg.normalizeClients()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -410,6 +413,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("log.level %q is not valid", c.Log.Level)
 	}
 	if err := c.validateMailbox(); err != nil {
+		return err
+	}
+	if err := c.validateClients(); err != nil {
 		return err
 	}
 	return c.validateUpdate()

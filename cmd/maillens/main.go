@@ -47,6 +47,9 @@ Commands:
              a new or empty schema, in one transaction; the attachment files stay where they are
   search     search from the command line
   status     show what the index holds and how the last sync went
+  client     the window that signs in to a MailLens page and keeps the mailbox of this computer's Outlook in sync through it,
+             without a config file or a database password (client -hidden: in the notification area); maillens.exe
+             started without arguments and without config\maillens.json is the client (docs/client.md)
   version    print the version
 
 Every command takes -config <file> (default: config\maillens.json next to the program).
@@ -57,6 +60,9 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
+		if clientMode() { // a double click on a maillens.exe without a config file: the client (docs/client.md)
+			return cmdClient(nil, stdout, stderr)
+		}
 		fmt.Fprintf(stderr, usage, version.Version)
 		return 2
 	}
@@ -92,6 +98,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdSearch(rest, stdout, stderr)
 	case "status":
 		return cmdStatus(rest, stdout, stderr)
+	case "client":
+		return cmdClient(rest, stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "unknown command %q\n\n", cmd)
 	fmt.Fprintf(stderr, usage, version.Version)

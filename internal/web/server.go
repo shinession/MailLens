@@ -100,6 +100,9 @@ type Options struct {
 	// Accounts finds people for the dialog of a share, checks that a share goes to an active account, and names the people a
 	// message is shared with (internal/accounts implements it). nil: a share can only go to everybody who signs in.
 	Accounts Accounts
+	// Client, when set, answers the interface of the client of maillens below <base>/api/client/ (internal/ingest): the clients
+	// that sync a mailbox through this page. It checks its own token; the guard of the page (the Host, the headers) applies.
+	Client http.Handler
 	// Now is the clock; tests only.
 	Now func() time.Time
 }
@@ -247,6 +250,9 @@ func (s *Server) routes() {
 	mux.Handle("GET "+b+"/attachment/{id}/{pos}", s.guarded(s.attachment, true))
 	// Office fetches its file without a session: the token in the address is the permission (office.go)
 	mux.HandleFunc("GET "+b+"/office/{token}/{name...}", s.officeFile)
+	if s.opt.Client != nil {
+		mux.Handle(b+"/api/client/", s.opt.Client)
+	}
 	if s.auth != nil {
 		s.auth.Mount(mux)
 	}

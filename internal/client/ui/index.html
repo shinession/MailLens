@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MailLens</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><span><i>Mail</i><b>Lens</b></span></div>
+  <div class="tools">
+    <div class="lang" role="group"><button type="button" data-lang="en">EN</button><button type="button" data-lang="zh">中文</button></div>
+    <button type="button" id="hide" class="link" data-t="hide"></button>
+  </div>
+</header>
+
+<main id="main">
+  <div id="update" class="note" hidden></div>
+
+  <!-- the address of the page -->
+  <section id="v-server" class="card" hidden>
+    <h1 data-t="server_title"></h1>
+    <p class="muted" data-t="server_text"></p>
+    <form id="f-server">
+      <label><span data-t="server_label"></span><input id="server" type="text" autocomplete="off" spellcheck="false" placeholder="http://server/maillens"></label>
+      <button type="submit" class="primary" data-t="connect"></button>
+    </form>
+  </section>
+
+  <!-- the sign-in -->
+  <section id="v-login" class="card" hidden>
+    <h1 data-t="login_title"></h1>
+    <p class="muted"><span data-t="login_text"></span> <span id="login-server" class="mono"></span> <button type="button" id="change-server" class="link" data-t="change"></button></p>
+    <form id="f-login">
+      <label><span data-t="user"></span><input id="user" type="text" autocomplete="username" spellcheck="false"></label>
+      <label><span data-t="password"></span><input id="password" type="password" autocomplete="current-password"></label>
+      <button type="submit" class="primary" id="login-btn" data-t="sign_in"></button>
+    </form>
+    <div id="sso-box" hidden>
+      <div class="or"><span data-t="or"></span></div>
+      <button type="button" id="sso" class="wide" data-t="sso"></button>
+      <p id="sso-wait" class="muted center" hidden><span data-t="sso_wait"></span> <button type="button" id="sso-cancel" class="link" data-t="cancel"></button></p>
+    </div>
+  </section>
+
+  <!-- the set up -->
+  <section id="v-setup" class="card wide-card" hidden>
+    <div class="who"><span id="who"></span><button type="button" class="link signout" data-t="sign_out"></button></div>
+    <h1 data-t="setup_title"></h1>
+    <p class="muted" data-t="setup_text"></p>
+    <form id="f-setup">
+      <label><span data-t="mailbox_name"></span><input id="mailbox-name" type="text" maxlength="100"></label>
+      <fieldset>
+        <legend data-t="who_sees"></legend>
+        <label class="check"><input type="radio" name="mode" value="private"> <span data-t="mode_private"></span></label>
+        <label class="check"><input type="radio" name="mode" value="shared"> <span data-t="mode_shared"></span></label>
+      </fieldset>
+      <fieldset>
+        <legend data-t="attachments"></legend>
+        <label class="check"><input type="radio" name="att" value="server"> <span data-t="att_server"></span></label>
+        <label class="check"><input type="radio" name="att" value="folder"> <span data-t="att_folder"></span></label>
+        <div id="folder-box" class="sub">
+          <div class="row"><input id="folder" type="text" spellcheck="false" placeholder="D:\MailLens\attachments"><button type="button" id="pick" data-t="browse"></button></div>
+          <label><span data-t="folder_shared"></span><input id="folder-shared" type="text" spellcheck="false" placeholder="\\computer\share\MailLens"></label>
+          <p class="hint" data-t="folder_hint"></p>
+        </div>
+        <label class="check"><input type="radio" name="att" value="none"> <span data-t="att_none"></span></label>
+        <p class="hint" data-t="att_move_hint"></p>
+      </fieldset>
+      <label class="check"><input id="pst" type="checkbox"> <span data-t="pst"></span></label>
+      <p id="pst-list" class="hint"></p>
+      <label class="check"><input id="autostart" type="checkbox"> <span data-t="autostart"></span></label>
+      <div class="actions">
+        <button type="button" id="setup-cancel" data-t="cancel" hidden></button>
+        <button type="submit" class="primary" id="start" data-t="start"></button>
+      </div>
+    </form>
+  </section>
+
+  <!-- the sync -->
+  <section id="v-running" class="card wide-card" hidden>
+    <div class="who"><span id="who2"></span><button type="button" class="link signout" data-t="sign_out"></button></div>
+    <h1 id="box-title"></h1>
+    <p class="muted" id="box-line"></p>
+    <div id="state" class="state"></div>
+    <dl id="last" class="facts"></dl>
+    <div class="actions">
+      <button type="button" id="settings" data-t="settings"></button>
+      <button type="button" id="open-page" data-t="open_page"></button>
+      <button type="button" id="sync-now" class="primary" data-t="sync_now"></button>
+    </div>
+    <p class="hint" data-t="tray_hint"></p>
+  </section>
+
+  <p id="error" class="error" role="alert" hidden></p>
+</main>
+<footer class="foot"><span id="version"></span><button type="button" id="quit" class="link" data-t="quit"></button></footer>
+</body>
+</html>
