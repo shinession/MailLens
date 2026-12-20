@@ -122,6 +122,7 @@ This repository is public.
 
 - A commit message, pull request description, issue, comment or document must not contain a link to an AI session, for example the line `Claude-Session: https://claude.ai/code/session_...`, or a bare `https://claude.ai/code/session_...` line, which some tools add to commit messages and pull request descriptions automatically. Such a link exposes the identifier of a private session, and that session holds the paths, host names and settings of the developer's machine. Leave the line out; if a tool has inserted it, remove it before committing.
 - This rule concerns the link only; other lines such as `Co-Authored-By:` are not affected by it.
+- Push with `git pushall` by default: it pushes the current branch to every remote of this repository.
 
 ## 10. Known Pitfalls
 
@@ -411,6 +412,7 @@ Measured against a real mailbox (counts only: no name, address or text): of 2,22
 
 - 提交信息、拉取请求描述、issue、注释或文档中，不得包含指向 AI 会话的链接，例如 `Claude-Session: https://claude.ai/code/session_...` 这一行，或单独一行的 `https://claude.ai/code/session_...`（某些工具会自动把它加进提交信息和拉取请求描述）。这样的链接会暴露一个私有会话的标识，而该会话里有开发者机器的路径、主机名和设置。请不要写这样的行；如果工具已经插入，提交前要删掉。
 - 这条规则只针对链接；`Co-Authored-By:` 等其他署名行不受影响。
+- 推送默认用 `git pushall`：它把当前分支推送到本仓库的所有远程。
 
 ## 10. 已知问题与经验
 
