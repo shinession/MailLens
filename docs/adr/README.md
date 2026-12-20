@@ -2,7 +2,7 @@
 
 # Decisions
 
-One file per decision: what was decided, by whom and why, and what else was possible. **Whatever MailLens leaves out (kinds of items, folders, senders) is decided by the owner and recorded here before it is built**; a line under "Limits" is not a decision.
+What was decided, by whom and why, and what else was possible. A decision with consequences has a file of its own; the small ones of one change share a file, as a table with a line each. **Every decision is recorded here, the owner's and the assistant's, in the same change as the code, and whatever MailLens leaves out (kinds of items, folders, senders) comes first**; a line under "Limits" is not a record. A decision that turns out to be wrong stays here, with what replaced it and why.
 
 | ADR | Decision | Version |
 |---|---|---|
@@ -17,7 +17,7 @@ Every new decision is added to this table, in English first and Chinese second.
 
 # 决定记录
 
-每个决定一个文件：决定了什么、谁决定的、为什么、还有哪些别的做法。**MailLens 不读、不发的东西（项目的类型、文件夹、发件人）由主人决定，并在动手之前记在这里**；只在"限制"里写一句不算决定。
+这里记录决定了什么、谁决定的、为什么、还有哪些别的做法。影响较大的决定单独一个文件；同一次修改中的小决定合在一个文件里，用表格每个一行。**每一个决定都记在这里，不论是主人还是 AI 做的，并与代码在同一次修改中完成；MailLens 不读、不发的东西（项目的类型、文件夹、发件人）排在最前面**；只在"限制"里写一句不算记录。后来发现错了的决定仍然保留，并补上改成了什么、为什么。
 
 | ADR | 决定 | 版本 |
 |---|---|---|

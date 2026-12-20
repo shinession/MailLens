@@ -14,7 +14,7 @@ Prefer correctness, maintainability and clarity over clever solutions. Keep chan
 
 Do not claim that a task, test or verification was completed unless it was actually performed. If something could not be verified, say what and why.
 
-**What MailLens leaves out is the owner's decision.** A rule that drops something (a kind of item, a folder, a sender, a size) is put to the owner as a question before it is built, named in the final report, and recorded in `docs/adr`. A line under "Limits" is not enough: from 0.1.0 to 0.3.3 everything that was not `IPM.Note` was dropped that way, nobody had been asked, and the owner found out when five meeting requests were missing. What is not read while its `.pst` exists cannot be read later.
+**Every decision is listed, however small.** The assistant may decide, but not without saying so: what was chosen, what else was possible, why and who decided go into `docs/adr` and into the final report, so that the owner sees it and can correct it. A rule that drops something (a kind of item, a folder, a sender, a size) comes first in the list, and the program counts and logs what it drops. When in doubt, ask first. A line under "Limits" is not enough: from 0.1.0 to 0.3.3 everything that was not `IPM.Note` was dropped that way, nobody had been told, and the owner found out when five meeting requests were missing. What is not read while its `.pst` exists cannot be read later.
 
 ## 2. Mail Data Is Private
 
@@ -304,7 +304,7 @@ Measured against a real mailbox (counts only: no name, address or text): of 2,22
 
 除非实际执行过，否则不得声称任务、测试或验证已经完成。无法验证的内容要说明是什么、为什么。
 
-**MailLens 不读、不发什么，由主人决定。** 会丢掉东西的规则（一种项目、一个文件夹、一个发件人、一个大小），动手之前要作为问题问主人，在最后的报告里写明，并记入 `docs/adr`。只在"限制"里写一句不够：从 0.1.0 到 0.3.3，不是 `IPM.Note` 的项目就是这样被丢掉的，没有问过任何人，直到少了五封会议请求主人才发现。`.pst` 还在的时候没读到的，以后就读不到了。
+**每一个决定都要列出来，事无巨细。** AI 可以自己决定，但不能做了不说：选了什么、还有哪些别的做法、为什么、是谁决定的，都要写进 `docs/adr` 和最后的报告，让主人看得到、能纠正。会丢掉东西的规则（一种项目、一个文件夹、一个发件人、一个大小）排在最前面，程序还要统计丢掉了多少并写进日志。有疑问时先问。只在"限制"里写一句不够：从 0.1.0 到 0.3.3，不是 `IPM.Note` 的项目就是这样被丢掉的，没有告诉过任何人，直到少了五封会议请求主人才发现。`.pst` 还在的时候没读到的，以后就读不到了。
 
 ## 2. 邮件数据属于隐私
 
