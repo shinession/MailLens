@@ -425,3 +425,46 @@ func TestAStoreFilterDoesNotGetPastTheMailboxCheck(t *testing.T) {
 		t.Error("nothing was written")
 	}
 }
+
+// A version that reads kinds of items the one before it left out: they were there all the time, so neither their modification
+// time nor the number of items of the folder gives them away.
+func TestAVersionWithAnotherRuleAboutTheItemsScansEverythingOnce(t *testing.T) {
+	w := standard().at(day(10))
+	w.mustRun(t, incOpts())
+	w.scanned()
+	for k, s := range w.db.states { // as the version before it left them
+		if s.ItemRule != ItemRule {
+			t.Fatalf("%s: the rule of the scan is not remembered: %+v", k, s)
+		}
+		s.ItemRule, s.ItemCount = 0, s.ItemCount+1 // it counted the meeting request and did not index it
+		w.db.states[k] = s
+	}
+	w.add(`me\Inbox`, "meeting", "<m>", 300, day(1), "a meeting request from long ago")
+	w.add(`me\Sent`, "answer", "<a>", 300, day(1), "an answer from long ago")
+
+	r := w.at(day(10).Add(time.Hour)).mustRun(t, incOpts())
+	if full, ch := w.scanned(); full != 2 || ch != 0 || r.Added != 2 || w.row("meeting") == nil || w.row("answer") == nil {
+		t.Fatalf("the first run of the new version: full=%d changes=%d %+v", full, ch, r)
+	}
+	r = w.at(day(10).Add(2*time.Hour)).mustRun(t, incOpts())
+	if full, ch := w.scanned(); full != 0 || ch != 2 || r.Added+r.Deleted+r.Updated != 0 {
+		t.Errorf("once is enough: full=%d changes=%d %+v", full, ch, r)
+	}
+}
+
+// The scan for changes of a folder does not claim a rule that its last complete scan did not follow.
+func TestOnlyACompleteScanTakesOverTheRule(t *testing.T) {
+	w := standard().at(day(10))
+	w.mustRun(t, incOpts())
+	e := &Engine{Src: w.src, DB: w.db, Opt: incOpts(), Now: func() time.Time { return day(10).Add(time.Hour) }}
+	fs := []*folderScan{{folder: source.Folder{StoreKey: mailbox, Path: `me\Inbox`}, prior: model.ScanState{FolderPath: `me\Inbox`, Watermark: day(2), ItemRule: 7}, ok: true, count: 2}}
+	e.saveStates(context.Background(), source.Store{Key: mailbox, Kind: "mailbox"}, fs, nil, nil, day(10), e.log())
+	if got := w.state(`me\Inbox`).ItemRule; got != 7 {
+		t.Errorf("after a scan for changes: %d", got)
+	}
+	fs[0].full = true
+	e.saveStates(context.Background(), source.Store{Key: mailbox, Kind: "mailbox"}, fs, nil, nil, day(10), e.log())
+	if got := w.state(`me\Inbox`).ItemRule; got != ItemRule {
+		t.Errorf("after a complete scan: %d", got)
+	}
+}

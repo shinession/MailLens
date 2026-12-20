@@ -73,7 +73,7 @@ func (d *DB) FolderCounts(ctx context.Context, storeKey string) (map[string]int,
 // ScanStates returns what the last scans left behind for the folders of a store, by folder path.
 func (d *DB) ScanStates(ctx context.Context, storeKey string) (map[string]model.ScanState, error) {
 	rows, err := d.pool.Query(ctx, d.q(`
-		SELECT folder_path, watermark, item_count, indexed_count, last_full_at
+		SELECT folder_path, watermark, item_count, indexed_count, last_full_at, item_rule
 		FROM {s}.scan_state WHERE store_key = $1`), storeKey)
 	if err != nil {
 		return nil, err
@@ -83,7 +83,7 @@ func (d *DB) ScanStates(ctx context.Context, storeKey string) (map[string]model.
 	for rows.Next() {
 		var s model.ScanState
 		var wm, full *time.Time
-		if err := rows.Scan(&s.FolderPath, &wm, &s.ItemCount, &s.IndexedCount, &full); err != nil {
+		if err := rows.Scan(&s.FolderPath, &wm, &s.ItemCount, &s.IndexedCount, &full, &s.ItemRule); err != nil {
 			return nil, err
 		}
 		if wm != nil {
@@ -108,13 +108,14 @@ func (d *DB) SaveScanStates(ctx context.Context, storeKey string, states []model
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	up := d.q(`
-		INSERT INTO {s}.scan_state (store_key, folder_path, watermark, item_count, indexed_count, last_full_at)
-		VALUES ($1,$2,$3,$4,$5,$6)
+		INSERT INTO {s}.scan_state (store_key, folder_path, watermark, item_count, indexed_count, last_full_at, item_rule)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		ON CONFLICT (store_key, folder_path) DO UPDATE SET
 			watermark = EXCLUDED.watermark, item_count = EXCLUDED.item_count,
-			indexed_count = EXCLUDED.indexed_count, last_full_at = EXCLUDED.last_full_at`)
+			indexed_count = EXCLUDED.indexed_count, last_full_at = EXCLUDED.last_full_at,
+			item_rule = EXCLUDED.item_rule`)
 	for _, s := range states {
-		if _, err := tx.Exec(ctx, up, storeKey, cleanText(s.FolderPath), nullTime(s.Watermark), s.ItemCount, s.IndexedCount, nullTime(s.LastFullAt)); err != nil {
+		if _, err := tx.Exec(ctx, up, storeKey, cleanText(s.FolderPath), nullTime(s.Watermark), s.ItemCount, s.IndexedCount, nullTime(s.LastFullAt), s.ItemRule); err != nil {
 			return err
 		}
 	}

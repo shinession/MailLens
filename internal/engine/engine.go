@@ -271,6 +271,11 @@ func (e *Engine) record(ctx context.Context, started time.Time, r Result, runErr
 	}
 }
 
+// ItemRule numbers the rule about which items of a folder are read. It goes up when a version reads items that the one before
+// it left out: they were not modified since, and the number of items of the folder did not change, so only a complete scan
+// finds them, and the first run of that version makes one. 0: mail only (IPM.Note, before 0.3.4); 1: every kind of item.
+const ItemRule = 1
+
 // folderScan is how one folder was scanned in a run.
 type folderScan struct {
 	folder   source.Folder
@@ -528,6 +533,8 @@ func (e *Engine) mustScanFully(fs *folderScan, indexed int, now time.Time) (bool
 		return true, "the option needs every item"
 	case !fs.hasPrior || fs.prior.Watermark.IsZero():
 		return true, "no earlier scan"
+	case fs.prior.ItemRule != ItemRule:
+		return true, "the last complete scan was made by a version that reads other kinds of items"
 	case e.Opt.FullScanEvery <= 0:
 		return true, "full_scan_hours is 0"
 	case now.Sub(fs.prior.LastFullAt) >= e.Opt.FullScanEvery:
@@ -568,10 +575,10 @@ func (e *Engine) saveStates(ctx context.Context, st source.Store, scans []*folde
 		}
 		s := model.ScanState{
 			FolderPath: fs.folder.Path, Watermark: fs.prior.Watermark, ItemCount: fs.count,
-			IndexedCount: counts[fs.folder.Path], LastFullAt: fs.prior.LastFullAt,
+			IndexedCount: counts[fs.folder.Path], LastFullAt: fs.prior.LastFullAt, ItemRule: fs.prior.ItemRule,
 		}
 		if fs.full {
-			s.LastFullAt = scanStart
+			s.LastFullAt, s.ItemRule = scanStart, ItemRule
 		}
 		// the newest modification time seen, but never one in the future: a wrong clock would hide every later change
 		if wm := fs.maxMod; !wm.IsZero() && wm.After(s.Watermark) {

@@ -201,7 +201,7 @@ func newRig(t *testing.T) *rig {
 	r.w = &fakeWatcher{inbox: source.Folder{StoreKey: inboxStore, Path: inboxPath, EntryID: "inbox"}, unread: map[string]bool{}, errs: map[string]error{}}
 	r.mail = &fakeMail{err: &mailer.Error{Phase: "data", Code: 554, Enhanced: "5.7.1"}} // the server refuses the text itself
 	r.n = &Notifier{
-		Set:   Settings{To: noticeTo, After: 10 * time.Minute, MaxAge: 60 * time.Minute, ExcerptChars: 300, Never: []string{noticeTo, noticeFrom}},
+		Set:   Settings{To: noticeTo, After: 10 * time.Minute, MaxAge: 60 * time.Minute, ExcerptChars: 300, Hide: []string{noticeTo, noticeFrom}},
 		Store: r.st, Mail: r.mail, Now: func() time.Time { return r.now },
 		Log: slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Open: func(context.Context) (source.Watcher, error) {
@@ -251,6 +251,7 @@ func (r *rig) logLines(substr, level string) int {
 }
 
 func from(addr string) func(*fakeMsg) { return func(m *fakeMsg) { m.m.SenderEmail = addr } }
+func subject(s string) func(*fakeMsg) { return func(m *fakeMsg) { m.m.Subject = s } }
 
 func min(d int) time.Duration { return time.Duration(d) * time.Minute }
 
@@ -443,33 +444,55 @@ func TestWithoutTheInboxNothingIsAsked(t *testing.T) {
 	}
 }
 
-func TestMailOfTheNoticesOwnAddressesAndOfTheAccountIsNeverToldAbout(t *testing.T) {
+// "Whatever is unread is told about" (docs/adr/0002). Until 0.3.3 the mail of the addresses of the notice and of the account was
+// left out, and where programs of the company send through the same address as the notice, none of their mail was told about.
+func TestUnreadMailIsToldAboutWhoeverSentIt(t *testing.T) {
 	r := newRig(t)
 	r.w.own = "me@example.com"
-	for _, addr := range []string{noticeTo, noticeFrom, "me@example.com", "  Me@Example.COM ", "OTHER@example.com"} {
+	senders := []string{noticeTo, noticeFrom, "me@example.com", "  Me@Example.COM ", "", "zhang@example.com"}
+	for _, addr := range senders {
 		r.add(min(15), from(addr))
 	}
-	r.add(min(15), from("")) // a sender without an address is not "own": it is told about
-	keep := r.add(min(15), from("zhang@example.com"))
 	res, err := r.tick()
-	if err != nil || res.Skipped != 5 || res.Sent != 2 {
+	if err != nil || res.Skipped != 0 || res.Sent != len(senders) || len(r.mail.sent) != 1 {
+		t.Fatalf("%+v %v, %d notices", res, err, len(r.mail.sent))
+	}
+	for id, outcome := range r.st.decided {
+		if outcome != model.NoticeSent {
+			t.Errorf("message %d: %s", id, outcome)
+		}
+	}
+}
+
+// The one exception: a notice that comes back (forwarded, answered, or as the report that it could not be delivered) would
+// make a notice about itself, for ever.
+func TestANoticeThatComesBackIsNotToldAbout(t *testing.T) {
+	r := newRig(t)
+	one, _ := Compose([]model.NoticeMail{{Subject: "x"}}, 10*time.Minute, 0)
+	twenty, _ := Compose(make([]model.NoticeMail, 20), 10*time.Minute, 0)
+	back := []string{one, twenty, "FW: " + one, "Undeliverable: " + twenty, "自动答复: " + one + " "}
+	for _, s := range back {
+		r.add(min(15), subject(s), from("somebody@example.com"))
+	}
+	others := []string{"MailLens: test · 测试邮件", "MailLens: 3 unread", "About MailLens: 1 unread mail", "", "1 unread · 1 封未读邮件"}
+	for _, s := range others {
+		r.add(min(15), subject(s))
+	}
+	res, err := r.tick()
+	if err != nil || res.Skipped != len(back) || res.Sent != len(others) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	for id, outcome := range r.st.decided {
-		switch {
-		case id <= 5 && outcome != model.NoticeSkipped:
-			t.Errorf("message %d: %s", id, outcome)
-		case id > 5 && outcome != model.NoticeSent:
-			t.Errorf("message %d: %s", id, outcome)
+		want := model.NoticeSent
+		if id <= int64(len(back)) {
+			want = model.NoticeSkipped
+		}
+		if outcome != want {
+			t.Errorf("message %d: %s, want %s", id, outcome, want)
 		}
 	}
-	for _, e := range r.w.asked {
-		if e != "entry-6" && e != fmt.Sprintf("entry-%d", keep.m.ID) {
-			t.Errorf("Outlook was asked about %s: the mail of the addresses that are never told about is not even asked about", e)
-		}
-	}
-	if body := r.mail.sent[0].body; strings.Contains(body, noticeTo) || strings.Contains(body, "me@example.com") {
-		t.Errorf("the notice lists a skipped mail:\n%s", body)
+	if len(r.w.asked) != len(others) {
+		t.Errorf("Outlook was asked about %v: a notice that came back is not even asked about", r.w.asked)
 	}
 }
 
@@ -921,7 +944,7 @@ func TestADryRunLooksAndCountsAndChangesNothing(t *testing.T) {
 	r.w.unread[read.m.EntryID] = false
 	gone := r.add(min(15))
 	r.w.errs[gone.m.EntryID] = source.ErrGone
-	r.add(min(15), from("me@example.com"))
+	r.add(min(15), subject("MailLens: 1 unread · 1 封未读邮件"))
 	unsure := r.add(min(15))
 	r.w.errs[unsure.m.EntryID] = errors.New("busy")
 	res, err := r.tick()
@@ -1104,7 +1127,7 @@ func TestRunChecksUntilTheContextEndsAndNeverLogsTheAddress(t *testing.T) {
 }
 
 func TestTheAddressesAreTakenOutOfAnErrorTextWhateverTheirCase(t *testing.T) {
-	n := &Notifier{Set: Settings{To: "Other@Example.com", Never: []string{"maillens@example.com", ""}}}
+	n := &Notifier{Set: Settings{To: "Other@Example.com", Hide: []string{"maillens@example.com", ""}}}
 	got := n.clean("550 <OTHER@example.COM> and maillens@example.com and Maillens@example.com; 测试 OTHER@example.com")
 	if strings.Contains(strings.ToLower(got), "example.com") || strings.Count(got, "<address>") != 4 {
 		t.Errorf("%q", got)

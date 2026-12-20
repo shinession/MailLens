@@ -501,6 +501,9 @@ type ScanState struct {
 	ItemCount    int       // Outlook's number of items in the folder when the last scan began; -1 when unknown
 	IndexedCount int       // messages of the folder in the index when the last run ended
 	LastFullAt   time.Time // the last complete scan of the folder
+	// ItemRule is the rule of the program that made the last complete scan about the items it reads (engine.ItemRule); 0 for
+	// the versions before 0.3.4.
+	ItemRule int
 }
 
 // States of an attachment in the index.

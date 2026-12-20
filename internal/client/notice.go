@@ -82,10 +82,12 @@ func (n *noticeStore) LockNotices(ctx context.Context, _ string) (func(), error)
 	}), nil
 }
 
-// SendNotice has the page write the notice about the mails and send it (hook.Relay).
-func (n *noticeStore) SendNotice(ctx context.Context, to string, ids []int64, after time.Duration, excerptChars int) error {
+// SendNotice has the page write the notice about the mails and send it (hook.Relay). The page says how many mails the notice
+// listed: one that it left out (read in the index meanwhile, decided already) was not told about.
+func (n *noticeStore) SendNotice(ctx context.Context, to string, ids []int64, after time.Duration, excerptChars int) (int, error) {
 	var out ingest.NoticeSent
-	return n.op(ctx, ingest.NoticeSend, ingest.NoticeSendArgs{To: to, IDs: ids, AfterMinutes: int(after / time.Minute), BodyChars: excerptChars}, &out)
+	err := n.op(ctx, ingest.NoticeSend, ingest.NoticeSendArgs{To: to, IDs: ids, AfterMinutes: int(after / time.Minute), BodyChars: excerptChars}, &out)
+	return out.Sent, err
 }
 
 // NoticeStatus is what the notice does, for the window.
@@ -100,14 +102,13 @@ type NoticeStatus struct {
 	Braked    bool      `json:"braked,omitempty"`  // the notices of the last hour reached the limit
 }
 
-// newNotifier makes the hook of the notice from the settings; a.mu is held. The mail of the address the notice goes to, of
-// the address it comes from and of the account is never told about.
+// newNotifier makes the hook of the notice from the settings; a.mu is held.
 func (a *App) newNotifier(r *Remote) *hook.Notifier {
 	n := a.set.Notice
-	var never []string
+	var hide []string
 	for _, addr := range []string{n.To, a.set.Email, n.SMTP.From} {
 		if addr = strings.ToLower(strings.TrimSpace(addr)); strings.Contains(addr, "@") {
-			never = append(never, addr)
+			hide = append(hide, addr)
 		}
 	}
 	ns := &noticeStore{r: r}
@@ -116,7 +117,7 @@ func (a *App) newNotifier(r *Remote) *hook.Notifier {
 	nt := &hook.Notifier{
 		Set: hook.Settings{
 			To: n.To, After: time.Duration(n.AfterMinutes) * time.Minute, MaxAge: time.Duration(n.MaxAgeMinutes) * time.Minute,
-			ExcerptChars: n.BodyChars, Never: never,
+			ExcerptChars: n.BodyChars, Hide: hide,
 		},
 		Store:   ns,
 		Open:    func(context.Context) (source.Watcher, error) { return watch(log) },

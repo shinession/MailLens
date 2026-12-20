@@ -279,8 +279,8 @@ type (
 		AfterMinutes int     `json:"after_minutes"`
 		BodyChars    int     `json:"body_chars"`
 	}
-	// NoticeSent says how many of the mails the notice listed, and how many were left out because they come from an
-	// address of the notice itself (they are recorded as skipped).
+	// NoticeSent says how many of the mails the notice listed, and how many were left out because they are notices
+	// themselves (they are recorded as skipped).
 	NoticeSent struct {
 		Sent    int `json:"sent"`
 		Skipped int `json:"skipped"`

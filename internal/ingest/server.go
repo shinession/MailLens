@@ -54,11 +54,10 @@ type Config struct {
 	// Program is the file of the program the page offers its clients (the program of the page itself); nil: none.
 	Program func() (string, error)
 	// Mail is the mail server of the page that sends the notices of unread mail of the clients that ask it to
-	// (clients.notices with a complete smtp section); nil: the page sends none. MailFrom is the address they come from.
-	Mail     hook.Sender
-	MailFrom string
-	Log      *slog.Logger
-	Now      func() time.Time // tests only
+	// (clients.notices with a complete smtp section); nil: the page sends none.
+	Mail hook.Sender
+	Log  *slog.Logger
+	Now  func() time.Time // tests only
 }
 
 // LeaseTime is how long a lease of the sync lock lasts after the last request that used it.

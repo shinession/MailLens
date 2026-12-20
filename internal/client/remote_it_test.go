@@ -220,6 +220,35 @@ func syncWith(t *testing.T, r *Remote, src source.Source, files engine.Attachmen
 	return res
 }
 
+// The first run after an update to a version that reads other kinds of items scans completely, and only that one: the page has to
+// keep the rule of the scan (model.ScanState.ItemRule) with the rest of the state. A client of the version before, at work on the
+// schema that the page has migrated already, does not use the complete scan up.
+func TestTheRuleOfTheScanIsKeptOnThePage(t *testing.T) {
+	e := newPageEnv(t)
+	ctx := context.Background()
+	r := e.client("JANE01")
+	if _, err := r.SetupMailbox(ctx, ingest.MailboxRequest{Name: "Jane Doe", Mode: model.MailboxPrivate, Attachments: ingest.AttachNone}); err != nil {
+		t.Fatal(err)
+	}
+	src := fake.New(mailbox(mailItem("a", "Budget", 1, "jane@example.com")))
+	if res := syncWith(t, r, src, nil); res.FullFolders == 0 || res.ChangeFolders != 0 {
+		t.Fatalf("the first run: %+v", res)
+	}
+	if res := syncWith(t, r, src, nil); res.FullFolders != 0 || res.ChangeFolders == 0 {
+		t.Fatalf("the second run scans for changes only: %+v", res)
+	}
+	// what the version before 0.3.4 writes has no rule
+	if _, err := e.conn.Exec(ctx, `UPDATE `+janeSchema+`.scan_state SET item_rule = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if res := syncWith(t, r, src, nil); res.FullFolders == 0 || res.ChangeFolders != 0 {
+		t.Fatalf("the first run of the new version: %+v", res)
+	}
+	if res := syncWith(t, r, src, nil); res.FullFolders != 0 {
+		t.Fatalf("once is enough: %+v", res)
+	}
+}
+
 func TestAClientSyncsItsMailboxThroughThePage(t *testing.T) {
 	e := newPageEnv(t)
 	ctx := context.Background()

@@ -11,6 +11,7 @@ import (
 // Well-known HRESULTs.
 const (
 	hrMemberNotFound = 0x80020003 // DISP_E_MEMBERNOTFOUND
+	hrUnknownName    = 0x80020006 // DISP_E_UNKNOWNNAME: the object has no member of that name
 	hrMAPINotFound   = 0x8004010F // MAPI_E_NOT_FOUND: the item or folder does not exist
 )
 
@@ -130,4 +131,35 @@ func hresults(err error) (code, scode uint32) {
 func isNotFound(err error) bool {
 	code, scode := hresults(err)
 	return code == hrMAPINotFound || scode == hrMAPINotFound
+}
+
+// isAbsent says that an object does not have the member that was asked for. The kinds of items of Outlook have different
+// members (a meeting item has no HTMLBody), so this is an answer and no failure.
+func isAbsent(err error) bool {
+	code, _ := hresults(err)
+	return code == hrUnknownName || code == hrMemberNotFound
+}
+
+// optStr is str for a member that some kinds of items do not have: there it is "".
+func (o *obj) optStr(name string) (string, error) {
+	s, err := o.str(name)
+	if err != nil && isAbsent(err) {
+		return "", nil
+	}
+	return s, err
+}
+
+// prop returns a MAPI property of an item, or nil when the item does not have it.
+func (o *obj) prop(name string) interface{} {
+	pa, err := o.child("PropertyAccessor")
+	if err != nil {
+		return nil
+	}
+	defer pa.release()
+	v, err := pa.call("GetProperty", name)
+	if err != nil {
+		return nil // Outlook answers with an error for a property that is not there
+	}
+	defer func() { _ = v.Clear() }()
+	return v.Value()
 }

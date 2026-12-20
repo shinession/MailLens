@@ -187,6 +187,13 @@ var migrations = [][]string{
 		)`,
 		`CREATE INDEX IF NOT EXISTS share_grantee_idx ON {s}.share (grantee, message_id)`,
 	},
+	{ // 7: which rule about the items of a folder its last complete scan followed (engine.ItemRule)
+		// Every row starts at 0, the rule of the versions before 0.3.4, which read mail only. A program with another rule
+		// scans the folder completely once and writes its own number. A client of an older version that is still at work on this
+		// schema writes 0 again, so that the first run of the new client makes its complete scan whoever was there before it;
+		// setting last_full_at to NULL here, as migration 4 does, would be used up by that older client.
+		`ALTER TABLE {s}.scan_state ADD COLUMN IF NOT EXISTS item_rule integer NOT NULL DEFAULT 0`,
+	},
 }
 
 // shareMinVersion is the schema version of an index that can hold shares (the table share).

@@ -43,22 +43,19 @@ func noticeWanted(cfg *config.Config, syncing bool) bool {
 	return syncing && cfg.Hooks.UnreadNotify.Enabled
 }
 
-// newUnreadNotifier makes the notice of unread mail from the configuration. The mail of the addresses that it sends to and from,
-// and of the owner of the mailbox, is never told about. The login of the mail server (smtp.user) is not among them (0.2.4): it
-// is often a service account whose mail the owner wants to hear about, and what a notice that comes back says it is from is
-// smtp.from.
+// newUnreadNotifier makes the notice of unread mail from the configuration.
 func newUnreadNotifier(cfg *config.Config, db *pg.DB, log *slog.Logger) *hook.Notifier {
 	n := cfg.Hooks.UnreadNotify
-	var never []string
+	var hide []string // these addresses stay out of the logs
 	for _, a := range []string{n.To, cfg.SMTP.From, cfg.Auth.OwnerEmail} {
 		if a = strings.ToLower(strings.TrimSpace(a)); strings.Contains(a, "@") {
-			never = append(never, a)
+			hide = append(hide, a)
 		}
 	}
 	return &hook.Notifier{
 		Set: hook.Settings{
 			To: n.To, After: time.Duration(n.AfterMinutes) * time.Minute, MaxAge: time.Duration(n.MaxAgeMinutes) * time.Minute,
-			ExcerptChars: n.BodyChars, Never: never,
+			ExcerptChars: n.BodyChars, Hide: hide,
 		},
 		Store: db, Log: log,
 		Open: func(ctx context.Context) (source.Watcher, error) { return openWatcher(cfg, log) },

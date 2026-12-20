@@ -158,11 +158,10 @@ func (s *Server) noticeSend(w http.ResponseWriter, r *http.Request, c caller, db
 		s.failed(w, r, c, "notice send", err)
 		return
 	}
-	own := []string{strings.ToLower(a.To), strings.ToLower(strings.TrimSpace(s.cfg.MailFrom))}
 	var keep []model.NoticeMail
 	var skipped, ids []int64
 	for _, m := range mails {
-		if addr := strings.ToLower(strings.TrimSpace(m.SenderEmail)); addr != "" && (addr == own[0] || addr == own[1]) {
+		if hook.IsNotice(m.Subject) {
 			skipped = append(skipped, m.ID)
 			continue
 		}
@@ -176,6 +175,8 @@ func (s *Server) noticeSend(w http.ResponseWriter, r *http.Request, c caller, db
 		}
 	}
 	if len(keep) == 0 {
+		s.cfg.Log.Info("no notice of a client was sent: nothing was left to tell about", "ee", c.p.EE, "schema", c.schema,
+			"mails", len(a.IDs), "skipped", len(skipped))
 		writeJSON(w, r, http.StatusOK, NoticeSent{Skipped: len(skipped)})
 		return
 	}

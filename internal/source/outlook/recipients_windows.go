@@ -62,11 +62,15 @@ func smtpOfRecipient(r *obj) string {
 }
 
 // readRecipients reads the recipient list of an item. A recipient that cannot be read at all fails the whole list: a
-// shorter list would make the message invisible to somebody it is about, and the item is tried again by the next run.
+// shorter list would make the message invisible to somebody it is about, and the item is tried again by the next run. A kind
+// of item that has no recipients (a report, a document) has an empty list, which is read.
 func readRecipients(item *obj) (model.Recipients, error) {
 	var out model.Recipients
 	coll, err := item.child("Recipients")
 	if err != nil {
+		if isAbsent(err) {
+			return out, nil
+		}
 		return out, err
 	}
 	defer coll.release()
@@ -75,6 +79,8 @@ func readRecipients(item *obj) (model.Recipients, error) {
 		return out, err
 	}
 	n = min(n, maxRecipients)
+	class, _ := item.str("MessageClass")
+	ofMeeting := isMeetingClass(class)
 	for i := 1; i <= n; i++ {
 		r, err := coll.at(i)
 		if err != nil {
@@ -90,7 +96,7 @@ func readRecipients(item *obj) (model.Recipients, error) {
 		if kerr != nil {
 			return model.Recipients{}, fmt.Errorf("recipient %d: %w", i, kerr)
 		}
-		if rec, ok := RecipientFromValues(kind, name, addr); ok {
+		if rec, ok := RecipientFromValues(kind, name, addr, ofMeeting); ok {
 			out.List = append(out.List, rec)
 		}
 	}

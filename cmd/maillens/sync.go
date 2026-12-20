@@ -405,7 +405,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 					if err := cfg.SMTP.Check(); err != nil {
 						log.Warn("clients.notices is on, but the smtp section is not complete: the clients can only send their notices themselves", "error", err)
 					} else {
-						icfg.Mail, icfg.MailFrom = mailer.New(smtpSettings(cfg)), cfg.SMTP.From
+						icfg.Mail = mailer.New(smtpSettings(cfg))
 					}
 				}
 				ing := ingest.New(icfg)

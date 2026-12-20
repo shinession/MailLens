@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,7 +61,9 @@ type Sender interface {
 // index, so it sends nothing that is not mail of the mailbox. An error that has the methods ServerTrouble and LoginRefused
 // (as *mailer.Error has) says what the failure means for the mails, like an error of a Sender.
 type Relay interface {
-	SendNotice(ctx context.Context, to string, ids []int64, after time.Duration, excerptChars int) error
+	// SendNotice has the notice sent. told is how many of the mails the notice listed. When it is fewer than it was given, the relay has decided about the
+	// others itself and has recorded what it decided about all of them.
+	SendNotice(ctx context.Context, to string, ids []int64, after time.Duration, excerptChars int) (told int, err error)
 }
 
 // ReadChars is how many characters of the start of the text of a mail are read for a notice that shows excerptChars of
@@ -75,9 +76,9 @@ type Settings struct {
 	After        time.Duration // how long a mail has to be unread
 	MaxAge       time.Duration // mail that was received longer ago than this is never told about
 	ExcerptChars int           // how much of the text of a mail the notice shows; 0 shows none
-	// Never are the addresses whose mail is never told about, in lower case: the one the notice goes to and the one it
-	// comes from (a notice that comes back is not mail to tell about), and the addresses of the account.
-	Never []string
+	// Hide are the addresses that must not get into a log with the text of an error: the one the notice goes to and the one it
+	// comes from, and the address of the account. They do not decide what is told about (0.3.4, docs/adr/0002).
+	Hide []string
 }
 
 // Notifier tells about unread mail. Run does it every minute; Tick is one such check.
@@ -101,7 +102,7 @@ type Notifier struct {
 	mu       sync.Mutex // one check at a time
 	inbox    source.Folder
 	inboxAt  time.Time
-	own      string        // the account's own address, as Outlook says
+	own      string        // the account's own address, as Outlook says (kept out of the logs)
 	tries    map[int64]int // the checks that could not deal with a mail
 	unsaved  []int64       // told about, but the decision is not recorded yet: they are not told about again
 	problem  string        // the last trouble that was logged, so that a repeated one is not logged at every check
@@ -118,7 +119,7 @@ type Result struct {
 	Sent    int  // told about in a notice that the server took
 	Read    int  // Outlook said they are read
 	Gone    int  // moved or deleted in Outlook meanwhile
-	Skipped int  // mail from an address that is never told about
+	Skipped int  // notices of MailLens itself that came back, and what a relay left out
 	Failed  int  // given up after MaxAttempts
 	Retry   int  // left for the next check
 	Waiting bool // Outlook could not be reached, or could not say where the Inbox is
@@ -186,7 +187,7 @@ func (n *Notifier) trouble(what string, err error) {
 // clean takes the addresses that the hook knows out of a text that is about to be logged: what produced the error may have
 // put one in (the answer of a mail server repeats the address it refused), and an address is not written to a log.
 func (n *Notifier) clean(text string) string {
-	for _, a := range append([]string{n.Set.To, n.own}, n.Set.Never...) {
+	for _, a := range append([]string{n.Set.To, n.own}, n.Set.Hide...) {
 		if a == "" {
 			continue
 		}
@@ -277,11 +278,10 @@ func (n *Notifier) tick(ctx context.Context) (Result, error) {
 	}
 
 	res.Due = len(due)
-	never := n.never()
 	var asked []model.NoticeMail
 	var skipped []int64
 	for _, m := range due {
-		if addr := strings.ToLower(strings.TrimSpace(m.SenderEmail)); addr != "" && slices.Contains(never, addr) {
+		if IsNotice(m.Subject) { // the only mail that is not told about: a notice about a notice would go round for ever
 			skipped = append(skipped, m.ID)
 			continue
 		}
@@ -377,14 +377,6 @@ func (n *Notifier) giveUp(ctx context.Context, ids []int64) {
 	n.Log.Error("mails were given up: the checks that tell about them failed too often", "mails", len(ids), "tries", MaxAttempts)
 }
 
-func (n *Notifier) never() []string {
-	out := slices.Clone(n.Set.Never)
-	if n.own != "" {
-		out = append(out, n.own)
-	}
-	return out
-}
-
 // due returns the mail the hook may tell about, from the index: unread, in the Inbox, old enough, young enough, and with no
 // decision yet. It is empty until the Inbox is known.
 func (n *Notifier) due(ctx context.Context, now time.Time) ([]model.NoticeMail, error) {
@@ -455,8 +447,9 @@ func (n *Notifier) send(ctx context.Context, keep []model.NoticeMail, res Result
 		ids[i] = m.ID
 	}
 	var err error
+	told := len(ids)
 	if n.Relay != nil {
-		err = n.Relay.SendNotice(ctx, n.Set.To, ids, n.Set.After, n.Set.ExcerptChars)
+		told, err = n.Relay.SendNotice(ctx, n.Set.To, ids, n.Set.After, n.Set.ExcerptChars)
 	} else {
 		subject, body := Compose(keep, n.Set.After, n.Set.ExcerptChars)
 		err = n.Mail.Send(ctx, n.Set.To, subject, body)
@@ -486,9 +479,13 @@ func (n *Notifier) send(ctx context.Context, keep []model.NoticeMail, res Result
 		res.Failed += len(gaveUp)
 		return res, fmt.Errorf("%s: %w", what, err)
 	}
-	res.Sent = len(ids)
 	for _, id := range ids {
 		delete(n.tries, id)
+	}
+	res.Sent = told
+	if told < len(ids) {
+		res.Skipped += len(ids) - told // the relay has recorded which ones it told about and which it left out
+		return res, nil
 	}
 	if err := n.Store.SaveNotices(ctx, UnreadNotifyName, model.NoticeSent, ids); err != nil {
 		n.unsaved = append(n.unsaved, ids...)

@@ -14,6 +14,7 @@ import (
 type fakeRelay struct {
 	calls []relayCall
 	err   error // every call fails with it while it is set
+	left  int   // how many of the mails it leaves out of every notice
 }
 
 type relayCall struct {
@@ -23,9 +24,12 @@ type relayCall struct {
 	chars int
 }
 
-func (f *fakeRelay) SendNotice(_ context.Context, to string, ids []int64, after time.Duration, excerptChars int) error {
+func (f *fakeRelay) SendNotice(_ context.Context, to string, ids []int64, after time.Duration, excerptChars int) (int, error) {
 	f.calls = append(f.calls, relayCall{to, slices.Clone(ids), after, excerptChars})
-	return f.err
+	if f.err != nil {
+		return 0, f.err
+	}
+	return len(ids) - f.left, nil
 }
 
 // relayErr is an error of a relay that says what it means for the mails, as the errors of the client's page do.
@@ -68,6 +72,27 @@ func TestARelayIsGivenTheMailsByNumberAndTheTextIsNotRead(t *testing.T) {
 	r.advance(time.Minute)
 	if _, err := r.tick(); err != nil || len(rel.calls) != 1 {
 		t.Errorf("%d calls %v", len(rel.calls), err)
+	}
+}
+
+// Until 0.3.3 a mail that the page left out counted as told about: the log of the client said so about mail that nobody had
+// heard of.
+func TestWhatTheRelayLeftOutIsNotCountedAsToldAbout(t *testing.T) {
+	r, rel := relayRig(t)
+	m1, m2, m3 := r.add(min(20)), r.add(min(15)), r.add(min(12))
+	rel.left = 1
+	res, err := r.tick()
+	if err != nil || res.Sent != 2 || res.Skipped != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, m := range []*fakeMsg{m1, m2, m3} {
+		if o, done := r.st.decided[m.m.ID]; done {
+			t.Errorf("message %d was recorded as %s: the relay has recorded what it did, the hook does not know which one was left out", m.m.ID, o)
+		}
+	}
+	rel.left = 3
+	if res, err = r.tick(); err != nil || res.Sent != 0 || res.Skipped != 3 {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 

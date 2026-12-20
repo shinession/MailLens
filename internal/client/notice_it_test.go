@@ -66,7 +66,7 @@ const pageFrom = "maillens@example.com"
 // withPageMail starts the page again with a mail server for the notices of its clients.
 func (e *pageEnv) withPageMail() *pageMail {
 	m := &pageMail{}
-	e.cfg.Mail, e.cfg.MailFrom = m, pageFrom
+	e.cfg.Mail = m
 	e.start()
 	return m
 }
@@ -195,8 +195,8 @@ func TestTheNoticeOfAClientKeepsItsDecisionsOnThePageUnderALeaseOfItsOwn(t *test
 	}
 
 	// the page writes the notice from its index and sends it
-	if err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["u1"], ids["u2"]}, 10*time.Minute, 300); err != nil {
-		t.Fatalf("send: %v", err)
+	if told, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["u1"], ids["u2"]}, 10*time.Minute, 300); err != nil || told != 1 {
+		t.Fatalf("send: %d %v", told, err)
 	}
 	sent := mail.all()
 	if len(sent) != 1 || sent[0].to != "jane.phone@example.com" || sent[0].subject != "MailLens: 1 unread · 1 封未读邮件" ||
@@ -211,11 +211,11 @@ func TestTheNoticeOfAClientKeepsItsDecisionsOnThePageUnderALeaseOfItsOwn(t *test
 		t.Errorf("sent: %d", n)
 	}
 	// a mail that was told about is not told about again, whatever the client asks
-	if err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["u2"]}, 10*time.Minute, 300); err != nil || len(mail.all()) != 1 {
+	if told, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["u2"]}, 10*time.Minute, 300); err != nil || told != 0 || len(mail.all()) != 1 {
 		t.Errorf("again: %v, %d notices", err, len(mail.all()))
 	}
 	// a mail of another schema's numbers or that is not there tells nothing
-	if err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{999999}, 10*time.Minute, 300); err != nil || len(mail.all()) != 1 {
+	if _, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{999999}, 10*time.Minute, 300); err != nil || len(mail.all()) != 1 {
 		t.Errorf("a number that is none: %v, %d notices", err, len(mail.all()))
 	}
 	for name, a := range map[string]ingest.NoticeSendArgs{
@@ -252,8 +252,9 @@ func TestThePageLeavesOutANoticeThatCameBackAndKeepsToItsLimits(t *testing.T) {
 	if _, err := r.SetupMailbox(ctx, ingest.MailboxRequest{Name: "Jane Doe", Mode: model.MailboxPrivate, Attachments: ingest.AttachNone}); err != nil {
 		t.Fatal(err)
 	}
-	items := []fake.Item{unreadItem("back", "MailLens: 1 unread", 20*time.Minute, "MailLens@Example.com"),
-		unreadItem("fwd", "Fwd", 20*time.Minute, "jane.phone@example.com")}
+	items := []fake.Item{unreadItem("back", "MailLens: 1 unread · 1 封未读邮件", 20*time.Minute, "MailLens@Example.com"),
+		unreadItem("fwd", "Fwd: MailLens: 2 unread · 2 封未读邮件", 20*time.Minute, "jane.phone@example.com"),
+		unreadItem("report", "Daily report", 20*time.Minute, pageFrom)}
 	for i := range hook.MaxNoticesPerHour + 1 {
 		items = append(items, unreadItem(fmt.Sprintf("m%02d", i), fmt.Sprintf("Mail %d", i), 20*time.Minute, ""))
 	}
@@ -272,7 +273,7 @@ func TestThePageLeavesOutANoticeThatCameBackAndKeepsToItsLimits(t *testing.T) {
 		t.Errorf("due with a limit of 500: %d %v", len(due), err)
 	}
 
-	// the mail of the address the page sends from, and of the address of the notice, is recorded as skipped and not sent
+	// a notice that came back is recorded as skipped and not sent
 	var out ingest.NoticeSent
 	if err := ns.op(ctx, ingest.NoticeSend, ingest.NoticeSendArgs{To: "Jane.Phone@example.com", IDs: []int64{ids["back"], ids["fwd"]}, AfterMinutes: 10}, &out); err != nil ||
 		out.Sent != 0 || out.Skipped != 2 || len(mail.all()) != 0 {
@@ -281,17 +282,23 @@ func TestThePageLeavesOutANoticeThatCameBackAndKeepsToItsLimits(t *testing.T) {
 	if e.outcome(t, ids["back"]) != model.NoticeSkipped || e.outcome(t, ids["fwd"]) != model.NoticeSkipped {
 		t.Errorf("%q %q", e.outcome(t, ids["back"]), e.outcome(t, ids["fwd"]))
 	}
+	// other mail from the address the page sends from is told about: programs of a company share one address (until 0.3.3 it was
+	// left out, and nobody was told)
+	if told, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["report"]}, 10*time.Minute, 0); err != nil || told != 1 ||
+		len(mail.all()) != 1 || !strings.Contains(mail.all()[0].body, "Daily report") || e.outcome(t, ids["report"]) != model.NoticeSent {
+		t.Fatalf("%d %v, %d notices, %q", told, err, len(mail.all()), e.outcome(t, ids["report"]))
+	}
 
 	// a mail server that refuses the login: the client hears that the server is to blame and the login was refused
 	mail.err = &mailer.Error{Phase: "auth", Code: 535, Enhanced: "5.7.8"}
-	err = ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["m00"]}, 10*time.Minute, 0)
+	_, err = ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["m00"]}, 10*time.Minute, 0)
 	var me *MailError
 	if !errors.As(err, &me) || me.Code != ingest.CodeMail || !me.ServerTrouble() || !me.LoginRefused() || !strings.Contains(me.Error(), "535") {
 		t.Fatalf("a refused login: %#v", err)
 	}
 	// one that refuses the text itself: the mail is to blame
 	mail.err = &mailer.Error{Phase: "data", Code: 554}
-	if err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["m00"]}, 10*time.Minute, 0); !errors.As(err, &me) || me.ServerTrouble() || me.LoginRefused() {
+	if _, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids["m00"]}, 10*time.Minute, 0); !errors.As(err, &me) || me.ServerTrouble() || me.LoginRefused() {
 		t.Fatalf("a refused text: %#v", err)
 	}
 	if e.outcome(t, ids["m00"]) != "" {
@@ -299,13 +306,13 @@ func TestThePageLeavesOutANoticeThatCameBackAndKeepsToItsLimits(t *testing.T) {
 	}
 	mail.err = nil
 
-	// at most hook.MaxNoticesPerHour notices an hour
-	for i := range hook.MaxNoticesPerHour {
-		if err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids[fmt.Sprintf("m%02d", i)]}, 10*time.Minute, 0); err != nil {
+	// at most hook.MaxNoticesPerHour notices an hour (the one about the report is one of them)
+	for i := range hook.MaxNoticesPerHour - 1 {
+		if _, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids[fmt.Sprintf("m%02d", i)]}, 10*time.Minute, 0); err != nil {
 			t.Fatalf("notice %d: %v", i, err)
 		}
 	}
-	err = ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids[fmt.Sprintf("m%02d", hook.MaxNoticesPerHour)]}, 10*time.Minute, 0)
+	_, err = ns.SendNotice(ctx, "jane.phone@example.com", []int64{ids[fmt.Sprintf("m%02d", hook.MaxNoticesPerHour)]}, 10*time.Minute, 0)
 	if !errors.As(err, &me) || me.Code != ingest.CodeTooMany || !me.ServerTrouble() || len(mail.all()) != hook.MaxNoticesPerHour {
 		t.Fatalf("one more: %#v, %d notices", err, len(mail.all()))
 	}
@@ -347,7 +354,7 @@ func TestAPageWithoutAMailServerSendsNoNotices(t *testing.T) {
 	}
 	defer unlock()
 	var me *MailError
-	if err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{e.idsOf(t)["u1"]}, 10*time.Minute, 0); !errors.As(err, &me) || me.Code != ingest.CodeNoNotices || !me.ServerTrouble() {
+	if _, err := ns.SendNotice(ctx, "jane.phone@example.com", []int64{e.idsOf(t)["u1"]}, 10*time.Minute, 0); !errors.As(err, &me) || me.Code != ingest.CodeNoNotices || !me.ServerTrouble() {
 		t.Errorf("send: %#v", err)
 	}
 	if err := r.noticeOp(ctx, ingest.NoticeTest, ingest.NoticeTestArgs{To: "jane.phone@example.com"}, nil, ""); !errors.As(err, &me) || me.Code != ingest.CodeNoNotices {
@@ -484,14 +491,14 @@ func TestTheClientTellsAboutUnreadMailThroughItsOwnMailServer(t *testing.T) {
 	}
 }
 
-func TestTheNoticeNeverTellsAboutTheMailOfItsOwnAddresses(t *testing.T) {
+func TestTheNoticeKeepsItsAddressesOutOfTheLogs(t *testing.T) {
 	a := newTestApp(t)
 	a.set.Email = "Jane@Example.com"
 	a.set.Notice = Notice{Enabled: true, Via: NoticeByClient, To: " Jane.Phone@example.com", AfterMinutes: 5, MaxAgeMinutes: 50, BodyChars: 9,
 		SMTP: NoticeSMTP{Host: "mail.example.com", Port: 25, Security: "none", From: "Robot@example.com"}}
 	nt := a.newNotifier(NewRemote("http://server/maillens", "PC", "0.3.3", "en"))
 	want := []string{"jane.phone@example.com", "jane@example.com", "robot@example.com"}
-	if strings.Join(nt.Set.Never, " ") != strings.Join(want, " ") || nt.Set.To != " Jane.Phone@example.com" ||
+	if strings.Join(nt.Set.Hide, " ") != strings.Join(want, " ") || nt.Set.To != " Jane.Phone@example.com" ||
 		nt.Set.After != 5*time.Minute || nt.Set.MaxAge != 50*time.Minute || nt.Set.ExcerptChars != 9 || nt.Relay != nil || nt.Mail == nil {
 		t.Errorf("%+v", nt.Set)
 	}

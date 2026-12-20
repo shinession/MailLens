@@ -35,6 +35,7 @@ var tableColumns = []string{
 	"urn:schemas:httpmail:displaycc",
 	"http://schemas.microsoft.com/mapi/proptag/0x001A001F", // PR_MESSAGE_CLASS
 	"http://schemas.microsoft.com/mapi/proptag/0x0E070003", // PR_MESSAGE_FLAGS: bit 0 is MSGFLAG_READ
+	"http://schemas.microsoft.com/mapi/proptag/0x30070040", // PR_CREATION_TIME
 }
 
 const (
@@ -53,6 +54,7 @@ const (
 	colCc
 	colClass
 	colFlags
+	colCreated
 )
 
 // ErrUnavailable marks a failure to connect to Outlook: it is not running, or it runs at another privilege level than
@@ -99,8 +101,8 @@ func senderAddress(smtpProp, plain string, me Identity) string {
 	return ""
 }
 
-// MetaFromRow turns the values of one table row into a Meta. ok is false for a row that is not a mail item.
-// The table returns times in UTC.
+// MetaFromRow turns the values of one table row into a Meta, whatever kind of item the row is (items.go). ok is false for a row
+// without an entry id, which nothing could be asked about. The table returns times in UTC.
 func MetaFromRow(vals []interface{}, folderPath string) (model.Meta, bool) {
 	return MetaFromRowAs(vals, folderPath, Identity{})
 }
@@ -111,9 +113,6 @@ func MetaFromRowAs(vals []interface{}, folderPath string, me Identity) (model.Me
 	if len(vals) < len(tableColumns) {
 		return model.Meta{}, false
 	}
-	if class := strings.TrimSpace(asString(vals[colClass])); class != "" && !strings.HasPrefix(strings.ToUpper(class), "IPM.NOTE") {
-		return model.Meta{}, false
-	}
 	id := strings.TrimSpace(asString(vals[colEntryID]))
 	if id == "" {
 		return model.Meta{}, false
@@ -121,6 +120,12 @@ func MetaFromRowAs(vals []interface{}, folderPath string, me Identity) (model.Me
 	// The SMTP address property is empty for some items; the plain sender address is then an Exchange distinguished
 	// name (/O=.../CN=...) that is useless for searching, unless it is the account's own (senderAddress).
 	email := senderAddress(asString(vals[colSenderSMTP]), asString(vals[colSenderEmail]), me)
+	received := asTime(vals[colReceived])
+	if received.IsZero() && !isMailClass(asString(vals[colClass])) {
+		// A document that was dragged into the folder was never received: the time it came into the folder is the one it can be
+		// found by. A mail without a time (it was never sent) stays without one.
+		received = asTime(vals[colCreated])
+	}
 	imp := 1 // normal, also when the table has no value
 	if vals[colImportance] != nil {
 		if n := int(asInt64(vals[colImportance])); n >= 0 && n <= 2 {
@@ -136,7 +141,7 @@ func MetaFromRowAs(vals []interface{}, folderPath string, me Identity) (model.Me
 		SenderEmail:       email,
 		ToNames:           asString(vals[colTo]),
 		CcNames:           asString(vals[colCc]),
-		ReceivedAt:        asTime(vals[colReceived]),
+		ReceivedAt:        received,
 		ModifiedAt:        asTime(vals[colModified]),
 		SizeBytes:         asInt64(vals[colSize]),
 		Importance:        imp,
@@ -267,7 +272,18 @@ func SMTPAddress(s string) string {
 // RecipientFromValues builds a recipient from what Outlook says about one entry of the recipient list: its type (1 To,
 // 2 Cc, 3 Bcc), its display name and the address that was found for it. ok is false for an entry that is none of the three
 // kinds. The address is empty when it is no SMTP address, which means nobody can be matched to it.
-func RecipientFromValues(kind int64, name, address string) (model.Recipient, bool) {
+//
+// The same numbers mean something else for a meeting: 0 is the organizer, 1 a required and 2 an optional person, and 3 a
+// resource (a room), which everybody sees. A room is therefore listed under Cc: as Bcc only the owner would see it.
+func RecipientFromValues(kind int64, name, address string, ofMeeting bool) (model.Recipient, bool) {
+	if ofMeeting {
+		switch kind {
+		case 0:
+			kind = model.RcptTo
+		case 3:
+			kind = model.RcptCc
+		}
+	}
 	if kind < model.RcptTo || kind > model.RcptBcc {
 		return model.Recipient{}, false
 	}

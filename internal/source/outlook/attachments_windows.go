@@ -83,6 +83,9 @@ func (s *Source) Attachments(ctx context.Context, storeKey, entryID string, want
 		defer item.release()
 		atts, err := item.child("Attachments")
 		if err != nil {
+			if isAbsent(err) {
+				return nil // a kind of item that can have none
+			}
 			return err
 		}
 		defer atts.release()

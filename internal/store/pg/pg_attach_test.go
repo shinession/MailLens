@@ -133,7 +133,7 @@ func TestScanStatesRoundTrip(t *testing.T) {
 	if got, err := d.ScanStates(ctx, testStore); err != nil || len(got) != 0 {
 		t.Fatalf("%v %v", got, err)
 	}
-	a := model.ScanState{FolderPath: `box\Inbox`, Watermark: day(11, 20), ItemCount: 120, IndexedCount: 118, LastFullAt: day(11, 19)}
+	a := model.ScanState{FolderPath: `box\Inbox`, Watermark: day(11, 20), ItemCount: 120, IndexedCount: 118, LastFullAt: day(11, 19), ItemRule: 3}
 	b := model.ScanState{FolderPath: `box\Sent`, ItemCount: -1}
 	if err := d.SaveScanStates(ctx, testStore, []model.ScanState{a, b}, nil); err != nil {
 		t.Fatal(err)
@@ -147,23 +147,54 @@ func TestScanStatesRoundTrip(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%v %v", got, err)
 	}
-	if g := got[`box\Inbox`]; !g.Watermark.Equal(a.Watermark) || g.ItemCount != 120 || g.IndexedCount != 118 || !g.LastFullAt.Equal(a.LastFullAt) {
+	if g := got[`box\Inbox`]; !g.Watermark.Equal(a.Watermark) || g.ItemCount != 120 || g.IndexedCount != 118 || !g.LastFullAt.Equal(a.LastFullAt) || g.ItemRule != 3 {
 		t.Errorf("%+v", g)
 	}
-	if g := got[`box\Sent`]; !g.Watermark.IsZero() || !g.LastFullAt.IsZero() || g.ItemCount != -1 {
+	if g := got[`box\Sent`]; !g.Watermark.IsZero() || !g.LastFullAt.IsZero() || g.ItemCount != -1 || g.ItemRule != 0 {
 		t.Errorf("a state without times: %+v", g)
 	}
 
-	a.ItemCount, a.Watermark = 121, day(11, 21)
+	a.ItemCount, a.Watermark, a.ItemRule = 121, day(11, 21), 4
 	if err := d.SaveScanStates(ctx, testStore, []model.ScanState{a}, []string{`box\Sent`}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = d.ScanStates(ctx, testStore)
-	if len(got) != 1 || got[`box\Inbox`].ItemCount != 121 || !got[`box\Inbox`].Watermark.Equal(day(11, 21)) {
+	if len(got) != 1 || got[`box\Inbox`].ItemCount != 121 || !got[`box\Inbox`].Watermark.Equal(day(11, 21)) || got[`box\Inbox`].ItemRule != 4 {
 		t.Errorf("saved again, and a folder forgotten: %+v", got)
 	}
 	if o, _ := d.ScanStates(ctx, "mailbox:another"); len(o) != 1 {
 		t.Error("the states of another store are not touched")
+	}
+}
+
+// A database of version 6 is what 0.3.3 leaves behind: its scans read mail only, which is rule 0, so that the next run of a
+// version with another rule scans completely (engine.ItemRule). Nothing else changes, and the previous program still works on
+// the new schema: what it saves has no rule, and the run after it scans completely again.
+func TestMigrationSevenMarksTheScansThatReadMailOnly(t *testing.T) {
+	d := openITAt(t, 6)
+	ctx := context.Background()
+	old := `INSERT INTO {s}.scan_state (store_key, folder_path, watermark, item_count, indexed_count, last_full_at)
+		VALUES ('mailbox:test', 'box\Inbox', now(), 2, 2, now())`
+	if _, err := d.pool.Exec(ctx, d.q(old)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := d.SchemaVersion(ctx); v != LatestSchemaVersion() || v < 7 {
+		t.Fatalf("version %d", v)
+	}
+	states, err := d.ScanStates(ctx, "mailbox:test")
+	s := states[`box\Inbox`]
+	if err != nil || len(states) != 1 || s.ItemRule != 0 || s.Watermark.IsZero() || s.LastFullAt.IsZero() || s.ItemCount != 2 {
+		t.Errorf("%+v %v", states, err)
+	}
+	if _, err := d.pool.Exec(ctx, d.q(`INSERT INTO {s}.scan_state (store_key, folder_path, watermark, item_count, indexed_count, last_full_at)
+		VALUES ('mailbox:test', 'box\Sent', now(), 1, 1, now())`)); err != nil {
+		t.Errorf("the statement of the version before: %v", err)
+	}
+	if err := d.Migrate(ctx); err != nil { // a second run changes nothing
+		t.Fatal(err)
 	}
 }
 

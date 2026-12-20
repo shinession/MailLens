@@ -43,15 +43,18 @@ func TestMetaFromRowConvertsTheValues(t *testing.T) {
 	}
 }
 
-func TestMetaFromRowSkipsWhatIsNotMail(t *testing.T) {
-	for _, class := range []string{"IPM.Appointment", "IPM.Contact", "REPORT.IPM.Note.NDR", "IPM.Schedule.Meeting.Request"} {
-		if _, ok := MetaFromRow(row(map[int]interface{}{colClass: class}), "f"); ok {
-			t.Errorf("%s must be skipped", class)
-		}
-	}
-	for _, class := range []string{"IPM.Note", "ipm.note.smime", "IPM.Note.Microsoft.Voicemail", ""} {
-		if _, ok := MetaFromRow(row(map[int]interface{}{colClass: class}), "f"); !ok {
-			t.Errorf("%q must be accepted", class)
+// Every kind of item of a mail folder is indexed (docs/adr/0001). Until 0.3.3 only IPM.Note was, and a person did not find the
+// meeting requests that were in front of them in Outlook.
+func TestMetaFromRowTakesEveryKindOfItem(t *testing.T) {
+	for _, class := range []string{
+		"IPM.Note", "ipm.note.smime", "IPM.Note.Microsoft.Voicemail", "",
+		"IPM.Schedule.Meeting.Request", "IPM.Schedule.Meeting.Canceled", "IPM.Schedule.Meeting.Resp.Pos", "IPM.Schedule.Meeting.Notification.Forward",
+		"REPORT.IPM.Note.NDR", "REPORT.IPM.Note.IPNRN", "IPM.Outlook.Recall", "IPM.TaskRequest", "IPM.Sharing", "IPM.Document.Excel.Sheet.12",
+		"IPM.Post", "IPM.Appointment", "IPM.Contact", "IPM.Something.Nobody.Knows",
+	} {
+		m, ok := MetaFromRow(row(map[int]interface{}{colClass: class, colFlags: int32(0)}), "f")
+		if !ok || m.Subject != "Quarterly report" || !m.Unread {
+			t.Errorf("%q: %v %+v", class, ok, m)
 		}
 	}
 	if _, ok := MetaFromRow(row(map[int]interface{}{colEntryID: ""}), "f"); ok {
@@ -59,6 +62,25 @@ func TestMetaFromRowSkipsWhatIsNotMail(t *testing.T) {
 	}
 	if _, ok := MetaFromRow(make([]interface{}, 3), "f"); ok {
 		t.Error("a short row must be rejected, not panic")
+	}
+}
+
+func TestAnItemThatWasNeverReceivedIsFoundByTheTimeItCameIntoTheFolder(t *testing.T) {
+	created := time.Date(2026, 10, 2, 8, 0, 0, 0, time.UTC)
+	m, _ := MetaFromRow(row(map[int]interface{}{colClass: "IPM.Document.pdf", colReceived: nil, colCreated: created}), "f")
+	if !m.ReceivedAt.Equal(created) {
+		t.Errorf("a document: %v", m.ReceivedAt)
+	}
+	m, _ = MetaFromRow(row(map[int]interface{}{colClass: "IPM.Schedule.Meeting.Request", colCreated: created}), "f")
+	if m.ReceivedAt.Equal(created) || m.ReceivedAt.IsZero() {
+		t.Errorf("an item that was received keeps its time: %v", m.ReceivedAt)
+	}
+	// a mail without a time (it was never sent) is stored without one, as before: its rows in the index do not change
+	for _, class := range []string{"IPM.Note", "", "IPM.Note.SMIME"} {
+		m, _ = MetaFromRow(row(map[int]interface{}{colClass: class, colReceived: nil, colCreated: created}), "f")
+		if !m.ReceivedAt.IsZero() {
+			t.Errorf("%q: %v", class, m.ReceivedAt)
+		}
 	}
 }
 
@@ -289,17 +311,17 @@ func TestSMTPAddressRefusesWhatIsNoAddress(t *testing.T) {
 }
 
 func TestRecipientFromValues(t *testing.T) {
-	r, ok := RecipientFromValues(2, "  Ben Roe ", "Ben.Roe@Example.com")
+	r, ok := RecipientFromValues(2, "  Ben Roe ", "Ben.Roe@Example.com", false)
 	if !ok || r.Kind != model.RcptCc || r.Name != "Ben Roe" || r.Address != "ben.roe@example.com" {
 		t.Errorf("%+v %v", r, ok)
 	}
 	// a name that never resolved is kept, without an address: nobody can be matched to it
-	r, ok = RecipientFromValues(1, "Somebody", "/O=CORP/CN=RECIPIENTS/CN=SOMEBODY")
+	r, ok = RecipientFromValues(1, "Somebody", "/O=CORP/CN=RECIPIENTS/CN=SOMEBODY", false)
 	if !ok || r.Name != "Somebody" || r.Address != "" {
 		t.Errorf("%+v %v", r, ok)
 	}
 	for _, kind := range []int64{0, 4, -1, 99} {
-		if _, ok := RecipientFromValues(kind, "X", "x@example.com"); ok {
+		if _, ok := RecipientFromValues(kind, "X", "x@example.com", false); ok {
 			t.Errorf("kind %d is none of To, Cc and Bcc", kind)
 		}
 	}

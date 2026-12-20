@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 
 	ole "github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
@@ -530,32 +531,66 @@ func (s *Source) Fetch(ctx context.Context, storeKey, entryID string, hasAttachm
 			return err
 		}
 		defer item.release()
-		body, err := item.str("Body")
-		if err != nil {
-			return err
-		}
-		c.Body = body
-		// A failure here is not worth losing the body: the values of the scan are kept instead.
-		c.FullSubject, _ = item.str("Subject")
-		c.FullToNames, _ = item.str("To")
-		c.FullCcNames, _ = item.str("CC")
-		// The recipients decide who may see the message. When they cannot be read the message is stored without them and
-		// the recipients pass of the next run reads them again.
-		if rs, rerr := readRecipients(item); rerr == nil {
-			c.Recipients, c.BccNames, c.RecipientsRead = rs.List, rs.BccNames, true
-		} else {
-			s.log.Debug("the recipients are not available", "error", rerr)
-		}
-		if hasAttachments {
-			names, aerr := attachmentNames(item)
-			if aerr != nil {
-				s.log.Debug("attachment names are not available", "error", aerr) // the body is still worth indexing
-			}
-			c.AttachmentNames = JoinAttachmentNames(names)
-		}
-		return nil
+		c, err = s.content(item, hasAttachments)
+		return err
 	})
 	return c, err
+}
+
+// Properties of an item that hold what a kind of item has no member for. The times are PR_START_DATE and PR_END_DATE and not
+// the named properties of an appointment (820D and 820E): measured, the accessor gives the first in UTC and the others in
+// local time.
+const (
+	propDisplayTo   = "http://schemas.microsoft.com/mapi/proptag/0x0E04001F"
+	propDisplayCc   = "http://schemas.microsoft.com/mapi/proptag/0x0E03001F"
+	propStart       = "http://schemas.microsoft.com/mapi/proptag/0x00600040"
+	propEnd         = "http://schemas.microsoft.com/mapi/proptag/0x00610040"
+	appointmentSet  = "http://schemas.microsoft.com/mapi/id/{00062002-0000-0000-C000-000000000046}/"
+	propMeetingAt   = appointmentSet + "8208001F" // the location
+	propMeetingDay  = appointmentSet + "8215000B" // an all-day event
+	propMeetingEach = appointmentSet + "8232001F" // the pattern of a series, in words
+)
+
+// content reads what is stored of an open item, of whatever kind (items.go). It runs on the COM goroutine.
+func (s *Source) content(item *obj, hasAttachments bool) (model.Content, error) {
+	var c model.Content
+	body, err := item.optStr("Body")
+	if err != nil {
+		return c, err
+	}
+	class, _ := item.str("MessageClass")
+	switch {
+	case isMeetingClass(class):
+		m := meeting{Start: asTime(item.prop(propStart)), End: asTime(item.prop(propEnd)), AllDay: asBool(item.prop(propMeetingDay)),
+			Where: asString(item.prop(propMeetingAt)), Repeats: asString(item.prop(propMeetingEach))}
+		body = m.header(time.Local) + body
+	case isReportClass(class):
+		body = reportText(body)
+	}
+	c.Body = body
+	// A failure here is not worth losing the body: the values of the scan are kept instead.
+	c.FullSubject, _ = item.str("Subject")
+	if c.FullToNames, err = item.str("To"); err != nil && isAbsent(err) {
+		c.FullToNames = asString(item.prop(propDisplayTo))
+	}
+	if c.FullCcNames, err = item.str("CC"); err != nil && isAbsent(err) {
+		c.FullCcNames = asString(item.prop(propDisplayCc))
+	}
+	// The recipients decide who may see the message. When they cannot be read the message is stored without them and
+	// the recipients pass of the next run reads them again.
+	if rs, rerr := readRecipients(item); rerr == nil {
+		c.Recipients, c.BccNames, c.RecipientsRead = rs.List, rs.BccNames, true
+	} else {
+		s.log.Debug("the recipients are not available", "error", rerr)
+	}
+	if hasAttachments {
+		names, aerr := attachmentNames(item)
+		if aerr != nil {
+			s.log.Debug("attachment names are not available", "error", aerr) // the body is still worth indexing
+		}
+		c.AttachmentNames = JoinAttachmentNames(names)
+	}
+	return c, nil
 }
 
 func attachmentNames(item *obj) ([]string, error) {

@@ -38,7 +38,7 @@ proxy_read_timeout   300s;
 
 **What the page does for a client:** it makes the schema of the person when it is missing (the database user needs the CREATE privilege, as for the register), brings it up to date, registers the mailbox with the address of the account as its owner and the mode the person chose (later the owner changes it on the page as for any mailbox), keeps the uploaded attachments in `<clients.attachments_dir>\<schema>`, and hands its own program to clients that are older. The log names the employee code, the schema, the computer and counts; never a subject, an address of a mail or a token.
 
-**The notice of unread mail of a client (0.3.3)** is the one of `hooks.unread_notify`, run by the client: it asks its Outlook whether a mail is still unread, and the page keeps what was decided about each mail (the table `hook_notice` of the person's schema, as for a `serve` with a config file). A client that has the page send it names the mails; the page writes the notice itself from the index of that mailbox (a mail that is read in the index meanwhile, or decided already, is left out; one from `smtp.from` or from the address of the notice is recorded as skipped), sends it to the one address the person gave, at most 30 notices an hour per mailbox, and logs the employee code, the schema and the count. A test mail through the page is a sample notice that holds no mail, at most 5 an hour per client. The `hooks.unread_notify` section of the page is about its own mailbox only and is not needed for this.
+**The notice of unread mail of a client (0.3.3)** is the one of `hooks.unread_notify`, run by the client: it asks its Outlook whether a mail is still unread, and the page keeps what was decided about each mail (the table `hook_notice` of the person's schema, as for a `serve` with a config file). A client that has the page send it names the mails; the page writes the notice itself from the index of that mailbox (a mail that is read in the index meanwhile, or decided already, is left out; a notice that came back is recorded as skipped), sends it to the one address the person gave, at most 30 notices an hour per mailbox, and logs the employee code, the schema and the count. A test mail through the page is a sample notice that holds no mail, at most 5 an hour per client. The `hooks.unread_notify` section of the page is about its own mailbox only and is not needed for this.
 
 **Not done for client mailboxes:** the clean up of attachment files that no mail refers to any more (`maillens gc` runs for the page's own mailbox only), and `dedupe` or `fixsenders` (run them on the computer of the page with a config file whose `postgres.schema` is the schema of the person).
 
@@ -49,7 +49,7 @@ proxy_read_timeout   300s;
 3. **Set up:** the name of the mailbox on the page (the name of the Outlook mailbox), who sees it (only me; or everybody who signs in, the mail they are part of), where the attachments go (on the page; in a folder; or not kept), whether the data files (.pst) open in Outlook are synced too, whether MailLens starts with Windows, and the notice of unread mail (below). **Start the sync.**
 4. **The window** says what the sync does, when it ran and what it found; **Sync now**, **Open the page**, **Settings**, **Sign out**. Closing it keeps MailLens syncing in the notification area (next to the clock); the menu of its icon opens the window, syncs, opens the page or quits.
 
-**The notice of unread mail (0.3.3):** when a mail of the Inbox stays unread for a while, MailLens sends a notice to another mailbox (a phone, a private address): the sender, the time, the subject and the start of the text of each such mail, never an attachment, each mail once, at most 30 notices an hour. Fill in the address it goes to, the minutes a mail stays unread (10), how old a mail may be and still be told about (60 minutes: switching it on, or starting the computer after a weekend, sends no backlog) and how many characters of the text it shows (300; 0 shows none). Who sends it:
+**The notice of unread mail (0.3.3):** when a mail, a meeting request or anything else of the Inbox stays unread for a while, whoever sent it, MailLens sends a notice to another mailbox (a phone, a private address): the sender, the time, the subject and the start of the text of each such mail, never an attachment, each mail once, at most 30 notices an hour. Fill in the address it goes to, the minutes a mail stays unread (10), how old a mail may be and still be told about (60 minutes: switching it on, or starting the computer after a weekend, sends no backlog) and how many characters of the text it shows (300; 0 shows none). Who sends it:
 
 - **the MailLens server**, with its own mail settings: nothing more to fill in (offered when the page sends notices, `clients.notices`);
 - **this computer**, through a mail server you fill in: host, port, security (STARTTLS, TLS, or none on your own network only), user and password (empty user: no login) and the address the notice comes from.
@@ -136,7 +136,7 @@ proxy_read_timeout   300s;
 
 **网页为客户端做的事：** 这个人的 schema 不存在时创建它（数据库用户需要 CREATE 权限，和登记表一样），并把它升级到最新；在登记表里登记这个邮箱，所有者是账号的邮箱地址，模式是本人选的（之后所有者像其他邮箱一样在网页上修改）；上传的附件保存在 `<clients.attachments_dir>\<schema>`；把自己的程序发给版本较旧的客户端。日志记工号、schema、电脑和数量，从不记主题、邮件里的地址或令牌。
 
-**客户端的未读邮件提醒（0.3.3）** 就是 `hooks.unread_notify` 的提醒，由客户端运行：它问自己的 Outlook 一封邮件是否仍未读，网页记录对每封邮件的决定（这个人 schema 里的 `hook_notice` 表，和有配置文件的 `serve` 一样）。让网页发送的客户端只告诉网页是哪几封邮件；网页自己从这个邮箱的索引写出提醒（索引里已经读过或已经有决定的邮件不算；来自 `smtp.from` 或提醒收件地址的邮件记为跳过），发到这个人填的那一个地址，每个邮箱每小时最多 30 封提醒，日志记工号、schema 和数量。通过网页发的测试邮件是一封不含任何邮件的样例提醒，每个客户端每小时最多 5 封。网页的 `hooks.unread_notify` 一节只管它自己的邮箱，这里用不到。
+**客户端的未读邮件提醒（0.3.3）** 就是 `hooks.unread_notify` 的提醒，由客户端运行：它问自己的 Outlook 一封邮件是否仍未读，网页记录对每封邮件的决定（这个人 schema 里的 `hook_notice` 表，和有配置文件的 `serve` 一样）。让网页发送的客户端只告诉网页是哪几封邮件；网页自己从这个邮箱的索引写出提醒（索引里已经读过或已经有决定的邮件不算；回到这里的提醒记为跳过），发到这个人填的那一个地址，每个邮箱每小时最多 30 封提醒，日志记工号、schema 和数量。通过网页发的测试邮件是一封不含任何邮件的样例提醒，每个客户端每小时最多 5 封。网页的 `hooks.unread_notify` 一节只管它自己的邮箱，这里用不到。
 
 **对客户端邮箱没有做的：** 清理不再被任何邮件引用的附件文件（`maillens gc` 只处理网页自己的邮箱），以及 `dedupe`、`fixsenders`（在网页所在的电脑上，用一个 `postgres.schema` 是这个人 schema 的配置文件运行）。
 
@@ -147,7 +147,7 @@ proxy_read_timeout   300s;
 3. **设置：** 邮箱在网页上的名称（默认是 Outlook 邮箱的名字）、谁能看到（只有我；或所有登录的人：与自己相关的邮件）、附件放哪里（保存到服务器；保存到文件夹；不保存）、是否同时同步 Outlook 中打开的数据文件 (.pst)、是否随 Windows 启动，以及未读邮件提醒（见下）。点**开始同步**。
 4. **窗口**显示同步在做什么、上次什么时候同步、结果如何；有**立即同步**、**打开网页**、**设置**、**退出登录**。关闭窗口后 MailLens 在右下角通知区域（时钟旁边）继续同步；右键图标可以打开窗口、立即同步、打开网页或退出。
 
-**未读邮件提醒（0.3.3）：** 收件箱的邮件一段时间后仍未读时，MailLens 发一封提醒到另一个邮箱（手机、私人邮箱）：列出每封这样的邮件的发件人、时间、主题和正文开头，从不带附件，每封邮件只提醒一次，每小时最多 30 封提醒。填写提醒发到的地址、未读多少分钟后提醒（10）、只提醒多少分钟内收到的（60 分钟：刚开启或周末后开机都不会补发积压的邮件）、显示正文多少字（300；0 不显示）。由谁发送：
+**未读邮件提醒（0.3.3）：** 收件箱里的邮件、会议请求或其他项目一段时间后仍未读时，不管是谁发的，MailLens 都发一封提醒到另一个邮箱（手机、私人邮箱）：列出每封这样的邮件的发件人、时间、主题和正文开头，从不带附件，每封邮件只提醒一次，每小时最多 30 封提醒。填写提醒发到的地址、未读多少分钟后提醒（10）、只提醒多少分钟内收到的（60 分钟：刚开启或周末后开机都不会补发积压的邮件）、显示正文多少字（300；0 不显示）。由谁发送：
 
 - **MailLens 服务器**，用服务器自己的邮件设置：不用再填别的（网页发送提醒时才有这个选项，`clients.notices`）；
 - **这台电脑**，通过你填写的邮件服务器：主机、端口、加密方式（STARTTLS、TLS，或仅限内网的不加密）、账号和密码（账号空着就不登录）、发件人地址。

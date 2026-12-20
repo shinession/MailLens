@@ -2,12 +2,20 @@ package hook
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
 	"maillens/internal/model"
 )
+
+// noticeSubject is what the subject line of a notice looks like (Compose), with whatever another program put in front of it: the
+// notice that was forwarded back to this mailbox, or the report that it could not be delivered.
+var noticeSubject = regexp.MustCompile(`MailLens: \d+ unread · \d+ 封未读邮件`)
+
+// IsNotice says that a mail with this subject is a notice of this hook, or is about one.
+func IsNotice(subject string) bool { return noticeSubject.MatchString(subject) }
 
 // Compose builds the notice for mails that have been unread for at least after: its subject and its text. The words are
 // English and Chinese side by side (the person who gets it reads one of them). Nothing of a mail but its sender, its time,

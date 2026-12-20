@@ -34,7 +34,8 @@ func attachmentContentID(a *obj) string {
 }
 
 // Display reads an item as it is shown: its HTML, its recipients, and the pictures that its HTML refers to (see
-// source.Source). The HTML of an HTML or rich text item is what Outlook gives as HTMLBody; a plain text item has none.
+// source.Source). The HTML of an HTML or rich text item is what Outlook gives as HTMLBody; a plain text item has none, and
+// neither does an item of a kind without that member (a meeting request, a report: items.go), which is shown as text.
 func (s *Source) Display(ctx context.Context, storeKey, entryID string, want func(source.InlineImage) (string, bool)) (source.Display, error) {
 	var out source.Display
 	err := s.do(ctx, func() error {
@@ -50,35 +51,48 @@ func (s *Source) Display(ctx context.Context, storeKey, entryID string, want fun
 			return err
 		}
 		defer item.release()
-		format, err := item.integer("BodyFormat")
-		if err != nil {
-			return err
-		}
-		out.Format = int(format)
-		if format != olFormatPlain {
-			html, err := item.str("HTMLBody")
-			if err != nil {
-				return fmt.Errorf("read the HTML of the item: %w", err)
-			}
-			out.HTML = html
-		}
-		// The recipients are read again on this visit: the list to show needs their names with their addresses, which the
-		// index only kept as a list of addresses. A list that cannot be read is no reason to lose the HTML.
-		if rs, rerr := readRecipients(item); rerr == nil {
-			out.Recipients, out.RecipientsRead = rs, true
-		} else {
-			s.log.Debug("the recipients are not available", "error", rerr)
-		}
-		if out.HTML == "" {
-			return nil
-		}
-		refs := mailhtml.CIDRefs(out.HTML)
-		if len(refs) == 0 {
-			return nil
-		}
-		out.Inline, err = s.pictures(item, refs, want)
+		out, err = s.display(item, want)
 		return err
 	})
+	return out, err
+}
+
+// display is Display for an open item. It runs on the COM goroutine.
+func (s *Source) display(item *obj, want func(source.InlineImage) (string, bool)) (source.Display, error) {
+	var out source.Display
+	format, err := item.integer("BodyFormat")
+	switch {
+	case err != nil && isAbsent(err):
+		format = olFormatPlain
+	case err != nil:
+		return out, err
+	}
+	if format != olFormatPlain {
+		html, err := item.str("HTMLBody")
+		switch {
+		case err != nil && isAbsent(err):
+			format = olFormatPlain // a meeting item says that it is HTML and has no way to give it
+		case err != nil:
+			return out, fmt.Errorf("read the HTML of the item: %w", err)
+		}
+		out.HTML = html
+	}
+	out.Format = int(format)
+	// The recipients are read again on this visit: the list to show needs their names with their addresses, which the
+	// index only kept as a list of addresses. A list that cannot be read is no reason to lose the HTML.
+	if rs, rerr := readRecipients(item); rerr == nil {
+		out.Recipients, out.RecipientsRead = rs, true
+	} else {
+		s.log.Debug("the recipients are not available", "error", rerr)
+	}
+	if out.HTML == "" {
+		return out, nil
+	}
+	refs := mailhtml.CIDRefs(out.HTML)
+	if len(refs) == 0 {
+		return out, nil
+	}
+	out.Inline, err = s.pictures(item, refs, want)
 	return out, err
 }
 
