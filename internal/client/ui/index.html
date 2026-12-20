@@ -108,6 +108,12 @@
           <p class="hint" data-t="notice_hint"></p>
         </div>
       </fieldset>
+      <fieldset id="updates">
+        <legend data-t="upd_title"></legend>
+        <label><span data-t="upd_minutes"></span><input id="u-min" type="number" min="0" max="1440"></label>
+        <div class="row test"><button type="button" id="u-check" data-t="upd_check"></button><button type="button" id="u-now" class="primary" data-t="upd_now" hidden></button><span id="u-line" class="hint" role="status"></span></div>
+        <p class="hint" data-t="upd_hint"></p>
+      </fieldset>
       <div class="actions">
         <button type="button" id="setup-cancel" data-t="cancel" hidden></button>
         <button type="submit" class="primary" id="start" data-t="start"></button>

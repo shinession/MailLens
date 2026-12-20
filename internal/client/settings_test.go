@@ -124,6 +124,49 @@ func TestTheChoicesOfTheSetUp(t *testing.T) {
 	}
 }
 
+func TestTheTimeBetweenTwoLooksForANewVersion(t *testing.T) {
+	d := Dirs{Roaming: filepath.Join(t.TempDir(), "roaming")}
+	if s, err := LoadSettings(d); err != nil || s.updateMinutes() != DefaultUpdateMinutes {
+		t.Errorf("new settings: %d %v", s.UpdateMinutes, err)
+	}
+	_ = os.MkdirAll(d.Roaming, 0o700)
+	for text, want := range map[string]int{
+		`{"server": "http://server/maillens"}`: DefaultUpdateMinutes, // a file of 0.3.4: it does not say "off"
+		`{"update_minutes": 0}`:                0,
+		`{"update_minutes": 1}`:                1,
+		`{"update_minutes": 1440}`:             1440,
+		`{"update_minutes": 1441}`:             DefaultUpdateMinutes, // changed by hand to what the window does not take
+		`{"update_minutes": -1}`:               DefaultUpdateMinutes,
+	} {
+		_ = os.WriteFile(d.settingsFile(), []byte(text), 0o600)
+		s, err := LoadSettings(d)
+		if err != nil || s.updateMinutes() != want {
+			t.Errorf("%s: %d %v", text, s.updateMinutes(), err)
+		}
+		if err := SaveSettings(d, s); err != nil {
+			t.Fatal(err)
+		}
+		if s, _ = LoadSettings(d); s.updateMinutes() != want {
+			t.Errorf("%s: %d after it was saved", text, s.updateMinutes())
+		}
+	}
+	// the choice of the window: a number, 0 for off, and none that leaves it as it is
+	c := Choices{Mode: model.MailboxPrivate, Attachments: ingest.AttachNone}
+	s := Settings{UpdateMinutes: 30}
+	if err := s.Apply(c); err != nil || s.UpdateMinutes != 30 {
+		t.Errorf("a choice without it: %d %v", s.UpdateMinutes, err)
+	}
+	for m, good := range map[int]bool{0: true, 1: true, 1440: true, -1: false, 1441: false} {
+		c.UpdateMinutes = &m
+		if err := c.Check(true, true); (err == nil) != good || (!good && errorCode(err) != "update_minutes") {
+			t.Errorf("%d minutes: %v", m, err)
+		}
+		if err := s.Apply(c); err != nil || s.UpdateMinutes != m {
+			t.Errorf("%d minutes: kept %d %v", m, s.UpdateMinutes, err)
+		}
+	}
+}
+
 func TestTheCodesOfTheErrors(t *testing.T) {
 	for err, want := range map[error]string{
 		ErrNotAllowed: "not_allowed", ErrSignedOut: "signed_out", ErrOff: "clients_off",

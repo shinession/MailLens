@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,6 +75,7 @@ type pageEnv struct {
 	program  string
 	sessions map[string]access.Principal // X-Test-Session -> person, the stand-in of the sign-in of the page
 	ssoDone  bool                        // the stand-in of the Windows sign-in says ok
+	hellos   atomic.Int64                // how often a client asked what the page offers
 }
 
 var people = map[string]access.Principal{
@@ -149,7 +151,13 @@ func newPageEnv(t *testing.T) *pageEnv {
 func (e *pageEnv) start() {
 	e.ing = ingest.New(e.cfg)
 	mux := http.NewServeMux()
-	mux.Handle("/maillens"+ingest.Path, e.ing.Handler())
+	page := e.ing.Handler()
+	mux.HandleFunc("/maillens"+ingest.Path, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/hello") {
+			e.hellos.Add(1)
+		}
+		page.ServeHTTP(w, r)
+	})
 	e.mountAuth(mux)
 	e.srv = httptest.NewServer(mux)
 	e.t.Cleanup(e.srv.Close)

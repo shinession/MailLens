@@ -8,6 +8,7 @@ What was decided, by whom and why, and what else was possible. A decision with c
 |---|---|---|
 | [0001](0001-which-items-and-folders-are-read.md) | every kind of item of a mail folder is read; which stores and folders are not | 0.3.4 |
 | [0002](0002-every-unread-mail-is-told-about.md) | the notice tells about every unread item of the Inbox; only the notice itself is left out | 0.3.4 |
+| [0003](0003-when-the-client-updates-itself.md) | how often the client looks for a new version (10 minutes, 0: no automatic update), and the small decisions about its update | 0.3.5 |
 
 Every new decision is added to this table, in English first and Chinese second.
 
@@ -23,5 +24,6 @@ Every new decision is added to this table, in English first and Chinese second.
 |---|---|---|
 | [0001](0001-which-items-and-folders-are-read.md) | 邮件文件夹里的每一种项目都读；哪些存储和文件夹不读 | 0.3.4 |
 | [0002](0002-every-unread-mail-is-told-about.md) | 收件箱里有未读就通知；只排除通知自己 | 0.3.4 |
+| [0003](0003-when-the-client-updates-itself.md) | 客户端多久检查一次新版本（10 分钟，0 关闭自动更新），以及关于更新的小决定 | 0.3.5 |
 
 每个新决定都要加到这张表里，英文在前，中文在后。

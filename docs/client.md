@@ -1,6 +1,6 @@
 # English
 
-# The client: syncing a mailbox without a config file (0.3.2; the notice of unread mail and the look of the window 0.3.3)
+# The client: syncing a mailbox without a config file (0.3.2; the notice of unread mail and the look of the window 0.3.3; the time between two looks for an update 0.3.5)
 
 ## 1. What it is
 
@@ -13,7 +13,7 @@ The client is `maillens.exe` itself, started on the computer of a person without
 | Owner of the mailbox | `auth.owner_email` of the config | the address of the account that signed in |
 | How it syncs | the `sync` and `attachments` sections | the same sections of the page (the client chooses nothing of it) |
 | Attachments | `attachments.dir` | on the page, in a folder of the person's choice, or none |
-| Update | `update` (a release folder) | the program of the page, automatically |
+| Update | `update` (a release folder) | the program of the page, every 10 minutes or as the person sets it |
 
 ## 2. For the administrator of the page
 
@@ -62,7 +62,9 @@ proxy_read_timeout   300s;
 
 **Where the client keeps its things:** `%APPDATA%\MailLens\client.json` (the settings; the sign-in and the password of the mail server of the notice are encrypted for the person on this computer with DPAPI: a copy elsewhere cannot use them), `%LOCALAPPDATA%\MailLens\logs` (the log), `...\staging` (attachments on their way to the page), `...\WebView2` (the data of the window).
 
-**Updates** come from the page: when the page runs a newer version, the client downloads the page's program, checks it (its SHA-256, and that it runs and says the right version), and swaps it in between two runs of the sync; it starts again on its own. When the folder of the program cannot be written (Program Files), the window says so and the update is done by hand.
+**Updates** come from the page. Every 10 minutes (Settings, "Updates": 1 to 1440 minutes; `update_minutes` in `client.json`), and 10 seconds after its start, the client asks the page for its version. When the page runs a newer version, the client downloads the page's program, checks it (its SHA-256, and that it runs and says the right version), and swaps it in between two runs of the sync; it starts again on its own. When the folder of the program cannot be written (Program Files), the window says so and the update is done by hand. The settings show this version, when it last looked and what came of it; **Check now** looks at once, and **Restart now** does not wait for the next sync.
+
+**0 minutes switch the automatic update off** (0.3.5): the client then looks only when you press **Check now**, and a new program waits until you press **Restart now**. A client that falls behind its page for long may no longer be understood by it. Why it is so: [adr/0003](adr/0003-when-the-client-updates-itself.md).
 
 **Moving from a maillens with a config file to the client:** stop the old one first (only one sync of a mailbox runs at a time: the second one waits, "Another sync of this mailbox is running"). The client uses the schema `<schema_prefix><employee code>`: when that is the schema of the old index, it carries on with it. Keep its attachments where they are by choosing "Keep them in a folder" with the share they are in; "Keep them on the page" starts a new folder, and the attachments of the old mail are then not found.
 
@@ -98,7 +100,7 @@ A failure is `{error, code}` (`unauthorized`, `not_allowed`, `locked`, `lease`, 
 
 # 中文
 
-# 客户端：不用配置文件同步邮箱（0.3.2；未读邮件提醒和窗口外观 0.3.3）
+# 客户端：不用配置文件同步邮箱（0.3.2；未读邮件提醒和窗口外观 0.3.3；检查更新的间隔 0.3.5）
 
 ## 1. 是什么
 
@@ -111,7 +113,7 @@ A failure is `{error, code}` (`unauthorized`, `not_allowed`, `locked`, `lease`, 
 | 邮箱的所有者 | 配置里的 `auth.owner_email` | 登录账号的邮箱地址 |
 | 怎么同步 | `sync` 和 `attachments` 两节 | 网页的这两节（客户端不能选） |
 | 附件 | `attachments.dir` | 保存到服务器、本人选的文件夹，或不保存 |
-| 更新 | `update`（发布文件夹） | 自动跟随网页的程序 |
+| 更新 | `update`（发布文件夹） | 跟随网页的程序，每 10 分钟检查一次，或按本人的设置 |
 
 ## 2. 给网页管理员
 
@@ -160,7 +162,9 @@ proxy_read_timeout   300s;
 
 **客户端的文件在哪里：** `%APPDATA%\MailLens\client.json`（设置；登录和提醒用的邮件服务器密码用 DPAPI 为这台电脑上的这个人加密：复制到别处不能用），`%LOCALAPPDATA%\MailLens\logs`（日志）、`...\staging`（正在上传到网页的附件）、`...\WebView2`（窗口的数据）。
 
-**更新**来自网页：网页运行更新的版本时，客户端下载网页的程序，检查它（SHA-256，以及它能运行并报出正确的版本），在两次同步之间换上，然后自己重新启动。程序所在的文件夹不能写入时（Program Files），窗口会提示，需要手动更新。
+**更新**来自网页。客户端每 10 分钟（设置里的"更新"：1 到 1440 分钟；即 `client.json` 里的 `update_minutes`）以及启动 10 秒后问一次网页的版本。网页运行更新的版本时，客户端下载网页的程序，检查它（SHA-256，以及它能运行并报出正确的版本），在两次同步之间换上，然后自己重新启动。程序所在的文件夹不能写入时（Program Files），窗口会提示，需要手动更新。设置里显示当前版本、上次检查的时间和结果；**立即检查**马上检查一次，**立即重启**不等下一次同步。
+
+**填 0 分钟关闭自动更新**（0.3.5）：之后只有按**立即检查**才会检查，新程序要等你按**立即重启**才换上。长期落后于网页的客户端，网页可能不再认得它。为什么这样定：[adr/0003](adr/0003-when-the-client-updates-itself.md)。
 
 **从有配置文件的 maillens 改用客户端：** 先停掉旧的（一个邮箱同一时间只能有一个同步：第二个会等待，显示"这个邮箱的另一个同步正在运行"）。客户端用的 schema 是 `<schema_prefix><工号>`：如果这正是旧索引的 schema，就接着用它。要让附件留在原处，选"保存到文件夹"并填它们所在的共享路径；选"保存到服务器"会开一个新文件夹，旧邮件的附件就找不到了。
 

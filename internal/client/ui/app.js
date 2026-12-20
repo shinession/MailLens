@@ -30,7 +30,13 @@
       st_signed_out: 'Signed out', st_stopped: 'Stopped',
       last_finished: 'Last sync', next_run: 'Next sync', last_result: 'Last run', last_counts: '{a} new, {u} updated, {d} deleted, {f} unreadable, {at} new attachment(s)',
       left: 'still to do', took: 'took {t}',
-      upd_available: 'A new version {v} of MailLens is being downloaded…', upd_ready: 'Version {v} is ready.', upd_now: 'Restart now',
+      upd_available: 'A new version {v} of MailLens is being downloaded…', upd_ready: 'Version {v} is ready: "Restart now" puts it in place.', upd_now: 'Restart now',
+      upd_ready_auto: 'Version {v} is ready: MailLens restarts with it after the next sync.',
+      upd_title: 'Updates', upd_minutes: 'Minutes between two looks for a new version (0: no automatic update)', upd_check: 'Check now',
+      upd_hint: 'The program comes from the page: when the page runs a newer version, MailLens downloads it and restarts with it after a sync. With 0 it looks only when you press "Check now", and changes only when you press "Restart now".',
+      upd_this: 'This is version {v}.', upd_checking: 'Looking…', upd_never: 'Not looked yet since MailLens started.',
+      upd_none: 'Last looked {time}: no newer version (the page runs {v}).', upd_failed: 'Last looked {time}: {e}',
+      err_update_minutes: 'The minutes between two looks for a new version must be between 1 and 1440, or 0 for no automatic update.',
       upd_error: 'Version {v} could not be installed: {e}', pst_none: 'No data file is open in Outlook.', pst_some: 'Open in Outlook: {list}',
       outlook_unknown: 'Outlook could not be asked: {e}',
       err_not_allowed: 'This account may not sync a mailbox with MailLens: ask the administrator of the page.',
@@ -88,7 +94,13 @@
       st_signed_out: '已退出登录', st_stopped: '已停止',
       last_finished: '上次同步', next_run: '下次同步', last_result: '上次结果', last_counts: '新增 {a}，更新 {u}，删除 {d}，无法读取 {f}，新附件 {at} 个',
       left: '尚未完成', took: '用时 {t}',
-      upd_available: '正在下载 MailLens 新版本 {v}…', upd_ready: '新版本 {v} 已准备好。', upd_now: '立即重启',
+      upd_available: '正在下载 MailLens 新版本 {v}…', upd_ready: '新版本 {v} 已准备好，按“立即重启”换上。', upd_now: '立即重启',
+      upd_ready_auto: '新版本 {v} 已准备好，下次同步后自动重启换上。',
+      upd_title: '更新', upd_minutes: '每隔多少分钟检查新版本（0 = 关闭自动更新）', upd_check: '立即检查',
+      upd_hint: '程序来自网页：网页换了新版本后，MailLens 会下载它，在一次同步结束后自动重启换上。设为 0 后，只有按“立即检查”才会查找，按“立即重启”才会换上。',
+      upd_this: '当前版本 {v}。', upd_checking: '正在检查…', upd_never: '本次启动后还没有检查过。',
+      upd_none: '上次检查 {time}：没有更新的版本（网页是 {v}）。', upd_failed: '上次检查 {time}：{e}',
+      err_update_minutes: '检查新版本的间隔必须在 1 到 1440 分钟之间，或者填 0 关闭自动更新。',
       upd_error: '新版本 {v} 无法安装：{e}', pst_none: 'Outlook 中没有打开数据文件。', pst_some: 'Outlook 中打开的：{list}',
       outlook_unknown: '无法读取 Outlook：{e}',
       err_not_allowed: '这个账号不能用 MailLens 同步邮箱，请联系网页管理员。',
@@ -249,6 +261,7 @@
     radio.nextElementSibling.textContent = server ? t('att_server') : t('att_server_off');
     $('setup-cancel').hidden = s.phase !== 'running';
     $('start').textContent = s.phase === 'running' ? t('save') : t('start');
+    renderUpdateLine(s);
     if (filled) { return; }
     filled = true;
     var c = s.settings || {};
@@ -262,6 +275,7 @@
     $('pst').checked = c.pst !== false;
     $('autostart').checked = s.phase === 'running' ? !!c.autostart : true;
     fillNotice(c.notice || {}, !!(s.hello && s.hello.notices));
+    $('u-min').value = c.update_minutes !== undefined && c.update_minutes !== null ? c.update_minutes : 10;
     folderBox();
     askOutlook();
   }
@@ -270,6 +284,24 @@
     var on = document.querySelector('input[name=att]:checked');
     $('folder-box').classList.toggle('off', !on || on.value !== 'folder');
   }
+
+  // renderUpdateLine says in the set up what came of the last look for a new version.
+  function renderUpdateLine(s) {
+    var u = s.update || {};
+    var line = '', cls = 'hint';
+    if (u.checking) { line = u.available && !u.ready && !u.error ? t('upd_available', { v: u.available }) : t('upd_checking'); }
+    else if (u.check_error) { line = t('upd_failed', { time: fmt(u.checked), e: errText(u.check_code, u.check_error) }); cls = 'hint bad'; }
+    else if (u.error) { line = t('upd_failed', { time: fmt(u.checked), e: t('upd_error', { v: u.available, e: u.error }) }); cls = 'hint bad'; }
+    else if (u.ready) { line = readyText(u); cls = 'hint ok'; }
+    else if (u.checked) { line = t('upd_none', { time: fmt(u.checked), v: u.page }); }
+    else { line = t('upd_never'); }
+    $('u-line').className = cls;
+    $('u-line').textContent = t('upd_this', { v: s.version }) + ' ' + line;
+    $('u-check').disabled = !!u.checking;
+    $('u-now').hidden = !u.ready || !!u.error; // the one on top is out of sight down here
+  }
+
+  function readyText(u) { return t(u.auto ? 'upd_ready_auto' : 'upd_ready', { v: u.available }); }
 
   // ---- the notice of unread mail ----
 
@@ -385,7 +417,7 @@
     box.hidden = false;
     var msg = document.createElement('span');
     if (u.error) { msg.textContent = t('upd_error', { v: u.available, e: u.error }); }
-    else if (u.ready) { msg.textContent = t('upd_ready', { v: u.available }); }
+    else if (u.ready) { msg.textContent = readyText(u); }
     else { msg.textContent = t('upd_available', { v: u.available }); }
     box.append(msg);
     if (u.ready && !u.error) {
@@ -393,10 +425,12 @@
       b.type = 'button';
       b.className = 'primary';
       b.textContent = t('upd_now');
-      b.addEventListener('click', function () { call('POST', '/api/update').catch(function (e) { showError(e.message); }); });
+      b.addEventListener('click', restartNow);
       box.append(b);
     }
   }
+
+  function restartNow() { call('POST', '/api/update').catch(function (e) { showError(e.message); }); }
 
   function refresh() {
     return call('GET', '/api/state').then(render, function (e) { showError(e.message); });
@@ -474,6 +508,12 @@
       out.textContent = e.message;
     }).then(function () { busy($('n-test'), false); showError(''); });
   });
+  $('u-check').addEventListener('click', function () { // the state says when it ended, and frees the button then
+    showError('');
+    busy($('u-check'), true);
+    call('POST', '/api/update/check', {}).then(refresh, function (e) { busy($('u-check'), false); showError(e.message); });
+  });
+  $('u-now').addEventListener('click', restartNow);
   $('pick').addEventListener('click', function () {
     call('POST', '/api/folder', {}).then(function (r) { if (r.path) { $('folder').value = r.path; } }, function (e) { showError(e.message); });
   });
@@ -484,7 +524,7 @@
     act($('start'), 'POST', '/api/start', {
       mailbox_name: $('mailbox-name').value, mode: mode ? mode.value : '', attachments: att ? att.value : '',
       folder: $('folder').value, folder_shared: $('folder-shared').value, pst: $('pst').checked, autostart: $('autostart').checked,
-      notice: noticeForm()
+      notice: noticeForm(), update_minutes: num('u-min', -1)
     }, function () { editing = false; });
   });
   $('setup-cancel').addEventListener('click', function () { editing = false; filled = false; render(state); });

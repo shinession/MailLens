@@ -40,6 +40,10 @@ type Settings struct {
 	Started      bool   `json:"started"` // the person started the sync: it starts again with the program
 	Notice       Notice `json:"notice"`
 
+	// UpdateMinutes is the time between two looks for a new version on the page; 0: the automatic update is off. The
+	// settings of a version before 0.3.5 have none: LoadSettings gives them DefaultUpdateMinutes.
+	UpdateMinutes int `json:"update_minutes"`
+
 	// the look of the window
 	Theme    string `json:"theme,omitempty"`     // "light" or "dark"; empty: as Windows
 	TextSize int    `json:"text_size,omitempty"` // 1 to MaxTextSize; 0: DefaultTextSize
@@ -49,6 +53,12 @@ type Settings struct {
 const (
 	MaxTextSize     = 7
 	DefaultTextSize = 4
+)
+
+// The minutes between two looks for a new version (UpdateMinutes): the limit is the one of update.interval_minutes.
+const (
+	DefaultUpdateMinutes = 10
+	MaxUpdateMinutes     = 1440
 )
 
 // Notice is the notice of unread mail of the client (0.3.3): the hook of "maillens serve" (hooks.unread_notify), run by
@@ -114,12 +124,12 @@ func (d Dirs) settingsFile() string { return filepath.Join(d.Roaming, "client.js
 func LoadSettings(d Dirs) (Settings, error) {
 	b, err := os.ReadFile(d.settingsFile())
 	if errors.Is(err, fs.ErrNotExist) {
-		return Settings{PST: true, Notice: defaultNotice()}, nil
+		return Settings{PST: true, Notice: defaultNotice(), UpdateMinutes: DefaultUpdateMinutes}, nil
 	}
 	if err != nil {
 		return Settings{}, err
 	}
-	var s Settings
+	s := Settings{UpdateMinutes: DefaultUpdateMinutes} // a file without the key keeps it: only a 0 in the file is "off"
 	if err := json.Unmarshal(b, &s); err != nil {
 		return Settings{}, fmt.Errorf("the settings of the client (%s): %w", d.settingsFile(), err)
 	}
@@ -213,6 +223,9 @@ type Choices struct {
 	PST          bool         `json:"pst"`
 	Autostart    bool         `json:"autostart"`
 	Notice       NoticeChoice `json:"notice"`
+	// UpdateMinutes is the time between two looks for a new version, 0 for no automatic update; nil leaves it as it is
+	// (a request that does not name it must not switch the update off).
+	UpdateMinutes *int `json:"update_minutes,omitempty"`
 }
 
 // NoticeChoice is the notice of unread mail as the window shows and sends it.
@@ -313,6 +326,9 @@ func (c *Choices) Check(serverKeeps, serverNotices bool) error {
 	default:
 		return coded("choose_attachments", "choose where the attachments are kept")
 	}
+	if m := c.UpdateMinutes; m != nil && (*m < 0 || *m > MaxUpdateMinutes) {
+		return coded("update_minutes", "the minutes between two looks for a new version must be between 1 and 1440, or 0 for no automatic update")
+	}
 	return c.Notice.check(serverNotices)
 }
 
@@ -322,6 +338,15 @@ func (s Settings) textSize() int {
 		return DefaultTextSize
 	}
 	return s.TextSize
+}
+
+// updateMinutes is the time between two looks for a new version, 0 when the automatic update is off. A number that the
+// window would not take (the file was changed by hand) counts as the default.
+func (s Settings) updateMinutes() int {
+	if s.UpdateMinutes < 0 || s.UpdateMinutes > MaxUpdateMinutes {
+		return DefaultUpdateMinutes
+	}
+	return s.UpdateMinutes
 }
 
 // Apply puts the choices into the settings. The password of the mail server is kept protected: a new one replaces it, an
@@ -345,6 +370,9 @@ func (s *Settings) Apply(c Choices) error {
 	s.Notice = Notice{
 		Enabled: n.Enabled, Via: n.Via, To: n.To, AfterMinutes: n.AfterMinutes, MaxAgeMinutes: n.MaxAgeMinutes, BodyChars: n.BodyChars,
 		SMTP: NoticeSMTP{Host: n.Host, Port: n.Port, Security: n.Security, User: n.User, Password: password, From: n.From},
+	}
+	if c.UpdateMinutes != nil {
+		s.UpdateMinutes = *c.UpdateMinutes
 	}
 	return nil
 }

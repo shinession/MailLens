@@ -26,6 +26,9 @@ import (
 // (Windows lets a running program be renamed, not overwritten) and the new one takes its name. The program then starts
 // again. A folder of the program that cannot be written (Program Files) leaves the update to the person.
 //
+// The client looks for a new version every Settings.UpdateMinutes, and when the person asks for it (App.CheckUpdate). With
+// 0 minutes nothing happens by itself: a new program that the person had looked for waits until they say "restart now".
+//
 // The program comes from the page the client signed in to, over the same connection as everything else: the client
 // trusts its page, as a browser trusts the page it shows.
 
@@ -34,6 +37,14 @@ type UpdateState struct {
 	Available string `json:"available,omitempty"` // the version of the page, newer than this program
 	Ready     bool   `json:"ready,omitempty"`     // downloaded and checked: it is put in place at the next quiet moment
 	Error     string `json:"error,omitempty"`
+
+	Auto     bool      `json:"auto"`               // the client looks for updates and puts them in place by itself
+	Checking bool      `json:"checking,omitempty"` // it is looking, or downloading, now
+	Checked  time.Time `json:"checked,omitzero"`   // when it last looked
+	Page     string    `json:"page,omitempty"`     // the version of the page then
+	// why the page could not be asked then, and the code of it for the window
+	CheckError string `json:"check_error,omitempty"`
+	CheckCode  string `json:"check_code,omitempty"`
 }
 
 type updater struct {
@@ -47,6 +58,8 @@ type updater struct {
 	mu    sync.Mutex
 	state UpdateState
 	next  string // the checked new program, ready to be put in place
+	// problem is the last one that was logged: the same one is not logged again at every look
+	problem string
 }
 
 func newUpdater(exe, version string, log *slog.Logger) *updater {
@@ -69,6 +82,36 @@ func (u *updater) State() UpdateState {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.state
+}
+
+// looking says that a look for a new version begins or ended, for the window.
+func (u *updater) looking(on bool) {
+	u.mu.Lock()
+	u.state.Checking = on
+	u.mu.Unlock()
+}
+
+// asked keeps what came of asking the page for its version.
+func (u *updater) asked(page string, err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.state.Checked, u.state.Page, u.state.CheckError, u.state.CheckCode = time.Now(), page, "", ""
+	if err != nil {
+		u.state.Page, u.state.CheckError, u.state.CheckCode = "", shortText(err), errorCode(err)
+		u.note("the page cannot be asked for its version", err)
+	}
+}
+
+// note logs a problem when it begins and when its text changes; nil ends it. The caller holds u.mu.
+func (u *updater) note(what string, err error, args ...any) {
+	if err == nil {
+		u.problem = ""
+		return
+	}
+	if t := what + shortText(err); t != u.problem {
+		u.problem = t
+		u.log.Warn(what, append(args, "error", err)...)
+	}
 }
 
 // newer reports whether version a is newer than b (both a.b.c; anything that is not one is never newer).
@@ -102,25 +145,34 @@ func parseVersion(v string) ([3]int, bool) {
 	return out, true
 }
 
-// check downloads and checks the program of the page when the page is newer. It does nothing while an update is ready.
+// check downloads and checks the program of the page when the page is newer. An update that is ready already is kept while
+// the page still runs that version; without the automatic update it may wait for days, and the page go on meanwhile.
 func (u *updater) check(ctx context.Context, r *Remote, h ingest.Hello) {
 	u.mu.Lock()
-	ready := u.state.Ready
-	u.mu.Unlock()
-	if ready || !newer(h.Version, u.version) {
+	if u.state.Ready && u.state.Available == h.Version {
+		u.mu.Unlock()
 		return
 	}
-	u.mu.Lock()
-	u.state = UpdateState{Available: h.Version}
+	if u.next != "" {
+		_ = os.Remove(u.next)
+	}
+	u.next, u.state.Available, u.state.Ready, u.state.Error = "", "", false, ""
+	if !newer(h.Version, u.version) {
+		u.note("", nil)
+		u.mu.Unlock()
+		return
+	}
+	u.state.Available = h.Version
 	u.mu.Unlock()
 	next, err := u.download(ctx, r, h.Version)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err != nil {
 		u.state.Error = err.Error()
-		u.log.Warn("the program of the page cannot be downloaded: this program stays as it is", "version", h.Version, "error", err)
+		u.note("the program of the page cannot be downloaded: this program stays as it is", err, "version", h.Version)
 		return
 	}
+	u.note("", nil)
 	u.next, u.state.Ready = next, true
 	u.log.Info("the program of the page is downloaded and checked", "version", h.Version)
 }
@@ -193,16 +245,16 @@ func (u *updater) apply() error {
 	old := u.exe + ".old"
 	_ = os.Remove(old)
 	if err := os.Rename(u.exe, old); err != nil {
-		u.state = UpdateState{Available: u.state.Available, Error: "the program cannot be replaced: " + err.Error()}
+		u.state.Ready, u.state.Error = false, "the program cannot be replaced: "+err.Error()
 		return err
 	}
 	if err := os.Rename(u.next, u.exe); err != nil {
 		_ = os.Rename(old, u.exe) // the old program stays
-		u.state = UpdateState{Available: u.state.Available, Error: "the program cannot be replaced: " + err.Error()}
+		u.state.Ready, u.state.Error = false, "the program cannot be replaced: "+err.Error()
 		return err
 	}
 	u.log.Info("the program was updated: it starts again", "from", u.version, "to", u.state.Available)
-	u.state.Ready = false
+	u.next, u.state.Ready = "", false // the file took the name of the program: it is no download any more
 	return nil
 }
 

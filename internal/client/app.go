@@ -68,6 +68,11 @@ type App struct {
 	ui        UIControl
 	applyNow  chan struct{}
 	notice    NoticeStatus
+
+	lookNow   chan struct{} // the person asks for a look for a new version
+	updateSet chan struct{} // the settings of the update were saved
+	// the minute and the first look of the update loop; tests make them shorter
+	minute, firstLook time.Duration
 }
 
 // NewApp reads the settings and makes the client; Start starts its work.
@@ -82,7 +87,8 @@ func NewApp(ctx context.Context, opt Options) (*App, error) {
 	if set.Lang == "" {
 		set.Lang = opt.Platform.DefaultLang()
 	}
-	a := &App{opt: opt, log: opt.Log, ctx: ctx, set: set, applyNow: make(chan struct{}, 1)}
+	a := &App{opt: opt, log: opt.Log, ctx: ctx, set: set, applyNow: make(chan struct{}, 1), lookNow: make(chan struct{}, 1),
+		updateSet: make(chan struct{}, 1), minute: time.Minute, firstLook: 10 * time.Second}
 	if opt.Exe != "" {
 		a.upd = newUpdater(opt.Exe, opt.Version, opt.Log)
 	}
@@ -126,12 +132,12 @@ func (a *App) save() {
 }
 
 // askHello asks the page what it offers, and remembers it.
-func (a *App) askHello() {
+func (a *App) askHello() error {
 	a.mu.Lock()
 	r := a.remote
 	a.mu.Unlock()
 	if r == nil {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
@@ -139,13 +145,14 @@ func (a *App) askHello() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.remote != r {
-		return
+		return nil
 	}
 	if err != nil {
 		a.helloErr = err.Error()
-		return
+		return err
 	}
 	a.hello, a.helloErr = h, ""
+	return nil
 }
 
 // ---- the sync ------------------------------------------------------------------------------------------------------
@@ -161,10 +168,7 @@ func (a *App) startRunner() {
 	r.signedOut = a.signedOutByPage
 	r.idle = func() {
 		if a.upd != nil && a.upd.ready() {
-			select {
-			case a.applyNow <- struct{}{}:
-			default:
-			}
+			wake(a.applyNow)
 		}
 	}
 	var nt *hook.Notifier
@@ -235,39 +239,120 @@ func (a *App) signedOutByPage() {
 
 // ---- the update ----------------------------------------------------------------------------------------------------
 
+// helloMinutes is how often the client asks the page what it offers (whether it keeps attachments, sends notices) when the
+// automatic update, which asks the same thing, is off.
+const helloMinutes = 60
+
+// wake wakes the one who waits for c; a wake that still waits is enough for both.
+func wake(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
+// updateEvery is the time between two looks for a new version; 0: the automatic update is off.
+func (a *App) updateEvery() time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return time.Duration(a.set.updateMinutes()) * a.minute
+}
+
+// updateLoop looks for a new version: soon after the start, then every updateEvery after the look before, and when the
+// person asks. It is the only one that looks, so that there is one download at a time.
 func (a *App) updateLoop() {
 	if a.upd == nil {
 		return
 	}
-	t := time.NewTimer(10 * time.Second)
+	var last time.Time // the last look
+	said := time.Duration(-1)
+	// next says when to wake up again, and logs the setting when it changed
+	next := func() time.Duration {
+		every := a.updateEvery()
+		if every != said {
+			said = every
+			if every > 0 {
+				a.log.Info("the automatic update is on", "every_minutes", int(every/a.minute))
+			} else {
+				a.log.Info("the automatic update is off: a new version is looked for only when the person asks")
+			}
+		}
+		if every == 0 {
+			return helloMinutes * a.minute
+		}
+		return every
+	}
+	next()
+	t := time.NewTimer(a.firstLook)
 	defer t.Stop()
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
 		case <-t.C:
+			if a.updateEvery() > 0 {
+				a.checkUpdate()
+				last = time.Now()
+			} else {
+				_ = a.askHello() // the window shows why the page does not answer (hello_error)
+			}
+			t.Reset(next())
+		case <-a.lookNow:
+			a.log.Info("the person asks for a look for a new version")
 			a.checkUpdate()
-			t.Reset(time.Hour)
+			last = time.Now()
+			t.Reset(next())
+		case <-a.updateSet: // another time counts from the last look; switched on, it looks at once
+			every := next()
+			if a.updateEvery() == 0 {
+				last = time.Time{}
+				t.Reset(every)
+			} else {
+				t.Reset(max(0, time.Until(last.Add(every))))
+			}
 		case <-a.applyNow:
-			a.applyUpdate()
+			if a.updateEvery() > 0 { // without the automatic update it waits for the person
+				a.applyUpdate()
+			}
 		}
 	}
 }
 
+// checkUpdate looks for a new version on the page, and downloads it. With the automatic update it is put in place at the
+// next quiet moment, or at once when no sync runs; without it, when the person says so.
 func (a *App) checkUpdate() {
-	a.askHello()
+	a.upd.looking(true)
+	defer a.upd.looking(false)
+	err := a.askHello()
 	a.mu.Lock()
 	r, h, signedIn, running := a.remote, a.hello, a.set.PlainToken() != "", a.run != nil && a.runDone != nil
 	a.mu.Unlock()
-	if r == nil || !signedIn || h.Version == "" {
+	if r == nil || !signedIn { // the program is handed out to a signed-in client only
+		return
+	}
+	a.upd.asked(h.Version, err)
+	if err != nil || h.Version == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	a.upd.check(ctx, r, h)
-	if a.upd.ready() && !running {
+	if a.upd.ready() && !running && a.updateEvery() > 0 {
 		a.applyUpdate()
 	}
+}
+
+// CheckUpdate has the update loop look for a new version now; State says how it goes.
+func (a *App) CheckUpdate() error {
+	a.mu.Lock()
+	signedIn := a.remote != nil && a.set.PlainToken() != ""
+	a.mu.Unlock()
+	if a.upd == nil || !signedIn {
+		return ErrSignedOut
+	}
+	a.upd.looking(true)
+	wake(a.lookNow)
+	return nil
 }
 
 // applyUpdate stops the sync, puts the new program in place and starts it.
@@ -322,11 +407,13 @@ type State struct {
 func (a *App) State() State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	minutes := a.set.updateMinutes()
 	s := State{
 		Version: a.opt.Version, Lang: a.set.Lang, Server: a.set.Server, Preset: a.opt.Preset != "" && a.set.Server == a.opt.Preset,
 		HelloErr: a.helloErr, Error: a.lastError, Code: a.lastCode, SSOWait: a.flow != "",
 		Settings: Choices{MailboxName: a.set.MailboxName, Mode: a.set.Mode, Attachments: a.set.Attachments, Folder: a.set.Folder,
-			FolderShared: a.set.FolderShared, PST: a.set.PST, Autostart: a.set.Autostart, Notice: a.set.noticeChoice()},
+			FolderShared: a.set.FolderShared, PST: a.set.PST, Autostart: a.set.Autostart, Notice: a.set.noticeChoice(),
+			UpdateMinutes: &minutes},
 		Theme: a.set.Theme, TextSize: a.set.textSize(),
 	}
 	if a.hello.API != 0 {
@@ -335,6 +422,7 @@ func (a *App) State() State {
 	}
 	if a.upd != nil {
 		s.Update = a.upd.State()
+		s.Update.Auto = minutes > 0
 	}
 	signedIn := a.set.PlainToken() != ""
 	switch {
@@ -604,6 +692,7 @@ func (a *App) StartSync(c Choices) error {
 	a.set.Started, a.lastError, a.lastCode = true, "", ""
 	a.save()
 	a.mu.Unlock()
+	wake(a.updateSet)
 	a.startRunner()
 	a.log.Info("the sync was started", "mode", c.Mode, "attachments", c.Attachments, "pst", c.PST, "autostart", c.Autostart,
 		"notice", c.Notice.Enabled, "notice_via", c.Notice.Via)

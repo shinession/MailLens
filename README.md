@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.3.4** (see `VERSION`).
+Current version: **0.3.5** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -146,6 +146,11 @@ Current version: **0.3.4** (see `VERSION`).
   - an upgrade with the built programs, that mailbox synced into a scratch database: 0.3.3, then the migration, 0.3.3 once more on the migrated schema, then the first run of 0.3.4 scanned the 5 folders completely and added 283 items (2 more were copies of the same item), deleted nothing, failed at nothing and took 55 seconds; the second run looked for changes only and took less than a second;
   - 38 changes of the new code taken in turn: 35 made a test fail; 2 did not and showed checks that were superfluous, which were removed; 1 did not, as expected (a value that the answer of the page overwrites at once).
 - **Not verified for 0.3.4:** a real report or receipt (the mailbox holds none; their objects were tried with `.msg` files, the broken text only in a unit test), a real recall, task request or share; a notice about a real unread meeting request (nothing in the Inbox was unread); the upgrade of the real servers and clients; a large `.pst` with such items. What is listed under "Not verified for 0.3.3" and older, and is not named above, still holds.
+- **Verified for 0.3.5 (2026-12-21):** the client looks for a new version every few minutes, as set, and 0 switches the automatic update off ([docs/adr/0003](docs/adr/0003-when-the-client-updates-itself.md)):
+  - `gofmt`, `go vet` and `go test -p 1 ./...` with a scratch PostgreSQL 18: the default for new settings and for those of 0.3.4, 0 kept as 0, numbers out of the limits, the look again and again and its time, a page that is away said in the window and logged once, the update put in place after a run; with 0 no look and no download, a look by hand that waits for the person before and after the set up, a newer and an older page meanwhile; switched off and on; another time counted from the last look; a download that fails tried again and logged once;
+  - the built programs (a test build that reads Outlook from a JSON file), a page with the interface of `maillens serve` on a scratch PostgreSQL, the client driven in Edge (24 of 24 checks, with the last code once more): the section of the settings in both languages and themes, an empty number refused, 0 saved and nothing looked for, **Check now**, a sync that does not put the new program in place, **Restart now**, the new program running with the 0 kept; a client with 1 minute that updated itself 2 minutes after the page (the sync ran once a minute); a client of 0.3.4 that updated itself to 0.3.5 and then had 10 minutes;
+  - 26 changes of the new code taken in turn: all make a test fail (5 did not at first and got a test; one more check was superfluous and was removed).
+- **Not verified for 0.3.5:** the real page and a real client with it, the section of the settings in the real WebView2 window (the page is the one checked in Edge). What is listed under "Not verified for 0.3.4" and older, and is not named above, still holds.
 
 ## Requirements
 
@@ -177,6 +182,12 @@ Open `http://127.0.0.1:8765/` (or the address in `web.listen`). To let other peo
 `.\scripts\release.ps1` builds (and tests, unless `-SkipTests`) and packs `release\maillens-<version>-windows-amd64\` and a zip of it with `maillens.exe`, `config\maillens.example.json`, this README, `docs\` (without the logo options that were not chosen, `docs\logo-alternatives.md` and `docs\logo-alternatives\`, which stay in the repository), and `BUILDINFO.txt` (version, commit, date, SHA256), plus `release\SHA256SUMS.txt`. The folder `release\` is ignored by git. It never copies `config\maillens.json` (the password is in it); it stops if the package would hold a password, a log or a data file, or those logo options.
 
 On the other machine: copy the folder (or unpack the zip), copy `config\maillens.example.json` to `config\maillens.json`, set `postgres.host` (the machine that runs PostgreSQL), the password, **a schema of its own for that mailbox**, and `attachments.dir` if it saves attachments; then `maillens.exe check` and `maillens.exe serve` from a normal terminal. A machine that only searches runs `maillens.exe serve -no-sync` (or `sync.background: false`).
+
+## Upgrading from 0.3.4
+
+1. Replace `maillens.exe` on the page; nothing is migrated. A client of 0.3.4 still looks once an hour, so it follows within an hour and one sync, or at once when it is quit and started again.
+2. From then on a client looks for a new version **every 10 minutes** (Settings, "Updates"). **0 switches the automatic update off**: it then looks only with "Check now" and changes only with "Restart now" ([docs/client.md](docs/client.md), [docs/adr/0003](docs/adr/0003-when-the-client-updates-itself.md)).
+3. Going back to 0.3.4 keeps the settings; a client of 0.3.4 that saves them drops the number of minutes, and the next update starts with 10 again.
 
 ## Upgrading from 0.3.3
 
@@ -580,7 +591,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.3.4**（见 `VERSION`）。
+当前版本：**0.3.5**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -722,6 +733,11 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 用构建出的程序把这个邮箱同步到临时数据库做了一次升级：先用 0.3.3，再迁移，0.3.3 在迁移过的 schema 上又运行了一次，然后 0.3.4 的第一次运行完整扫描 5 个文件夹、加入 283 个项目（另外 2 个是同一封的副本）、没有删除、没有失败，用时 55 秒；第二次运行只看变化，用时不到 1 秒；
   - 逐个破坏新代码 38 处：35 处让测试失败；2 处没有，说明那两处检查是多余的，已经删除；1 处按预期没有（赋值马上会被网页的回答覆盖）。
 - **0.3.4 未验证：** 真实的退信和回执（邮箱里没有；它们的对象用 `.msg` 文件试过，错误的文本只在单元测试里）、真实的邮件撤回、任务分配和共享；对一封真实的未读会议请求发出通知（收件箱里当时没有未读的项目）；真实服务器和客户端的升级；含有这些项目的大 `.pst`。"0.3.3 未验证"及更早列出的内容，凡上面没有提到的，仍然有效。
+- **0.3.5 已验证（2026-12-21）：** 客户端按设置每隔几分钟检查一次新版本，填 0 关闭自动更新（[docs/adr/0003](docs/adr/0003-when-the-client-updates-itself.md)）：
+  - `gofmt`、`go vet` 和 `go test -p 1 ./...`，用临时 PostgreSQL 18：新设置和 0.3.4 的设置得到默认值，0 保持为 0，超出范围的数字，反复检查及其间隔，网页连不上时窗口会说明而日志只记一次，一次同步后换上新程序；填 0 时不检查也不下载，手动检查后在设置邮箱之前和之后都等本人决定，期间网页又变新或变旧；关闭后再打开；改成别的间隔时从上次检查算起；下载失败后再试并只记一次日志；
+  - 构建出的程序（从 JSON 文件读 Outlook 的测试构建）、一个在临时 PostgreSQL 上提供 `maillens serve` 接口的网页，在 Edge 中操作客户端（24 项检查全部通过，用最后的代码又跑了一遍）：两种语言和两种主题下的设置部分，空着的数字被拒绝，保存 0 之后什么都不检查，**立即检查**，同步不会换上新程序，**立即重启**，新程序运行后仍是 0；设为 1 分钟的客户端在网页更新 2 分钟后自己换上（同步每分钟一次）；0.3.4 的客户端自己更新到 0.3.5，之后是 10 分钟；
+  - 逐个破坏新代码 26 处：全部让测试失败（其中 5 处起初没有，已补上测试；另有一处检查是多余的，已经删除）。
+- **0.3.5 未验证：** 真实的网页和真实的客户端，真实 WebView2 窗口里的这部分设置（页面就是在 Edge 里检查过的那个）。"0.3.4 未验证"及更早列出的内容，凡上面没有提到的，仍然有效。
 
 ## 要求
 
@@ -753,6 +769,12 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 `.\scripts\release.ps1` 会构建（除非加 `-SkipTests`，否则先测试），并打包出 `release\maillens-<版本>-windows-amd64\` 及其 zip，里面有 `maillens.exe`、`config\maillens.example.json`、本 README、`docs\`（不含没有被选中的标志备选方案 `docs\logo-alternatives.md` 和 `docs\logo-alternatives\`，它们只留在仓库里）和 `BUILDINFO.txt`（版本、提交、日期、SHA256），另有 `release\SHA256SUMS.txt`。`release\` 文件夹被 git 忽略。脚本绝不会复制 `config\maillens.json`（密码在里面）；如果包里会有密码、日志或数据文件，或者那些标志备选方案，它会停下。
 
 在另一台机器上：复制这个文件夹（或解压 zip），把 `config\maillens.example.json` 复制为 `config\maillens.json`，设置 `postgres.host`（运行 PostgreSQL 的那台机器）、密码、**该邮箱专用的 schema**，如果要保存附件还有 `attachments.dir`；然后从普通终端运行 `maillens.exe check` 和 `maillens.exe serve`。只搜索的机器运行 `maillens.exe serve -no-sync`（或 `sync.background: false`）。
+
+## 从 0.3.4 升级
+
+1. 替换网页那台电脑上的 `maillens.exe`；没有迁移。0.3.4 的客户端仍然每小时检查一次，所以会在一小时加一次同步之内跟上；退出后重新启动则马上跟上。
+2. 之后客户端**每 10 分钟**检查一次新版本（设置里的"更新"）。**填 0 关闭自动更新**：只有按"立即检查"才会检查，按"立即重启"才会换上（[docs/client.md](docs/client.md)、[docs/adr/0003](docs/adr/0003-when-the-client-updates-itself.md)）。
+3. 退回 0.3.4 时设置保留；0.3.4 的客户端保存设置时会丢掉这个分钟数，下次更新后又从 10 开始。
 
 ## 从 0.3.3 升级
 

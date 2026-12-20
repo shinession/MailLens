@@ -135,6 +135,7 @@ func (u *UI) handler() http.Handler {
 		return map[string]string{"path": p}, err
 	}))
 	mux.HandleFunc("POST /api/open-page", u.post(func(*http.Request) (any, error) { return nil, u.app.OpenPage() }))
+	mux.HandleFunc("POST /api/update/check", u.post(func(*http.Request) (any, error) { return nil, u.app.CheckUpdate() }))
 	mux.HandleFunc("POST /api/update", u.post(func(*http.Request) (any, error) { u.app.applyUpdate(); return nil, nil }))
 	mux.HandleFunc("POST /api/hide", u.post(func(*http.Request) (any, error) { u.window(func(c UIControl) { c.Hide() }); return nil, nil }))
 	mux.HandleFunc("POST /api/quit", u.post(func(*http.Request) (any, error) { u.window(func(c UIControl) { c.Quit() }); return nil, nil }))

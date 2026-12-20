@@ -83,8 +83,9 @@ func (p *fakePlatform) DefaultLang() string { return "zh" }
 func (p *fakePlatform) HostName() string    { return "PC-T" }
 
 type fakeWindow struct {
-	mu    sync.Mutex
-	shown int
+	mu       sync.Mutex
+	shown    int
+	restarts int
 }
 
 func (f *fakeWindow) Show() {
@@ -92,9 +93,18 @@ func (f *fakeWindow) Show() {
 	f.shown++
 	f.mu.Unlock()
 }
-func (f *fakeWindow) Hide()    {}
-func (f *fakeWindow) Quit()    {}
-func (f *fakeWindow) Restart() {}
+func (f *fakeWindow) Hide() {}
+func (f *fakeWindow) Quit() {}
+func (f *fakeWindow) Restart() {
+	f.mu.Lock()
+	f.restarts++
+	f.mu.Unlock()
+}
+func (f *fakeWindow) restarted() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.restarts
+}
 
 // asked are the stores the last opening of the fake Outlook asked for.
 var asked struct {
