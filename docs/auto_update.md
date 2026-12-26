@@ -83,6 +83,8 @@ With `update.enabled` the folder and the key are required. When the folder of th
 
 Do not publish a rehearsal (`-Version`) into a real release folder.
 
+Since 2026-12-26 CI does steps 2 and 3 for one release folder when a new version is pushed to `main` ([ci.md](ci.md)). It uses two parameters: `-KeyConfig` names a settings file whose `update.hmac_key` signs the release, and `-PublishDir` the release folder, into which only a newer version is put.
+
 ## 9. Log lines
 
 | The log says | Meaning |
@@ -206,6 +208,8 @@ Not verified: a real computer with Outlook and the sync on; the sign-in and Redi
 3. 把这两个文件复制到发布文件夹，**先复制程序，最后复制清单**。
 
 不要把演练用的版本（`-Version`）发布到真正的发布文件夹。
+
+自 2026-12-26 起，把新版本推送到 `main` 时，CI 会为一个发布文件夹完成第 2 和第 3 步（[ci.md](ci.md)）。它用到两个参数：`-KeyConfig` 指定一个设置文件，用其中的 `update.hmac_key` 签名；`-PublishDir` 指定发布文件夹，只有更新的版本才会放进去。
 
 ## 9. 日志行
 

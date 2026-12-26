@@ -46,6 +46,15 @@ config\client.example.json       (for the computers of people who sync with the 
   The key that signs the release of the automatic update (update.hmac_key of the services). See above for the other
   places it is taken from.
 
+.PARAMETER KeyConfig
+  A settings file whose update.hmac_key signs the release, in place of config\maillens.json of this repository. Nothing
+  else is taken from it.
+
+.PARAMETER PublishDir
+  For CI, where nobody looks: also put the program and its manifest into this release folder, the program first and the
+  manifest last, but only when the version is newer than the one that is published there. The same version leaves the
+  folder as it is and is no error; an older one, a folder without a manifest, or no key is an error.
+
 .EXAMPLE
   .\scripts\release.ps1
   .\scripts\release.ps1 -SkipTests -NoZip
@@ -56,7 +65,9 @@ param(
     [string] $Version = '',
     [switch] $SkipTests,
     [switch] $NoZip,
-    [string] $UpdateKey = ''
+    [string] $UpdateKey = '',
+    [string] $KeyConfig = '',
+    [string] $PublishDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -146,11 +157,15 @@ $sums | Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -Encoding 
 $key = $UpdateKey
 if (-not $key) { $key = $env:MAILLENS_UPDATE_KEY }
 $localConfig = Join-Path $root 'config\maillens.json'
+if ($KeyConfig) {
+    if (-not (Test-Path -LiteralPath $KeyConfig -PathType Leaf)) { throw "the settings file of -KeyConfig is not there: $KeyConfig" }
+    $localConfig = $KeyConfig
+}
 if (-not $key -and (Test-Path -LiteralPath $localConfig)) {
     try {
         $local = Get-Content -LiteralPath $localConfig -Raw | ConvertFrom-Json
         if ($local.update -and $local.update.hmac_key) { $key = "$($local.update.hmac_key)".Trim() }
-    } catch { Write-Warning "config\maillens.json cannot be read for update.hmac_key: $($_.Exception.Message)" }
+    } catch { Write-Warning "$localConfig cannot be read for update.hmac_key: $($_.Exception.Message)" }
 }
 $cd = Join-Path $OutDir 'cd'
 $manifestFile = Join-Path $cd 'maillens.json'
@@ -174,11 +189,39 @@ if ($key) {
     Write-Warning 'No key for the automatic update (-UpdateKey, MAILLENS_UPDATE_KEY or update.hmac_key of config\maillens.json): no release in release\cd was made.'
 }
 
+# unattended: into the folder the services read, only a newer version, because a service installs a lower one as well
+$published = ''
+if ($PublishDir) {
+    if (-not $key) { throw 'nothing was published: there is no key to sign with (-KeyConfig, -UpdateKey or MAILLENS_UPDATE_KEY)' }
+    $PublishDir = [System.IO.Path]::GetFullPath($PublishDir)
+    $target = Join-Path $PublishDir 'maillens.json'
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw "nothing was published: there is no maillens.json in $PublishDir. Publish the first release there by hand" }
+    $there = "$((Get-Content -LiteralPath $target -Raw | ConvertFrom-Json).latest_version)"
+    $oldVersion = $null
+    if (-not [version]::TryParse($there, [ref]$oldVersion)) { throw "nothing was published: the version $Version cannot be compared with the published '$there'" }
+    if ([version]$Version -lt $oldVersion) { throw "nothing was published: $Version is older than the published $there. Go back by hand" }
+    if ([version]$Version -eq $oldVersion) {
+        $published = "Nothing to do: version $Version is published already in $PublishDir"
+    } else {
+        $copying = Join-Path $PublishDir 'maillens.copying.exe'
+        try {
+            Copy-Item -LiteralPath $exe -Destination $copying -Force
+            Move-Item -LiteralPath $copying -Destination (Join-Path $PublishDir 'maillens.exe') -Force
+            Copy-Item -LiteralPath $manifestFile -Destination "$target.tmp" -Force
+            Move-Item -LiteralPath "$target.tmp" -Destination $target -Force
+        } finally {
+            Remove-Item -LiteralPath $copying, "$target.tmp" -Force -ErrorAction SilentlyContinue
+        }
+        $published = "Published version $Version in $PublishDir, in place of $there"
+    }
+}
+
 Write-Host ''
 Write-Host "== release $Version ($commit$dirty)"
 Write-Host "   folder: $pkg"
 if (-not $NoZip) { Write-Host ("   zip:    {0} ({1:N1} MB)" -f $zip, ((Get-Item -LiteralPath $zip).Length / 1MB)) }
 Write-Host "   sums:   $(Join-Path $OutDir 'SHA256SUMS.txt')"
+if ($published) { Write-Host "   $published" }
 if ($key) {
     Write-Host "   update: $cd (maillens.exe and its signed manifest maillens.json)"
     Write-Host '           publish: copy maillens.exe into update.release_dir of the server first, maillens.json last'

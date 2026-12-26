@@ -1,0 +1,30 @@
+name: ci
+
+# Tests every push of main. A new VERSION is built, signed and published as well (docs/ci.md)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    # The runner takes the jobs of every repository of its server: a fork must not publish
+    if: ${{ !github.event.repository.fork }}
+    runs-on: win-ci
+    timeout-minutes: 20
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v6
+
+      # release.ps1 runs go vet and go test first and stops there when one of them fails.
+      # Both settings come from config.yaml of the runner: MAILLENS_PUBLISH_DIR is the release folder, MAILLENS_KEY_CONFIG
+      # the settings file whose update.hmac_key signs the release
+      - name: Test, build, sign and publish
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:MAILLENS_PUBLISH_DIR -and '${{ github.ref }}' -eq 'refs/heads/main') {
+            .\scripts\release.ps1 -OutDir "$env:RUNNER_TEMP\release" -NoZip -KeyConfig "$env:MAILLENS_KEY_CONFIG" -PublishDir $env:MAILLENS_PUBLISH_DIR
+          } else {
+            .\scripts\release.ps1 -OutDir "$env:RUNNER_TEMP\release" -NoZip
+            'Not published: MAILLENS_PUBLISH_DIR is not set, or this is not main'
+          }
