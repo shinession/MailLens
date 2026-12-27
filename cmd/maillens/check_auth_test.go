@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -99,11 +98,13 @@ func TestTheOwnerMustHaveAnActiveAccount(t *testing.T) {
 	}
 }
 
-// fakeDash answers like the Dash application: 202 for the question of the check when the signature is right.
+const programKey = "dak_abcdefgh_the-secret-of-maillens"
+
+// fakeDash answers like the Dash application: 202 for the question of the check when the signature or the program key is right.
 func fakeDash(t *testing.T, salt string, status int) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("Authorization") != dashapi.Signature(salt, time.Now()) {
+		if got := req.Header.Get("Authorization"); got != dashapi.Signature(salt, time.Now()) && got != "Bearer "+programKey {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -135,67 +136,27 @@ func TestTheCheckAsksTheDashApplication(t *testing.T) {
 			t.Errorf("%s: %s", c.name, r.text())
 		}
 	}
+	// with a program key the salt is not used, and a refused key is named, never shown
 	var r report
+	a := config.Auth{DashAPIURL: fakeDash(t, "salt-3", http.StatusAccepted), DashAPIKey: programKey, DashAPISalt: "not used"}
+	if !checkDashAPI(context.Background(), a, r.row) || !strings.Contains(r.detail("Dash API"), "accepts auth.dash_api_key") {
+		t.Errorf("the right key: %s", r.text())
+	}
+	r = report{}
+	a.DashAPIKey = "dak_abcdefgh_another-secret"
+	if checkDashAPI(context.Background(), a, r.row) || !r.has("Dash API", "FAILED") || !strings.Contains(r.detail("Dash API"), "auth.dash_api_key") ||
+		strings.Contains(r.text(), "another-secret") || strings.Contains(r.text(), "dash_api_salt") {
+		t.Errorf("a wrong key: %s", r.text())
+	}
+	r = report{}
 	if checkDashAPI(context.Background(), config.Auth{DashAPIURL: "http://127.0.0.1:1/api", DashAPISalt: "x"}, r.row) || !r.has("Dash API", "FAILED") {
 		t.Errorf("an address that cannot be reached: %s", r.text())
 	}
 }
 
-// pythonSSOPending is zlib.compress(pickle.dumps({'status': 'pending'})) made by Python 3.12, which is what the sign-on
-// service answers for a token it does not know.
-const pythonSSOPending = "789c6b60992ace0001b5537ad88a4b124b4a8ba7f4b017a4e6a564e6a54f29d603009bff0ab9"
-
-func fakeSignOn(t *testing.T, salt string, status int, body string) string {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("Authorization") != dashapi.SSOSignature(salt, time.Now()) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.WriteHeader(status)
-		raw, _ := hex.DecodeString(body)
-		_, _ = w.Write(raw)
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
 func TestTheCheckAsksTheSignOnService(t *testing.T) {
-	var r report
-	if !checkSSO(context.Background(), config.Auth{}, r.row) || !r.has("Windows SSO", "ok") || !strings.Contains(r.detail("Windows SSO"), "off") {
-		t.Errorf("no sign-on service set: %s", r.text())
-	}
-
-	r = report{}
-	a := config.Auth{SSOServer: fakeSignOn(t, "salt-2", http.StatusOK, pythonSSOPending), SSOSalt: "salt-2"}
-	if !checkSSO(context.Background(), a, r.row) || !r.has("Windows SSO", "ok") {
-		t.Errorf("a service that answers pending: %s", r.text())
-	}
-
-	r = report{}
-	a.SSOSalt = "wrong"
-	if checkSSO(context.Background(), a, r.row) || !r.has("Windows SSO", "FAILED") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_salt") {
-		t.Errorf("a wrong salt is named: %s", r.text())
-	}
-
-	r = report{}
-	a = config.Auth{SSOServer: fakeSignOn(t, "salt-2", http.StatusOK, hex.EncodeToString([]byte("<html>not the service</html>"))), SSOSalt: "salt-2"}
-	if checkSSO(context.Background(), a, r.row) || !r.has("Windows SSO", "FAILED") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_server") {
-		t.Errorf("something that is not the service: %s", r.text())
-	}
-
-	r = report{}
-	if checkSSO(context.Background(), config.Auth{SSOServer: "http://127.0.0.1:1", SSOSalt: "x"}, r.row) || !r.has("Windows SSO", "FAILED") {
-		t.Errorf("an address that cannot be reached: %s", r.text())
-	}
-	r = report{}
-	if checkSSO(context.Background(), config.Auth{SSOServer: "http://127.0.0.1:1", SSOSalt: ""}, r.row) || !r.has("Windows SSO", "FAILED") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_salt") {
-		t.Errorf("a missing salt: %s", r.text())
-	}
-}
-
-func TestTheCheckAsksTheSignOnServiceWithTheKey(t *testing.T) {
 	const key = "sso_the-key-of-maillens"
+	answer := `{"status":"pending"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != "/sso/api/result" {
 			t.Errorf("asked %s", req.URL.Path)
@@ -204,17 +165,34 @@ func TestTheCheckAsksTheSignOnServiceWithTheKey(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = w.Write([]byte(`{"status":"pending"}`))
+		_, _ = w.Write([]byte(answer))
 	}))
 	defer srv.Close()
 	var r report
-	if !checkSSO(context.Background(), config.Auth{SSOServer: srv.URL, SSOKey: key, SSOSalt: "not used"}, r.row) || !r.has("Windows SSO", "ok") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_key") {
+	if !checkSSO(context.Background(), config.Auth{}, r.row) || !r.has("Windows SSO", "ok") || !strings.Contains(r.detail("Windows SSO"), "off") {
+		t.Errorf("no sign-on service set: %s", r.text())
+	}
+	r = report{}
+	if !checkSSO(context.Background(), config.Auth{SSOServer: srv.URL, SSOKey: key}, r.row) || !r.has("Windows SSO", "ok") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_key") {
 		t.Errorf("the right key: %s", r.text())
 	}
 	r = report{}
 	if checkSSO(context.Background(), config.Auth{SSOServer: srv.URL, SSOKey: "sso_another-key-entirely"}, r.row) || !r.has("Windows SSO", "FAILED") ||
 		!strings.Contains(r.detail("Windows SSO"), "auth.sso_key") || strings.Contains(r.text(), "another-key") {
 		t.Errorf("a wrong key is named, never shown: %s", r.text())
+	}
+	r = report{}
+	answer = "<html>not the service</html>"
+	if checkSSO(context.Background(), config.Auth{SSOServer: srv.URL, SSOKey: key}, r.row) || !r.has("Windows SSO", "FAILED") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_server") {
+		t.Errorf("something that is not the service: %s", r.text())
+	}
+	r = report{}
+	if checkSSO(context.Background(), config.Auth{SSOServer: "http://127.0.0.1:1", SSOKey: key}, r.row) || !r.has("Windows SSO", "FAILED") {
+		t.Errorf("an address that cannot be reached: %s", r.text())
+	}
+	r = report{}
+	if checkSSO(context.Background(), config.Auth{SSOServer: srv.URL}, r.row) || !r.has("Windows SSO", "FAILED") || !strings.Contains(r.detail("Windows SSO"), "auth.sso_key") {
+		t.Errorf("a missing key: %s", r.text())
 	}
 }
 

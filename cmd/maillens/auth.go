@@ -74,7 +74,7 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, boxes a
 		SessionTTL:       time.Duration(a.SessionHours) * time.Hour,
 		Log:              log,
 		Authorizer:       resolver,
-		Directory:        auth.NewDashDirectory(dashapi.New(a.DashAPIURL, a.DashAPISalt, 5*time.Second)),
+		Directory:        auth.NewDashDirectory(newDashAPI(a)),
 		PasswordLogin:    a.PasswordLogin,
 		SSORequireSameIP: a.SSORequireSameIP,
 		TrustedProxies:   proxies,
@@ -92,15 +92,17 @@ func openAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, boxes a
 	stack.Service = auth.NewService(set)
 	stack.People = users
 	stack.Resolver = resolver
-	log.Info("the sign-in is on", "password", a.PasswordLogin, "windows_sso", a.SSOServer != "", "sso_key", a.SSOKey != "", "sessions_in_redis", stores.Shared,
+	log.Info("the sign-in is on", "password", a.PasswordLogin, "windows_sso", a.SSOServer != "", "dash_api_key", a.DashAPIKey != "", "sessions_in_redis", stores.Shared,
 		"session_hours", a.SessionHours, "base_path", cfg.Web.BasePath)
 	return stack, nil
 }
 
-// newSSO is the client of the Windows sign-on service: with the key of MailLens there, or through the Dash application.
+// newDashAPI is the client of the Dash application, which signs with the program key of MailLens when it has one.
+func newDashAPI(a config.Auth) *dashapi.Client {
+	return dashapi.New(a.DashAPIURL, a.DashAPISalt, 5*time.Second).WithKey(a.DashAPIKey)
+}
+
+// newSSO is the client of the Windows sign-on service, with the key of MailLens there.
 func newSSO(a config.Auth) (*dashapi.SSOClient, error) {
-	if a.SSOKey != "" {
-		return dashapi.NewSSOWithKey(a.SSOServer, a.SSOKey, 10*time.Second)
-	}
-	return dashapi.NewSSO(a.SSOServer, a.SSOSalt, 10*time.Second)
+	return dashapi.NewSSOWithKey(a.SSOServer, a.SSOKey, 10*time.Second)
 }

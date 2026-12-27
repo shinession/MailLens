@@ -29,16 +29,17 @@ type Auth struct {
 	SessionHours int `json:"session_hours"`
 	// PasswordLogin lets the login page ask for an account and a password, which the Dash application checks.
 	PasswordLogin bool `json:"password_login"`
-	// DashAPIURL is the root of the API of the Dash application including /api, DashAPISalt is its api.salt_3. They are
-	// used to check a password and to find the person behind an employee code.
+	// DashAPIURL is the root of the API of the Dash application including /api. It is used to check a password and to find
+	// the person behind an employee code. DashAPIKey is the program key of MailLens there, a key of a permission group that is
+	// granted the route user (since version 0.5.0 of the API). Without a key the requests are signed with DashAPISalt, the
+	// api.salt_3 of the Dash application.
 	DashAPIURL  string `json:"dash_api_url"`
+	DashAPIKey  string `json:"dash_api_key"`
 	DashAPISalt string `json:"dash_api_salt"`
-	// SSOServer is the host of the Windows single sign-on service, SSOKey the key of MailLens there. Without a key the
-	// results are read through the Dash application, and SSOSalt is the api.salt_2 of its result endpoint. Without
-	// SSOServer the page offers no Windows sign-in.
+	// SSOServer is the host of the Windows single sign-on service, SSOKey the key of MailLens there. Without SSOServer the
+	// page offers no Windows sign-in.
 	SSOServer string `json:"sso_server"`
 	SSOKey    string `json:"sso_key"`
-	SSOSalt   string `json:"sso_salt"`
 	// SSORequireSameIP refuses a Windows sign-in whose result was recorded for another address than the one that started
 	// it. It is what stops a sign-in being forced on somebody else.
 	SSORequireSameIP bool `json:"sso_require_same_ip"`
@@ -218,11 +219,14 @@ func (c *Config) validateAuth() error {
 	if u, err := url.Parse(a.DashAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("auth.dash_api_url must be the address of the API of the Dash application including /api, for example http://dash-server/api")
 	}
-	if strings.TrimSpace(a.DashAPISalt) == "" {
-		return errors.New("auth.dash_api_salt is empty: it is the api.salt_3 of the Dash application")
+	if strings.TrimSpace(a.DashAPIKey) == "" && strings.TrimSpace(a.DashAPISalt) == "" {
+		return errors.New("auth.dash_api_key is empty: it is the program key of MailLens at the API of the Dash application (or auth.dash_api_salt, the api.salt_3 of the Dash application)")
 	}
-	if a.SSOServer != "" && a.SSOKey == "" && strings.TrimSpace(a.SSOSalt) == "" {
-		return errors.New("auth.sso_key is empty: it is the key of MailLens at the Windows sign-on service, needed for the Windows sign-in (or auth.sso_salt, the api.salt_2 of the Dash application)")
+	if strings.ContainsFunc(strings.TrimSpace(a.DashAPIKey), func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return errors.New("auth.dash_api_key has characters that no key has")
+	}
+	if a.SSOServer != "" && a.SSOKey == "" {
+		return errors.New("auth.sso_key is empty: it is the key of MailLens at the Windows sign-on service, needed for the Windows sign-in")
 	}
 	u := a.Users
 	switch {

@@ -39,6 +39,7 @@ type Client struct {
 	base string
 	root string // base without credentials, for logs and messages
 	salt string
+	key  string // the program key of MailLens (auth.dash_api_key); empty signs with the salt
 	hc   *http.Client
 	now  func() time.Time
 }
@@ -50,6 +51,14 @@ func New(baseURL, salt string, timeout time.Duration) *Client {
 	}
 	base := strings.TrimRight(baseURL, "/")
 	return &Client{base: base, root: withoutCredentials(base), salt: salt, hc: &http.Client{Timeout: timeout, CheckRedirect: noRedirect}, now: time.Now}
+}
+
+// WithKey has the requests signed with a program key (auth.dash_api_key) in place of the salt: a key of a permission group
+// whose grant allows the route user, which the API takes since its version 0.5.0. An empty key changes nothing. It returns the
+// client.
+func (c *Client) WithKey(key string) *Client {
+	c.key = strings.TrimSpace(key)
+	return c
 }
 
 // noRedirect makes a client hand back a redirect as the answer it is. The default follows up to ten of them, and after a
@@ -96,7 +105,7 @@ func (c *Client) HCProfile(ctx context.Context, user string) (Profile, error) {
 		case http.StatusAccepted:
 			return false, ErrNotAllowed
 		default:
-			return c.refusal(status)
+			return c.refusal(status, raw)
 		}
 	})
 	return p, err
@@ -108,7 +117,7 @@ func (c *Client) HCProfile(ctx context.Context, user string) (Profile, error) {
 // e-mail address. Neither the user nor the password is logged here or kept.
 func (c *Client) VerifyUser(ctx context.Context, user, password string) error {
 	return withRetry(ctx, func() (bool, error) {
-		status, _, retry, err := c.post(ctx, map[string]string{"func": "verify_user", "user": user, "password": password})
+		status, raw, retry, err := c.post(ctx, map[string]string{"func": "verify_user", "user": user, "password": password})
 		if err != nil {
 			return retry, err
 		}
@@ -118,7 +127,7 @@ func (c *Client) VerifyUser(ctx context.Context, user, password string) error {
 		case http.StatusAccepted:
 			return false, ErrBadCredentials
 		default:
-			return c.refusal(status)
+			return c.refusal(status, raw)
 		}
 	})
 }
@@ -126,11 +135,11 @@ func (c *Client) VerifyUser(ctx context.Context, user, password string) error {
 // Check finds out whether this host can use the backend, with a question that reads and changes nothing: the function
 // hc_user_processes without a user. A backend that can be reached, accepts the signature of this host and has the
 // function answers 202 ("user is unknown or deactivated"), which is the expected answer here and counts as success.
-// The failures are the ones people would meet: ErrUnauthorized (auth.dash_api_salt or the clock of the two hosts differ),
+// The failures are the ones people would meet: ErrUnauthorized (auth.dash_api_key is refused, or auth.dash_api_salt or the clock of the two hosts differ),
 // ErrFunctionUnknown (an older backend, or not the one that was meant) and an address that cannot be reached.
 func (c *Client) Check(ctx context.Context) error {
 	return withRetry(ctx, func() (bool, error) {
-		status, _, retry, err := c.post(ctx, map[string]string{"func": "hc_user_processes"})
+		status, raw, retry, err := c.post(ctx, map[string]string{"func": "hc_user_processes"})
 		if err != nil {
 			return retry, err
 		}
@@ -138,7 +147,7 @@ func (c *Client) Check(ctx context.Context) error {
 		case http.StatusOK, http.StatusAccepted:
 			return false, nil
 		default:
-			return c.refusal(status)
+			return c.refusal(status, raw)
 		}
 	})
 }
@@ -173,7 +182,11 @@ func (c *Client) post(ctx context.Context, payload map[string]string) (status in
 		return 0, nil, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", Signature(c.salt, c.now()))
+	if c.key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	} else {
+		req.Header.Set("Authorization", Signature(c.salt, c.now()))
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return 0, nil, true, fmt.Errorf("dash api request failed: %w", err)
@@ -186,8 +199,19 @@ func (c *Client) post(ctx context.Context, payload map[string]string) (status in
 	return resp.StatusCode, raw, false, nil
 }
 
-// refusal maps a status that is neither success nor the definite "no" of the function to an error.
-func (c *Client) refusal(status int) (bool, error) {
+// refusal maps a status that is neither success nor the definite "no" of the function to an error. raw is the answer. A refused
+// key does not get right by asking again, as a signature does whose hour has changed.
+func (c *Client) refusal(status int, raw []byte) (bool, error) {
+	if c.key != "" {
+		switch {
+		case status == http.StatusUnauthorized:
+			return false, fmt.Errorf("%w: %s does not know auth.dash_api_key: it is wrong or ended, or that API is older than 0.5.0 or reads no keys", ErrUnauthorized, c.root)
+		case status == http.StatusForbidden && keyForbidden(raw):
+			return false, fmt.Errorf("%w: %s: the permission group of auth.dash_api_key is not granted the route user", ErrUnauthorized, c.root)
+		case status == http.StatusServiceUnavailable:
+			return false, fmt.Errorf("dash api %s cannot read its program keys yet (status 503)", c.root)
+		}
+	}
 	switch status {
 	case http.StatusUnauthorized:
 		return true, fmt.Errorf("%w: %s", ErrUnauthorized, c.root)
@@ -200,4 +224,13 @@ func (c *Client) refusal(status int) (bool, error) {
 	default:
 		return false, fmt.Errorf("dash api %s answered status %d", c.root, status)
 	}
+}
+
+// keyForbidden reports whether a 403 is the refusal of a program key, {"Authorization": "Forbidden"}, and not the rate limit,
+// {"Response": "Too many requests"}.
+func keyForbidden(raw []byte) bool {
+	var answer struct {
+		Authorization string `json:"Authorization"`
+	}
+	return json.Unmarshal(raw, &answer) == nil && answer.Authorization == "Forbidden"
 }

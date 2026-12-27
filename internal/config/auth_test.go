@@ -20,7 +20,7 @@ func enabledConfig() Config {
 	a.DashAPIURL = "http://dash.example.com/api"
 	a.DashAPISalt = "salt-three"
 	a.SSOServer = "sso.example.com"
-	a.SSOSalt = "salt-two"
+	a.SSOKey = "sso_the-key-of-maillens"
 	a.Users.Host, a.Users.User, a.Users.Password = "db.example.com", "reader", "pw"
 	return c
 }
@@ -85,8 +85,9 @@ func TestValidateRejectsAnIncompleteSignIn(t *testing.T) {
 		"api address without http":  func(c *Config) { c.Auth.DashAPIURL = "dash.example.com/api" },
 		"api address ftp":           func(c *Config) { c.Auth.DashAPIURL = "ftp://dash.example.com/api" },
 		"api address with a query":  func(c *Config) { c.Auth.DashAPIURL = "http://dash.example.com/api?x=1" },
-		"no api salt":               func(c *Config) { c.Auth.DashAPISalt = "  " },
-		"sso without key and salt":  func(c *Config) { c.Auth.SSOSalt = "" },
+		"no api key and no salt":    func(c *Config) { c.Auth.DashAPIKey, c.Auth.DashAPISalt = " ", "  " },
+		"an api key with a space":   func(c *Config) { c.Auth.DashAPIKey = "dak_abcdefgh secret" },
+		"sso without a key":         func(c *Config) { c.Auth.SSOKey = "" },
 		"no users host":             func(c *Config) { c.Auth.Users.Host = "" },
 		"users port 0":              func(c *Config) { c.Auth.Users.Port = 0 },
 		"no users database":         func(c *Config) { c.Auth.Users.Database = "" },
@@ -107,7 +108,7 @@ func TestValidateRejectsAnIncompleteSignIn(t *testing.T) {
 	}
 	// what may stay empty
 	c := enabledConfig()
-	c.Auth.SSOServer, c.Auth.SSOSalt = "", ""
+	c.Auth.SSOServer, c.Auth.SSOKey = "", ""
 	c.Auth.Users.Schema = ""
 	if err := c.Validate(); err != nil {
 		t.Errorf("no Windows sign-in, no schema: %v", err)
@@ -123,7 +124,7 @@ func TestValidateRejectsAnIncompleteSignIn(t *testing.T) {
 		t.Errorf("a schema and a lower case table: %v", err)
 	}
 	c = enabledConfig()
-	c.Auth.SSOKey, c.Auth.SSOSalt = "sso_the-key-of-maillens", ""
+	c.Auth.DashAPIKey, c.Auth.DashAPISalt = "dak_abcdefgh_secret", ""
 	if err := c.Validate(); err != nil {
 		t.Errorf("with a key the salt is not needed: %v", err)
 	}
@@ -255,7 +256,7 @@ func TestTheExampleFileListsTheSignInKeys(t *testing.T) {
 	text := string(data)
 	for _, key := range []string{
 		`"auth"`, `"enabled"`, `"owner_email"`, `"session_hours"`, `"password_login"`, `"dash_api_url"`, `"dash_api_salt"`,
-		`"sso_server"`, `"sso_key"`, `"sso_salt"`, `"sso_require_same_ip"`, `"users"`, `"table"`, `"redis"`,
+		`"sso_server"`, `"sso_key"`, `"dash_api_key"`, `"sso_require_same_ip"`, `"users"`, `"table"`, `"redis"`,
 		`"base_path"`, `"trusted_proxies"`, `"allowed_hosts"`, `"photo_url_template"`,
 	} {
 		if !strings.Contains(text, key) {

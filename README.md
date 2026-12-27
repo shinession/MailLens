@@ -4,7 +4,7 @@
 
 Search a large Outlook mailbox in milliseconds. MailLens copies the text of your mail from the local Outlook into PostgreSQL, keeps the copy equal to the mailbox, saves the attachments as files, keeps each mail as it looked in Outlook (its layout and its pictures), and gives you a search page and a command line on top of PostgreSQL full text search. The mail itself stays in Outlook; everything stays on your computer (the one exception is the optional notice of unread mail, which is off until you switch it on: see "The notice of unread mail"). Since 0.1.4 the page can also be opened by other people behind a sign-in: the owner of the mailbox sees everything, everybody else only the mail they were the sender or a recipient of (see [docs/web.md](docs/web.md)).
 
-Current version: **0.3.5** (see `VERSION`).
+Current version: **0.3.6** (see `VERSION`).
 
 ## Status: what has and has not been verified
 
@@ -151,6 +151,8 @@ Current version: **0.3.5** (see `VERSION`).
   - the built programs (a test build that reads Outlook from a JSON file), a page with the interface of `maillens serve` on a scratch PostgreSQL, the client driven in Edge (24 of 24 checks, with the last code once more): the section of the settings in both languages and themes, an empty number refused, 0 saved and nothing looked for, **Check now**, a sync that does not put the new program in place, **Restart now**, the new program running with the 0 kept; a client with 1 minute that updated itself 2 minutes after the page (the sync ran once a minute); a client of 0.3.4 that updated itself to 0.3.5 and then had 10 minutes;
   - 26 changes of the new code taken in turn: all make a test fail (5 did not at first and got a test; one more check was superfluous and was removed).
 - **Not verified for 0.3.5:** the real page and a real client with it, the section of the settings in the real WebView2 window (the page is the one checked in Edge). What is listed under "Not verified for 0.3.4" and older, and is not named above, still holds.
+- **Verified for 0.3.6 (2026-12-27):** the requests to the Dash application are signed with a program key ([docs/adr/0005](docs/adr/0005-program-key.md)): `go vet` and `go test ./...` without a PostgreSQL; the refusals of a key, `maillens check` with a right and a wrong key, and the settings with a key, with the salt and with neither, against stand-ins.
+- **Not verified for 0.3.6:** the real API and a real key, the page on s3.
 
 ## Requirements
 
@@ -499,9 +501,10 @@ A key that is left out keeps its default. A key that this version does not know 
 | `auth.owner_email` | empty | the e-mail address of the mailbox owner: the active account with this address is the administrator |
 | `auth.session_hours` | `24` | how long an idle sign-in stays valid (1 to 168) |
 | `auth.password_login` | `true` | the login page asks for an account and a password |
-| `auth.dash_api_url` / `dash_api_salt` | empty | the API of the Dash application including `/api`, and its `api.salt_3`: they check passwords and find the person behind a Windows sign-in |
+| `auth.dash_api_url` / `dash_api_key` | empty | the API of the Dash application including `/api`, and the program key of MailLens there (since 0.3.6): they check passwords and find the person behind a Windows sign-in |
+| `auth.dash_api_salt` | empty | the `api.salt_3` of the Dash application, which signs when there is no `dash_api_key` |
 | `auth.sso_server` | empty | the host of the Windows single sign-on service; empty: no Windows sign-in |
-| `auth.sso_key` / `sso_salt` | empty | the key of MailLens at that service (since 0.2.7, made there with `scripts/new_key.py maillens`); without a key, the `api.salt_2` of the Dash application, through which the result is then read |
+| `auth.sso_key` | empty | the key of MailLens at that service (since 0.2.7, made there with `scripts/new_key.py maillens`); needed with `auth.sso_server` |
 | `auth.sso_require_same_ip` | `true` | a Windows sign-in only counts for the address it was started from |
 | `auth.users.host` / `port` / `database` / `user` / `password` / `sslmode` / `schema` / `table` | empty / `5432` / `Auth` / empty / empty / `disable` / empty / `T_USER_ALL` | the table of accounts, read only; an empty schema uses the search path of the connection |
 | `auth.redis.host` / `port` / `db` / `password` | empty / `6379` / `0` / empty | where the sessions are kept; an empty host keeps them in memory |
@@ -581,7 +584,7 @@ The tests against a **real Outlook** (`internal/source/outlook`, `TestOutlook...
 
 Three tests look at your **running** Outlook and need no scratch store, all with the same variable: `TestOutlookKindsOfItemsInTheRunningMailbox` reads every item that is no mail and compares the number of rows with the number of items, `TestOutlookKindsOfItemsFromFiles` opens invented items of twenty kinds from `.msg` files in a temporary folder (`-run TestOutlookKinds`; both store nothing in Outlook), and `TestOutlookInboxAndReadStateOfTheRunningMailbox` (`$env:MAILLENS_TEST_OUTLOOK_READONLY = "1"; go test -count=1 -v -run TestOutlookInboxAndReadState ./internal/source/outlook`, from the terminal that Outlook was started from). It finds the Inbox of the primary mailbox, checks that its path is the one the scan gives it (the path the notice of unread mail asks the index for), and compares the read state of its newest mail by the ways the scan and the notice read it. It only reads (no window, nothing marked as read, no Outlook started) and reports counts only; mark a mail of the Inbox as unread first, or it only sees read mail.
 
-Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/hook` (the notice of unread mail), `internal/mailer` (sending a mail through SMTP), `internal/attach` (the attachment folder), `internal/mailhtml` (the HTML of mail), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (pages and API), `internal/auth` (sessions, sign-in, guards), `internal/access` (who sees which mail), `internal/accounts` (the table of accounts), `internal/dashapi` and `internal/pyobj` (the Dash application and Windows sign-on service), `internal/i18n` (English and Chinese texts), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build, release and the icon generator). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
+Layout: `cmd/maillens` (commands and the background thread), `internal/source` (the interface to Outlook) and `internal/source/outlook` (COM), `internal/engine` (sync), `internal/hook` (the notice of unread mail), `internal/mailer` (sending a mail through SMTP), `internal/attach` (the attachment folder), `internal/mailhtml` (the HTML of mail), `internal/store` and `internal/store/pg` (PostgreSQL), `internal/web` (pages and API), `internal/auth` (sessions, sign-in, guards), `internal/access` (who sees which mail), `internal/accounts` (the table of accounts), `internal/dashapi` (the Dash application and Windows sign-on service), `internal/i18n` (English and Chinese texts), `internal/config`, `internal/logx`, `internal/model`, `internal/version`, `scripts` (build, release and the icon generator). Rules for changes: `AGENTS.md`. Documents: `docs/README.md`.
 
 ---
 
@@ -591,7 +594,7 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
 
 在毫秒内搜索一个很大的 Outlook 邮箱。MailLens 把本机 Outlook 里邮件的文本复制到 PostgreSQL，让这份副本始终与邮箱一致，把附件保存为文件，保存每封邮件在 Outlook 中的样子（排版和图片），并在 PostgreSQL 全文检索之上提供搜索页和命令行。邮件本身仍留在 Outlook；一切都留在你的电脑上（唯一的例外是可选的未读邮件通知，你不打开它就是关闭的：见"未读邮件通知"）。从 0.1.4 起，页面也可以在登录之后给其他人打开：邮箱的主人看到全部，其他人只能看到自己是发件人或收件人的邮件（见 [docs/web.md](docs/web.md)）。
 
-当前版本：**0.3.5**（见 `VERSION`）。
+当前版本：**0.3.6**（见 `VERSION`）。
 
 ## 状态：哪些验证过，哪些没有
 
@@ -738,6 +741,8 @@ Layout: `cmd/maillens` (commands and the background thread), `internal/source` (
   - 构建出的程序（从 JSON 文件读 Outlook 的测试构建）、一个在临时 PostgreSQL 上提供 `maillens serve` 接口的网页，在 Edge 中操作客户端（24 项检查全部通过，用最后的代码又跑了一遍）：两种语言和两种主题下的设置部分，空着的数字被拒绝，保存 0 之后什么都不检查，**立即检查**，同步不会换上新程序，**立即重启**，新程序运行后仍是 0；设为 1 分钟的客户端在网页更新 2 分钟后自己换上（同步每分钟一次）；0.3.4 的客户端自己更新到 0.3.5，之后是 10 分钟；
   - 逐个破坏新代码 26 处：全部让测试失败（其中 5 处起初没有，已补上测试；另有一处检查是多余的，已经删除）。
 - **0.3.5 未验证：** 真实的网页和真实的客户端，真实 WebView2 窗口里的这部分设置（页面就是在 Edge 里检查过的那个）。"0.3.4 未验证"及更早列出的内容，凡上面没有提到的，仍然有效。
+- **0.3.6 已验证（2026-12-27）：** 发往 Dash 应用的请求用程序密钥签名（[docs/adr/0005](docs/adr/0005-program-key.md)）：`go vet` 和 `go test ./...`，未使用 PostgreSQL；针对替身检查了密钥被拒绝的各种情况、`maillens check` 使用正确和错误的密钥，以及设置中只有密钥、只有盐值和两者都没有的情况。
+- **0.3.6 未验证：** 真实的 API 和真实的密钥、s3 上的页面。
 
 ## 要求
 
@@ -1086,9 +1091,10 @@ Outlook 在账号自己发出的大部分邮件（"已发送邮件"里的那些�
 | `auth.owner_email` | 空 | 邮箱主人的邮箱地址：地址等于它的已启用账号是管理员 |
 | `auth.session_hours` | `24` | 空闲的登录保持有效多久（1 到 168） |
 | `auth.password_login` | `true` | 登录页要求输入账号和口令 |
-| `auth.dash_api_url` / `dash_api_salt` | 空 | Dash 应用的 API（含 `/api`）及其 `api.salt_3`：用来检查口令，以及找出 Windows 登录对应的人 |
+| `auth.dash_api_url` / `dash_api_key` | 空 | Dash 应用的 API（含 `/api`）及 MailLens 在其中的程序密钥（自 0.3.6 起）：用来检查口令，以及找出 Windows 登录对应的人 |
+| `auth.dash_api_salt` | 空 | Dash 应用的 `api.salt_3`，没有 `dash_api_key` 时用它签名 |
 | `auth.sso_server` | 空 | Windows 单点登录服务的主机；空：没有 Windows 登录 |
-| `auth.sso_key` / `sso_salt` | 空 | MailLens 在该服务中的 key（自 0.2.7 起，在那里用 `scripts/new_key.py maillens` 生成）；没有 key 时，是 Dash 应用的 `api.salt_2`，此时结果经由 Dash 应用读取 |
+| `auth.sso_key` | 空 | MailLens 在该服务中的 key（自 0.2.7 起，在那里用 `scripts/new_key.py maillens` 生成）；设置了 `auth.sso_server` 时必须有 |
 | `auth.sso_require_same_ip` | `true` | Windows 登录只对发起它的那个地址有效 |
 | `auth.users.host` / `port` / `database` / `user` / `password` / `sslmode` / `schema` / `table` | 空 / `5432` / `Auth` / 空 / 空 / `disable` / 空 / `T_USER_ALL` | 账号表，只读；schema 为空时使用连接的 search path |
 | `auth.redis.host` / `port` / `db` / `password` | 空 / `6379` / `0` / 空 | 会话保存在哪里；host 为空时保存在内存里 |
@@ -1168,4 +1174,4 @@ go test -fuzz FuzzRender -fuzztime 60s ./internal/mailhtml/   # 对邮件 HTML �
 
 有三个测试查看你**正在运行**的 Outlook，不需要临时存储，都用同一个变量：`TestOutlookKindsOfItemsInTheRunningMailbox` 读取每一个不是邮件的项目，并比较行数和项目数；`TestOutlookKindsOfItemsFromFiles` 从临时文件夹里的 `.msg` 文件打开二十种虚构的项目（`-run TestOutlookKinds`；两者都不在 Outlook 里保存任何东西）；还有 `TestOutlookInboxAndReadStateOfTheRunningMailbox`（`$env:MAILLENS_TEST_OUTLOOK_READONLY = "1"; go test -count=1 -v -run TestOutlookInboxAndReadState ./internal/source/outlook`，要在启动 Outlook 的那个终端里运行）。它找到主邮箱的收件箱，检查它的路径就是扫描给它的路径（未读邮件通知向索引要的就是这个路径），并用扫描和通知读取已读状态的两种方式，比较其中最新邮件的已读状态。它只读（不开窗口，不把任何邮件标为已读，不启动 Outlook），只报告数量；请先把收件箱里的一封邮件标为未读，否则它只会看到已读的邮件。
 
-目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/hook`（未读邮件通知）、`internal/mailer`（通过 SMTP 发邮件）、`internal/attach`（附件文件夹）、`internal/mailhtml`（邮件的 HTML）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（页面和 API）、`internal/auth`（会话、登录、守卫）、`internal/access`（谁能看哪些邮件）、`internal/accounts`（账号表）、`internal/dashapi` 和 `internal/pyobj`（Dash 应用和 Windows 单点登录服务）、`internal/i18n`（中英文文字）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建、发布和图标生成）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。
+目录结构：`cmd/maillens`（命令和后台线程）、`internal/source`（与 Outlook 的接口）和 `internal/source/outlook`（COM）、`internal/engine`（同步）、`internal/hook`（未读邮件通知）、`internal/mailer`（通过 SMTP 发邮件）、`internal/attach`（附件文件夹）、`internal/mailhtml`（邮件的 HTML）、`internal/store` 和 `internal/store/pg`（PostgreSQL）、`internal/web`（页面和 API）、`internal/auth`（会话、登录、守卫）、`internal/access`（谁能看哪些邮件）、`internal/accounts`（账号表）、`internal/dashapi`（Dash 应用和 Windows 单点登录服务）、`internal/i18n`（中英文文字）、`internal/config`、`internal/logx`、`internal/model`、`internal/version`、`scripts`（构建、发布和图标生成）。修改规则见 `AGENTS.md`。文档见 `docs/README.md`。

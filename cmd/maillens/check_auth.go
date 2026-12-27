@@ -101,23 +101,28 @@ func checkOwner(ctx context.Context, counter ownerCounter, a config.Auth, row ro
 func checkDashAPI(ctx context.Context, a config.Auth, row rowFunc) bool {
 	ctx, cancel := context.WithTimeout(ctx, authCheckTimeout)
 	defer cancel()
-	client := dashapi.New(a.DashAPIURL, a.DashAPISalt, 5*time.Second)
+	client := newDashAPI(a)
 	err := client.Check(ctx)
+	signed := "the signature of auth.dash_api_salt, which every program shares: auth.dash_api_key is the key of MailLens alone"
+	if a.DashAPIKey != "" {
+		signed = "auth.dash_api_key"
+	}
 	switch {
+	case errors.Is(err, dashapi.ErrUnauthorized) && a.DashAPIKey != "":
+		row("Dash API", "FAILED", err.Error())
 	case errors.Is(err, dashapi.ErrUnauthorized):
 		row("Dash API", "FAILED", err.Error()+": auth.dash_api_salt is wrong, or the clocks of this computer and the Dash host differ by more than the hour of the signature")
 	case err != nil:
 		row("Dash API", "FAILED", err.Error())
 	default:
-		row("Dash API", "ok", client.Root()+" answers and accepts the signature")
+		row("Dash API", "ok", client.Root()+" answers and accepts "+signed)
 		return true
 	}
 	return false
 }
 
 // checkSSO asks the Windows sign-on service for the result of a token that was never issued. A service that knows the
-// key or the signature answers "pending" or "expired" to that; one that does not know it answers 401. Nobody is signed in
-// by it.
+// key answers "pending" or "expired" to that; one that does not know it answers 401. Nobody is signed in by it.
 func checkSSO(ctx context.Context, a config.Auth, row rowFunc) bool {
 	if a.SSOServer == "" {
 		row("Windows SSO", "ok", "off: auth.sso_server is not set, the login page asks for an account and a password")
@@ -138,19 +143,11 @@ func checkSSO(ctx context.Context, a config.Auth, row rowFunc) bool {
 	res, err := client.Result(ctx, hex.EncodeToString(raw[:]))
 	switch {
 	case err == nil, errors.Is(err, dashapi.ErrSSOPending):
-		// a status such as "expired" or "no_user" is an answer too: the service is there and accepts the signature
-		how := ", asked with auth.sso_key"
-		if a.SSOKey == "" {
-			how = ", asked through the Dash application with auth.sso_salt, which every program shares: auth.sso_key is the key of MailLens alone"
-		}
-		row("Windows SSO", "ok", "the sign-on service answers"+statusNote(res.Status)+how)
+		// a status such as "expired" or "no_user" is an answer too: the service is there and accepts the key
+		row("Windows SSO", "ok", "the sign-on service answers"+statusNote(res.Status)+", asked with auth.sso_key")
 		return true
 	case errors.Is(err, dashapi.ErrSSOUnavailable):
-		secret := "auth.sso_key"
-		if a.SSOKey == "" {
-			secret = "auth.sso_salt"
-		}
-		row("Windows SSO", "FAILED", err.Error()+" (check auth.sso_server and "+secret+")")
+		row("Windows SSO", "FAILED", err.Error()+" (check auth.sso_server and auth.sso_key)")
 	default:
 		row("Windows SSO", "FAILED", err.Error()+": auth.sso_server may not be the sign-on service")
 	}

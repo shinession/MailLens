@@ -232,3 +232,49 @@ func TestAnAnswerThatBreaksOffIsAnErrorNotAnEmptyAnswer(t *testing.T) {
 		t.Errorf("a broken answer may be gone a moment later: it is asked once more, calls=%d", calls.Load())
 	}
 }
+
+// Since 0.3.6 the requests are signed with the program key of MailLens (auth.dash_api_key) when it has one, and with the salt
+// otherwise. The refusals of a key say what is wrong and are not asked again, and never show the key.
+func TestTheRequestsAreSignedWithTheProgramKey(t *testing.T) {
+	const key = "dak_abcdefgh_the-secret"
+	status, body, calls := http.StatusAccepted, `{"Response":"no"}`, 0
+	var signed string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		signed = r.Header.Get("Authorization")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+
+	c := New(srv.URL+"/api", "salt", time.Second).WithKey(" " + key + " ")
+	if err := c.Check(ctx); err != nil || signed != "Bearer "+key {
+		t.Errorf("with a key: %v %q", err, signed)
+	}
+	if err := New(srv.URL+"/api", "salt", time.Second).WithKey(" ").Check(ctx); err != nil || signed != Signature("salt", time.Now()) {
+		t.Errorf("without a key: %v %q", err, signed)
+	}
+	for _, tc := range []struct {
+		name, body   string
+		status       int
+		calls        int
+		says         string
+		unauthorized bool
+	}{
+		{"an unknown or ended key", `{"Authorization": "Unauthorized"}`, 401, 1, "auth.dash_api_key", true},
+		{"a group that is not granted user", `{"Authorization": "Forbidden"}`, 403, 1, "not granted the route user", true},
+		{"the rate limit", `{"Response": "Too many requests"}`, 403, 2, "rate limiting", false},
+		{"keys not read yet", `{"Response": "Service Unavailable"}`, 503, 1, "cannot read its program keys yet", false},
+	} {
+		status, body, calls = tc.status, tc.body, 0
+		_, err := c.HCProfile(ctx, "AB12C34")
+		if err == nil || !strings.Contains(err.Error(), tc.says) || errors.Is(err, ErrUnauthorized) != tc.unauthorized || calls != tc.calls ||
+			strings.Contains(err.Error(), "the-secret") {
+			t.Errorf("%s: %v after %d requests", tc.name, err, calls)
+		}
+		if err := c.VerifyUser(ctx, "AB12C34", "pw"); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s, a password: %v", tc.name, err)
+		}
+	}
+}

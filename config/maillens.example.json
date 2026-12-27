@@ -58,10 +58,10 @@
     "session_hours": 24,
     "password_login": true,
     "dash_api_url": "",
+    "dash_api_key": "",
     "dash_api_salt": "",
     "sso_server": "",
     "sso_key": "",
-    "sso_salt": "",
     "sso_require_same_ip": true,
     "users": {
       "host": "",

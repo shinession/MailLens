@@ -39,7 +39,7 @@ All settings are in `config\maillens.json` (never in a database). The example fi
     "session_hours": 24,
     "password_login": true,
     "dash_api_url": "http://dash-server/api",
-    "dash_api_salt": "<api.salt_3 of the Dash application>",
+    "dash_api_key": "<the program key of MailLens at the API of the Dash application>",
     "sso_server": "sso-server",
     "sso_key": "<the key of MailLens at the sign-on service>",
     "sso_require_same_ip": true,
@@ -61,10 +61,11 @@ All settings are in `config\maillens.json` (never in a database). The example fi
 | `auth.owner_email` | The e-mail address of the owner of the mailbox. The active account whose address in the account table is this one is the administrator (section 4). |
 | `auth.session_hours` | How long a session stays valid without a request, 1 to 168. Every request starts the time again. |
 | `auth.password_login` | The login page asks for an account and a password. With it off, `auth.sso_server` must be set. |
-| `auth.dash_api_url`, `auth.dash_api_salt` | The API of the Dash application, including `/api`, and its `api.salt_3`. They check passwords and find the person behind a Windows sign-in. |
+| `auth.dash_api_url` | The API of the Dash application, including `/api`. It checks passwords and finds the person behind a Windows sign-in. |
+| `auth.dash_api_key` | Since 0.3.6: the program key of MailLens at that API (version 0.5.0 or later), `Authorization: Bearer <key>`. An administrator makes it on the page of the keys of the API (`/api/docs/keys`) as a program key of a permission group that is granted the route `user` (`User-mgmt`). The web log of the API then names MailLens, and the key can be ended for MailLens alone. `maillens check` says whether the API takes it. |
+| `auth.dash_api_salt` | The `api.salt_3` of the Dash application, which signs when `auth.dash_api_key` is empty. Every program shares it. One of the two is needed. |
 | `auth.sso_server` | The host of the Windows single sign-on service (`host`, `host:port` or `http(s)://host[:port]`). Empty: no Windows sign-in. |
-| `auth.sso_key` | Since 0.2.7: the key of MailLens at that service (version 0.1.3 or later), made there with `scripts/new_key.py maillens`. MailLens then asks `POST /sso/api/result` itself, the log of the service names it as the caller, and the key can be ended there for MailLens alone. `maillens check` says whether the service takes it. |
-| `auth.sso_salt` | The `api.salt_2` of the Dash application, through which the result is read when `auth.sso_key` is empty. Every program shares it. One of the two is needed with `auth.sso_server`. |
+| `auth.sso_key` | Since 0.2.7: the key of MailLens at that service (version 0.1.3 or later), made there with `scripts/new_key.py maillens`. MailLens then asks `POST /sso/api/result` itself, the log of the service names it as the caller, and the key can be ended there for MailLens alone. `maillens check` says whether the service takes it. It is needed with `auth.sso_server`: the way through the Dash application (`auth.sso_salt`) ended in 0.3.6. |
 | `auth.sso_require_same_ip` | A Windows sign-in only counts for the address it was started from (3.2). |
 | `auth.users.*` | The PostgreSQL database and table of the accounts of the Dash application (`T_USER_ALL`). Use a user that can only read it. An empty `schema` uses the search path of the connection. |
 | `auth.redis.*` | Where the sessions are kept. Without a `host` they are kept in the memory of the program: a restart signs everybody out and only one program can serve the page. |
@@ -104,7 +105,7 @@ What the proxy has to do:
 
 ### 2.3 Check it
 
-1. `maillens check`: with `auth.enabled` it adds the rows `sign-in`, `accounts`, `Dash API`, `Windows SSO` and `Redis`. `accounts` fails when no active account has the address in `auth.owner_email` (nobody would be the administrator) and warns when several have it (all of them are administrators). `Dash API` asks a question that reads and changes nothing and reports a wrong `dash_api_salt`. `Windows SSO` asks the service for the result of a token that was never issued. None of the rows prints an address or a password.
+1. `maillens check`: with `auth.enabled` it adds the rows `sign-in`, `accounts`, `Dash API`, `Windows SSO` and `Redis`. `accounts` fails when no active account has the address in `auth.owner_email` (nobody would be the administrator) and warns when several have it (all of them are administrators). `Dash API` asks a question that reads and changes nothing and reports a wrong `dash_api_key` or `dash_api_salt`. `Windows SSO` asks the service for the result of a token that was never issued. None of the rows prints an address or a password.
 2. `maillens serve`: it prints the address and whether the sign-in is on. A problem with the sign-in (the account database or Redis cannot be reached, a setting is wrong) stops it at the start with `sign-in: ...`, so that a mistake is seen at once; when `serve` is started at log on by the Task Scheduler, let the task restart after a failure, for the case that the network is not there yet.
 3. Open `https://mail.example.com/maillens/`: the login page appears.
 
@@ -317,7 +318,7 @@ TLS 由 maillens 前面的反向代理（nginx）终结；maillens 自己说的�
     "session_hours": 24,
     "password_login": true,
     "dash_api_url": "http://dash-server/api",
-    "dash_api_salt": "<Dash 应用的 api.salt_3>",
+    "dash_api_key": "<MailLens 在 Dash 应用 API 中的程序密钥>",
     "sso_server": "sso-server",
     "sso_key": "<MailLens 在登录服务中的 key>",
     "sso_require_same_ip": true,
@@ -339,10 +340,11 @@ TLS 由 maillens 前面的反向代理（nginx）终结；maillens 自己说的�
 | `auth.owner_email` | 邮箱主人的邮箱地址。账号表中地址等于它的已启用账号是管理员（第 4 节）。 |
 | `auth.session_hours` | 一个会话在没有请求的情况下保持有效多久，1 到 168。每个请求都会让计时重新开始。 |
 | `auth.password_login` | 登录页要求输入账号和口令。关闭它时必须设置 `auth.sso_server`。 |
-| `auth.dash_api_url`、`auth.dash_api_salt` | Dash 应用的 API（含 `/api`）及其 `api.salt_3`。用来检查口令，以及找出 Windows 登录对应的人。 |
+| `auth.dash_api_url` | Dash 应用的 API（含 `/api`）。用来检查口令，以及找出 Windows 登录对应的人。 |
+| `auth.dash_api_key` | 自 0.3.6 起：MailLens 在该 API（0.5.0 或更高版本）中的程序密钥，`Authorization: Bearer <密钥>`。由管理员在 API 的密钥页面（`/api/docs/keys`）生成，属于被授予接口 `user` 的权限组（`User-mgmt`）。此时 API 的 web log 会写明调用方是 MailLens，也可以只停用 MailLens 的密钥。`maillens check` 会说明 API 是否接受它。 |
+| `auth.dash_api_salt` | Dash 应用的 `api.salt_3`，`auth.dash_api_key` 为空时用它签名。所有程序共用它。两者必须有一个。 |
 | `auth.sso_server` | Windows 单点登录服务的主机（`host`、`host:port` 或 `http(s)://host[:port]`）。为空：没有 Windows 登录。 |
-| `auth.sso_key` | 自 0.2.7 起：MailLens 在该服务（0.1.3 或更高版本）中的 key，在那里用 `scripts/new_key.py maillens` 生成。此时 MailLens 自己询问 `POST /sso/api/result`，该服务的日志会写明调用方是它，并且可以在那里只停用 MailLens 的 key。`maillens check` 会说明该服务是否接受这个 key。 |
-| `auth.sso_salt` | Dash 应用的 `api.salt_2`，`auth.sso_key` 为空时经由 Dash 应用读取结果。所有程序共用它。设置了 `auth.sso_server` 时，两者必须有一个。 |
+| `auth.sso_key` | 自 0.2.7 起：MailLens 在该服务（0.1.3 或更高版本）中的 key，在那里用 `scripts/new_key.py maillens` 生成。此时 MailLens 自己询问 `POST /sso/api/result`，该服务的日志会写明调用方是它，并且可以在那里只停用 MailLens 的 key。`maillens check` 会说明该服务是否接受这个 key。设置了 `auth.sso_server` 时必须有它：经由 Dash 应用的方式（`auth.sso_salt`）在 0.3.6 中取消。 |
 | `auth.sso_require_same_ip` | Windows 登录只对发起它的那个地址有效（3.2）。 |
 | `auth.users.*` | Dash 应用的账号所在的 PostgreSQL 数据库和表（`T_USER_ALL`）。请使用只能读这张表的用户。`schema` 为空时使用连接的 search path。 |
 | `auth.redis.*` | 会话保存在哪里。没有 `host` 时保存在程序的内存里：重启会让所有人退出登录，而且只有一个程序能提供这个页面。 |
@@ -382,7 +384,7 @@ server {
 
 ### 2.3 检查
 
-1. `maillens check`：有 `auth.enabled` 时会多出 `sign-in`、`accounts`、`Dash API`、`Windows SSO` 和 `Redis` 几行。没有任何已启用账号的地址等于 `auth.owner_email` 时 `accounts` 失败（这样就没有人是管理员），有多个账号时给出警告（它们都是管理员）。`Dash API` 问的是一个只读、不改变任何东西的问题，并会指出 `dash_api_salt` 错误。`Windows SSO` 向服务询问一个从未签发过的令牌的结果。这些行都不会打印地址或口令。
+1. `maillens check`：有 `auth.enabled` 时会多出 `sign-in`、`accounts`、`Dash API`、`Windows SSO` 和 `Redis` 几行。没有任何已启用账号的地址等于 `auth.owner_email` 时 `accounts` 失败（这样就没有人是管理员），有多个账号时给出警告（它们都是管理员）。`Dash API` 问的是一个只读、不改变任何东西的问题，并会指出 `dash_api_key` 或 `dash_api_salt` 错误。`Windows SSO` 向服务询问一个从未签发过的令牌的结果。这些行都不会打印地址或口令。
 2. `maillens serve`：它会打印地址以及登录是否打开。登录有问题时（账号库或 Redis 连不上、某个设置有误），它在启动时就以 `sign-in: ...` 停下，这样错误马上就能看到；如果 `serve` 是由任务计划程序在登录时启动的，请让任务在失败后重新启动，以防网络还没有就绪。
 3. 打开 `https://mail.example.com/maillens/`：出现登录页。
 

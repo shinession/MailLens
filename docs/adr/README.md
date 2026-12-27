@@ -10,6 +10,7 @@ What was decided, by whom and why, and what else was possible. A decision with c
 | [0002](0002-every-unread-mail-is-told-about.md) | the notice tells about every unread item of the Inbox; only the notice itself is left out | 0.3.4 |
 | [0003](0003-when-the-client-updates-itself.md) | how often the client looks for a new version (10 minutes, 0: no automatic update), and the small decisions about its update | 0.3.5 |
 | [0004](0004-ci.md) | CI tests every push of `main` and publishes a new version: what is not tested, only newer versions, where the key comes from | 0.3.5 |
+| [0005](0005-program-key.md) | the requests to the Dash application are signed with a program key; without `sso_key` there is no Windows sign-in any more | 0.3.6 |
 
 Every new decision is added to this table, in English first and Chinese second.
 
@@ -27,5 +28,6 @@ Every new decision is added to this table, in English first and Chinese second.
 | [0002](0002-every-unread-mail-is-told-about.md) | 收件箱里有未读就通知；只排除通知自己 | 0.3.4 |
 | [0003](0003-when-the-client-updates-itself.md) | 客户端多久检查一次新版本（10 分钟，0 关闭自动更新），以及关于更新的小决定 | 0.3.5 |
 | [0004](0004-ci.md) | CI 测试 `main` 的每次推送并发布新版本：哪些不测试、只发布更新的版本、密钥从哪里来 | 0.3.5 |
+| [0005](0005-program-key.md) | 发往 Dash 应用的请求用程序密钥签名；没有 `sso_key` 就不再有 Windows 登录 | 0.3.6 |
 
 每个新决定都要加到这张表里，英文在前，中文在后。
